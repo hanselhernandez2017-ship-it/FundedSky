@@ -486,6 +486,7 @@ async function applyOne(t, st, ev, next) {
       if (!(qty > 0) || !(px > 0) || (d.side !== 'BUY' && d.side !== 'SELL')) return badEvent(st, ev, 'fill without a size, price or side');
       const side = d.side === 'BUY' ? 'buy' : 'sell'; const signed = side === 'buy' ? qty : -qty;
       const fee = num(d.fee) || 0; const realized = num(d.realizedPnl) || 0;
+      // our id (stocks, indices, commodities: XYZ-<SYM>-PERP, as server/pte/market.js lists them; instruments.fromPte)
       const market = INS.fromPte(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
       const posAfter = num(d.positionQtyAfter); const posBefore = posAfter !== null ? r8(posAfter - signed) : null;
       const ord = (st.P.orders && st.P.orders.get(d.orderId)) || null; const leg = legOf(ord && ord.cid);
@@ -618,9 +619,11 @@ function badEvent(st, ev, why) {
   st.audits.push(['trade.pte_bad_event', { type: clip(ev.type, 60), seq: ev.sequence, why }]);
   st.after.push(() => deps.alert(`:warning: PTE ingest passed over ${ev.type} #${ev.sequence} on ${ev.accountId}: ${why}. Check the account against the engine.`));
 }
-// The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size
+// The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size.
+// A stock, index or commodity is looked up under its old id too (AAPL-PERP before XYZ-AAPL-PERP, instruments.aliases), so a
+// position opened before the id changed still gets its entry.
 async function entryOf(t, acctId, market, posBefore) {
-  const p = await t.one('SELECT side, sz, px, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND market=$2 AND ext_seq IS NOT NULL ORDER BY ext_seq DESC LIMIT 1', [acctId, market]);
+  const p = await t.one('SELECT side, sz, px, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND market = ANY($2::text[]) AND ext_seq IS NOT NULL ORDER BY ext_seq DESC LIMIT 1', [acctId, INS.aliases(market)]);
   if (!p || p.pos_before == null) return null;
   const pb = Number(p.pos_before); const s = (p.side === 'buy' ? 1 : -1) * Number(p.sz); const pa = r8(pb + s);
   if (!pa || Math.abs(pa - posBefore) > 1e-9) return null;

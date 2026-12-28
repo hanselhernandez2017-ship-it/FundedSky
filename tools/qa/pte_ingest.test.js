@@ -411,6 +411,24 @@ test('static evaluation: the line is initialBalance - rate x limitBase (unchange
   I._lead(false);
 });
 
+test('stocks (owner, Dec 28 2026): the engine\'s AAPL-PERP fill is stored as XYZ-AAPL-PERP; a position opened under the old id AAPL-PERP keeps its entry', async () => {
+  const S = await makeAccount(11, { noEngine: true });
+  I._lead(true);
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-s' + sequence, tenantId: 'fake-tenant', accountId: S.ext, sequence, tsUs: Date.now() * 1000, type, data });
+  const fill = (sequence, side, qty, px, posAfter, bal) => ev(sequence, 'FILLED', { orderId: 'os' + sequence, instrumentId: 'AAPL-PERP', side, qty: String(qty), avgPrice: String(px), fee: '0.1', realizedPnl: '0', balanceAfter: String(bal), positionQtyAfter: String(posAfter), liquidity: 'TAKER' });
+  await I.apply(S.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000', config: CFG }), fill(2, 'BUY', 10, 200, 10, 24999.9)]);
+  let rows = await db.all('SELECT market, ext_seq FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq', [S.taId]);
+  assert.deepEqual(rows.map((r) => r.market), ['XYZ-AAPL-PERP'], 'new fills carry our feed\'s id');
+  // the same fill as mirrored before the change (old id): rows are never updated, so it is put back under AAPL-PERP
+  await db.q('DELETE FROM trade_fills WHERE acct_id=$1', [S.taId]);
+  await db.q("INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,pos_before,entry_before,ext_seq) VALUES($1,1,'AAPL-PERP','buy',200,10,0.1,'taker','trade',0,24999.9,0,NULL,2)", [S.taId]);
+  await I.apply(S.ext, [fill(3, 'SELL', 4, 210, 6, 25039.8)]);
+  rows = await db.all('SELECT market, entry_before, pos_before FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq', [S.taId]);
+  assert.deepEqual(rows.map((r) => r.market), ['AAPL-PERP', 'XYZ-AAPL-PERP']);
+  assert.equal(Number(rows[1].pos_before), 10); assert.equal(Number(rows[1].entry_before), 200, 'entry found under the old id');
+  I._lead(false);
+});
+
 test('breach sentence for each engine rule', () => {
   assert.equal(I.breachMsg('MAX_DRAWDOWN', { value: '23400', limit: '23500' }), 'Max loss: equity fell to $23,400.00, below the max loss line of $23,500.00');
   assert.equal(I.breachMsg('TRAILING_DRAWDOWN', { value: '23500', limit: '23500' }), 'Max loss: equity fell to $23,500.00, reaching the trailing max loss line of $23,500.00');

@@ -115,8 +115,18 @@ export function savePrefs(p, cell = '') {
   try { localStorage.setItem(PKEY + owner + (cell ? '.' + cell : ''), JSON.stringify(p)); } catch (e) { /* private mode */ }
 }
 
-export function loadDrawings(market) {
-  const v = read('fs.t2.draw' + owner + '.' + market, 'fs.t2.draw.' + market);
+/* aka: the market's old ids (AAPL-PERP for XYZ-AAPL-PERP). With nothing under its id, drawings saved under an old id move to it. */
+export function loadDrawings(market, aka) {
+  let v = read('fs.t2.draw' + owner + '.' + market, 'fs.t2.draw.' + market);
+  if (!Array.isArray(v) || !v.length) {
+    for (const old of Array.isArray(aka) ? aka : []) {
+      const w = read('fs.t2.draw' + owner + '.' + old, 'fs.t2.draw.' + old);
+      if (!Array.isArray(w) || !w.length) continue;
+      v = w;
+      try { localStorage.setItem('fs.t2.draw' + owner + '.' + market, JSON.stringify(w)); localStorage.removeItem('fs.t2.draw' + owner + '.' + old); } catch (e) { /* private mode */ }
+      break;
+    }
+  }
   return Array.isArray(v) ? v.filter((d) => d && d.type && Array.isArray(d.points) && d.points.length) : [];
 }
 

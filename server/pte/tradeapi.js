@@ -19,7 +19,8 @@
 //             FLATTEN / HALT), breached / passed / closed (our row or the engine) -> api.js gate() and reasonOf()
 //   market    the control board (engine.statusNow: close_only / halted) and the engine's price (server/pte/market.js quote)
 //   orders    at most trade.cfg maxOpenOrders (50) open orders; at least trade.cfg minNotional ($10) of value (not reduce-only)
-//   size      prop class cap as notional: |position after| x price <= equity x leverage cap for that market (rules.levCap, never
+//   size      prop class cap as notional: |position after, with this market's waiting orders on the same side| x price <= equity x
+//             leverage cap for that market's class (rules.levCap: stocks and indices equity, commodities metals_energy, never
 //             above the engine instrument's maxLeverage or our thin-market ceiling); open-interest cap (policy.preOrder) on our
 //             Hyperliquid feed's open interest; a market missing there refuses new exposure (fails closed)
 // Orders that only make a position smaller pass the size gates (a rule change must never trap a trader in a position).
@@ -170,14 +171,18 @@ function create(deps) {
     const m = M(); try { await m.ready(); } catch (e) { if (raw) throw e; refusal(e); }
     const ins = typeof id === 'string' && m.has(id) ? m.instrument(id) : null; if (!ins) bad('That market is not available.', 404); return ins;
   }
-  const oursOf = (pteId) => PI.fromPte(pteId) || String(pteId || '');
+  // our id for an engine instrument id: the loaded instrument list first (market.js ourId), else the id rules (instruments.fromPte),
+  // else the engine's own id as it is. Stocks, indices and commodities are XYZ-<SYM>-PERP (owner, Dec 28 2026).
+  const oursOf = (pteId) => { let m = null; try { m = M().ourId ? M().ourId(pteId) : null; } catch (e) { m = null; } return m || PI.fromPte(pteId) || String(pteId || ''); };
   // our Hyperliquid instrument for a market (class, thin ceiling, open interest), or null
   const feedIns = (id) => { try { return o.feed().instrument(id) || null; } catch (e) { return null; } };
   // the leverage this account may use on a market: rules class cap, the engine instrument's maximum, our thin-market ceiling
   function capOf(a, ins) {
     const S = a.rules && typeof a.rules === 'object' ? a.rules : null; if (!S || S.mode !== 'perps') return 0;
     const fi = feedIns(ins.id); let cap;
-    if (fi) { cap = R.levCap(S, fi); try { cap = Math.min(cap, E().marketMaxLev(fi)); } catch (e) { /* engine not started */ } } else cap = PI.levCap(S, { instrumentId: ins.pteId, maxLeverage: ins.maxLev });
+    // without our feed's instrument: the class from the engine instrument's own category (ins.cat: stocks -> equity, crypto ->
+    // btc_eth / top10 / crypto), never above its maxLeverage
+    if (fi) { cap = R.levCap(S, fi); try { cap = Math.min(cap, E().marketMaxLev(fi)); } catch (e) { /* engine not started */ } } else cap = R.levCap(S, { sym: ins.sym, cat: ins.cat, dex: ins.dex, maxLev: ins.maxLev });
     return Math.max(0, Math.min(cap, ins.maxLev || cap));
   }
   async function cfg() { const e = E(); await e.controls(); return e.config(); }
@@ -367,7 +372,11 @@ function create(deps) {
       const cap = capOf(a, ins);
       if (!a.rules || a.rules.mode !== 'perps') bad('This account has no trading rules yet. Contact support.', 403);
       if (!(cap > 0)) bad(`${label} cannot be traded on this account.`, 403);
-      const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(psz + dirn * sz);
+      // waiting orders in this market on the same side count too (two resting buys each at the cap must not fill to twice the cap;
+      // the engine's own check is one account-wide maxLeverage, the highest class's). ctx.exclude: the order being modified.
+      const waiting = (ctx.open || []).filter((x) => x && x.instrumentId === ins.pteId && !x.reduceOnly && String(x.clientOrderId) !== String(ctx.exclude || '') && (String(x.side).toUpperCase() === 'BUY' ? 1 : -1) === dirn)
+        .reduce((t, x) => t + Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)), 0);
+      const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(psz + dirn * (sz + waiting));
       if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
       // open-interest cap on our Hyperliquid feed (no figure there: new exposure is refused, policy.preOrder)
       const fi = feedIns(ins.id); let fq = null; try { fq = fi ? o.feed().quote(ins.id) : null; } catch (err) { fq = null; }
@@ -567,7 +576,7 @@ function create(deps) {
       // a bigger or moved order that can add exposure passes the same gates as a new one (its own size counted once)
       if (!reduce) {
         const others = Object.assign({}, L.acc);
-        await checks({ a, acc: others, open: L.open, ins, side: r0.side, sz: +(body.qty || x.qty) - (num(x.filledQty) || 0), px: num(body.limitPrice) || num(body.stopPrice) || num(x.limitPrice) || num(x.stopPrice), reduceOnly: false, countNew: false });
+        await checks({ a, acc: others, open: L.open, ins, side: r0.side, sz: +(body.qty || x.qty) - (num(x.filledQty) || 0), px: num(body.limitPrice) || num(body.stopPrice) || num(x.limitPrice) || num(x.stopPrice), reduceOnly: false, countNew: false, exclude: id });
       }
     }
     try { await send(a, 'PATCH', '/orders/' + encodeURIComponent(id), body); } catch (e) { if (e instanceof C().HttpError && e.uncertain) return uncertain(a, 'modify', id); return refusal(e, { label: ins.label, order: true }); }
@@ -877,7 +886,8 @@ function create(deps) {
       const want = typeof req.query.m === 'string' ? req.query.m.trim().slice(0, 60) : '';
       // never another market's data under the one asked for: a market the engine does not list gets hello { market: null,
       // unavailable } and no quote, book, trades or candles (mids and the account still flow). BTC-PERP only when none was asked.
-      const m = want ? (M().has(want) ? want : null) : M().has('BTC-PERP') ? 'BTC-PERP' : null; S.m = m;
+      // an old id of a market (AAPL-PERP) opens it under its current id (XYZ-AAPL-PERP)
+      const m = want ? (M().has(want) ? M().instrument(want).id : null) : M().has('BTC-PERP') ? 'BTC-PERP' : null; S.m = m;
       let st = 'open'; try { st = m ? E().statusNow(m) : 'open'; } catch (e) { /* engine not started */ }
       send('hello', Object.assign({ feed: 'pte', market: m, iv, signedIn: true, status: st }, want && !m ? { unavailable: want } : {}));
       if (m) off = M().watch(m, { iv, onQuote: (q) => { D.q = q; }, onBook: (b) => { D.book = b; }, onTrades: (L) => { D.trades.push(...L); if (D.trades.length > 50) D.trades.splice(0, D.trades.length - 50); }, onCandle: (b) => { D.candle = b; }, onStatus: (s) => send('status', s) });

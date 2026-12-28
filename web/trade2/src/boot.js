@@ -38,6 +38,34 @@ function tabTitle(ctx) {
   ctx.store.watch(['market', 'feed'], watch);
 }
 
+/* Old ids of a market (the server's aka: the trading engine's AAPL-PERP is XYZ-AAPL-PERP since Dec 28 2026) -> Map(old -> current).
+   An id that is itself listed is never an old id. */
+function aliasMap(markets, into = new Map()) {
+  const ids = new Set(markets.map((m) => m.id));
+  for (const m of markets) for (const a of m.aka || []) if (!ids.has(a)) into.set(a, m.id);
+  return into;
+}
+/* What was saved under an old id moves to the current one: the market on screen, stars, price alerts and the chart's own size
+   (drawings move when the chart loads them, chart/ui.js loadDrawings). Running it again changes nothing. */
+function adoptAliases(store, alias) {
+  if (!alias.size) return;
+  const to = (id) => alias.get(id) || id;
+  const s = store.get(); const patch = {};
+  if (alias.has(s.market)) patch.market = to(s.market);
+  const favs = Array.isArray(s.favs) ? s.favs : [];
+  if (favs.some((id) => alias.has(id))) patch.favs = [...new Set(favs.map(to))];
+  const alerts = Array.isArray(s.alerts) ? s.alerts : [];
+  if (alerts.some((a) => a && alias.has(a.market))) patch.alerts = alerts.map((a) => (a && alias.has(a.market) ? { ...a, market: to(a.market) } : a));
+  const cs = s.prefs && s.prefs.chartSize;
+  if (cs && typeof cs === 'object' && Object.keys(cs).some((k) => alias.has(k))) {
+    /* a size saved under the current id wins over the old one */
+    const n = {};
+    for (const [k, v] of Object.entries(cs)) { const t = to(k); if (t === k || !(t in n)) n[t] = v; }
+    patch.prefs = { ...s.prefs, chartSize: n };
+  }
+  if (Object.keys(patch).length) store.set(patch);
+}
+
 async function start(setup) {
   const q = new URLSearchParams(location.search);
   const { engine, demo = false, demoUi = null, forced = {}, accountQ = q.get('account'), favs = ['BTC-USD', 'ETH-USD', 'SOL-USD'], extra = {}, pruneFavs = false } = setup(q);
@@ -63,8 +91,11 @@ async function start(setup) {
   /* byId keeps every market seen; listed: the ones the current source has */
   const byId = new Map(markets.map((m) => [m.id, m]));
   let listed = new Set(byId.keys());
+  const alias = aliasMap(markets);
+  const aliasOf = (id) => (listed.has(id) ? id : alias.get(id) || id);
+  adoptAliases(store, alias);
   /* the home market: the engine's default, else BTC-PERP, else the first it lists */
-  const home = [engine.info.defaultMarket, 'BTC-PERP'].find((id) => byId.has(id)) || markets[0].id;
+  const home = [engine.info.defaultMarket, 'BTC-PERP'].map(aliasOf).find((id) => byId.has(id)) || markets[0].id;
   if (!byId.has(store.get().market)) store.set({ market: home });
   /* live: saved stars for markets that are not listed are dropped; if none of them is listed, start with the usual ones */
   if (pruneFavs) {
@@ -88,7 +119,7 @@ async function start(setup) {
   }
   if (forced.market && location.hash.indexOf('#/trade/') === 0) location.hash = '#/trade/' + forced.market;
 
-  const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home });
+  const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home, aliasOf });
 
   const ctx = {
     engine, store, router, fmt,
@@ -128,6 +159,8 @@ async function start(setup) {
         if (!next.length) return;
         for (const m of next) byId.set(m.id, m);
         listed = new Set(next.map((m) => m.id));
+        aliasMap(next, alias);
+        adoptAliases(store, alias);
         store.set({ markets: next, feed: ++feed, chartReload: Date.now() });
         const cur = store.get();
         if (listed.has(cur.market)) return;

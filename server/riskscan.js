@@ -200,6 +200,9 @@ function perpsDetect(o) {
 // allFills: from LOOKBACK earlier, so positions opened a little before the window are known (riskperps.positions). accts: the prop
 // trade accounts { [id]: { uid, fs, start, rules } }.
 const LOOKBACK = 2 * 864e5;
+// Trading engine fills of a stock, index or commodity mirrored before Dec 28 2026 carry the old id (AAPL-PERP); read as the current
+// one (XYZ-AAPL-PERP, server/pte/instruments.js canon), so a position that spans the change is one round trip in one class
+const canonFills = (rows) => { const PI = require('./pte/instruments'); for (const f of rows) f.market = PI.canon(f.market); return rows; };
 async function perpsData(since) {
   const none = { fills: [], allFills: [], positions: [], funding: [], fsOf: {}, accts: {}, oiOf: null };
   try {
@@ -208,6 +211,7 @@ async function perpsData(since) {
       db.all("SELECT p.acct_id, p.market, p.sz::float sz, p.lev, ta.rules FROM trade_positions p JOIN trade_accounts ta ON ta.id=p.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND ta.status = 'active'"),
       db.all("SELECT fu.acct_id, fu.market, fu.hour, fu.amount::float amount FROM trade_funding fu JOIN trade_accounts ta ON ta.id=fu.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND fu.hour > $1", [since]),
       db.all("SELECT id, user_id, fs_account, start_balance::float start_balance, rules FROM trade_accounts WHERE kind <> 'practice' AND fs_account IS NOT NULL")]);
+    canonFills(allFills);
     const t0 = +new Date(since); const fills = allFills.filter((f) => +new Date(f.created_at) > t0);
     let oiOf = null; try { const feed = require('./trade/feed'); if (feed.enabled()) { const F = feed.get(); oiOf = (m) => { try { const q = F.quote(m); return q && q.oi > 0 ? { oi: q.oi, mark: q.mark } : null; } catch (e) { return null; } }; } } catch (e) { oiOf = null; }
     return { fills, allFills, positions, funding, fsOf: Object.fromEntries(tas.map((t) => [t.id, t.fs_account])), accts: Object.fromEntries(tas.map((t) => [t.id, { uid: t.user_id, fs: t.fs_account, start: t.start_balance, rules: t.rules || {} }])), oiOf };
@@ -619,7 +623,7 @@ async function evidence(code, days) {
   // links as seen from this trader (a link between two other sign-ups that does not involve them is not shown here)
   const link = (a, b) => (a === uid ? LW[b] || [] : b === uid ? LW[a] || [] : (LW[a] && LW[b] ? ['Both linked to this trader'] : []));
   const same = (a, b) => { const o = a === uid ? b : b === uid ? a : null; return o != null && (LW[o] || []).some((w) => idWhy.includes(w)); };
-  const pos = RP.positions(own.concat(near));
+  const pos = RP.positions(canonFills(own.concat(near)));
   const every = RP.crossDetect({ pos, accts: A, link, same, since, th: { hedge: [T('hedge')[0], 1], copy: [T('copy')[0], 1, T('copy')[2]], group: T('group') } }).filter((x) => x.uids.includes(uid));
   const reach = (x) => (x.type === 'hedge' ? T('hedge')[1] : x.type === 'copy' ? T('copy')[1] : 0);
   const matches = every.map((x) => ({ type: x.type, label: NAME[x.type], key: x.key, sum: x.sum, ev: x.ev, count: x.n, need: reach(x) || null, fires: x.type === 'group' || x.n >= reach(x), uids: x.uids, link: x.link || [] }));

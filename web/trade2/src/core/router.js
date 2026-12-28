@@ -3,28 +3,32 @@
      #/markets          phone: market list
      #/portfolio        phone: positions, orders and history for all markets
      #/account          phone: account, rules and settings
-   An unknown market id falls back to the default market. The router writes screen and market into the store. */
+   An unknown market id falls back to the default market; an old id of a market (aliasOf: AAPL-PERP -> XYZ-AAPL-PERP) opens it.
+   The router writes screen and market into the store. */
 
 export const SCREENS = ['trade', 'markets', 'portfolio', 'account'];
 
-export function parseHash(hash, knownMarket, fallbackMarket) {
+export function parseHash(hash, knownMarket, fallbackMarket, aliasOf) {
   const parts = String(hash || '').replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
   const screen = SCREENS.includes(parts[0]) ? parts[0] : 'trade';
-  const m = parts[0] === 'trade' && parts[1] ? parts[1].toUpperCase() : null;
-  return { screen, market: m && knownMarket(m) ? m : null, fallbackMarket };
+  const m0 = parts[0] === 'trade' && parts[1] ? parts[1].toUpperCase() : null;
+  const m = m0 && aliasOf ? aliasOf(m0) : m0;
+  return { screen, market: m && knownMarket(m) ? m : null, fallbackMarket, renamed: !!m0 && m !== m0 };
 }
 
-export function createRouter(store, { knownMarket, defaultMarket }) {
+export function createRouter(store, { knownMarket, defaultMarket, aliasOf }) {
   const first = store.get().market || defaultMarket;
   /* the first history entry gets its market in the address, so Back to it brings that market again */
-  const start = parseHash(location.hash, knownMarket, defaultMarket);
+  const start = parseHash(location.hash, knownMarket, defaultMarket, aliasOf);
   if (start.screen === 'trade' && !start.market) {
     try { history.replaceState(history.state, '', '#/trade/' + encodeURIComponent(first)); } catch (e) { /* a frame with no address */ }
   }
   function apply() {
-    const r = parseHash(location.hash, knownMarket, defaultMarket);
+    const r = parseHash(location.hash, knownMarket, defaultMarket, aliasOf);
     /* no hash at all: that is the entry the app was opened on */
     const market = r.market || (location.hash ? store.get().market : first) || defaultMarket;
+    /* an old id in the address becomes the current one (same history entry) */
+    if (r.market && r.renamed) { try { history.replaceState(history.state, '', '#/trade/' + encodeURIComponent(r.market)); } catch (e) { /* a frame with no address */ } }
     store.set({ screen: r.screen, market });
   }
   function go(screen, market) {

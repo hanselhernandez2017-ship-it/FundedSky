@@ -716,7 +716,7 @@ function mountChart(el, ctx, opts) {
     if (main) main.setData([]);
     indicators.setList(indList());
     indicators.setBars([], true);
-    drawings.setList(loadDrawings(mkt().id));
+    drawings.setList(loadDrawings(mkt().id, mkt().aka));
     watchTicker();
     watchAccount();
     quick.marketChanged();
@@ -1267,7 +1267,7 @@ function mountChart(el, ctx, opts) {
   applyCursor();
   indicators.setList(indList());
   makeMain();
-  drawings.setList(loadDrawings(mkt().id));
+  drawings.setList(loadDrawings(mkt().id, mkt().aka));
   const syncApi = {
     market: () => mkt().id,
     reloadDrawings: (list) => drawings.setList(list, true),
@@ -1308,7 +1308,7 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch('session', (s) => {
       setOwner(s.session);
       prefs = loadPrefs(cellId);
-      drawings.setList(loadDrawings(mkt().id));
+      drawings.setList(loadDrawings(mkt().id, mkt().aka));
       makeMain();
       applyInd();
       renderBar();
