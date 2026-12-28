@@ -244,7 +244,14 @@ async function preload(rows, opt = {}) {
   const T = await q.all('SELECT * FROM trade_accounts WHERE fs_account = ANY($1)', [ids]); const tids = T.map((x) => x.id);
   const P = tids.length ? await q.all('SELECT acct_id, market, sz, entry_px FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [tids]) : [];
   const D = tids.length ? await q.all('SELECT acct_id, day, start_equity, end_equity FROM trade_days WHERE acct_id = ANY($1::bigint[]) ORDER BY day', [tids]) : [];
-  const Y = await q.all('SELECT account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
+  const Y = await q.all('SELECT id, account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
+  // Engine 'pte' accounts: our payout hold takes nothing off the mirrored balance; the engine deducts the gross at PAYOUT_APPROVED
+  // (journal sequence pte_payouts.ext_seq), and our balance shows it once the ingester's cursor (trade_accounts.ext_seq) has passed that
+  // event. Until then the payout window must not add the gross back (QA1 finding 4: $5,746 shown for $3,246 of real profit), so it
+  // counts as 0 there. Our own engine's accounts are unchanged.
+  const pteT = T.filter((x) => x.engine === 'pte').map((x) => x.id);
+  const cut = new Set(pteT.length ? (await q.all("SELECT x.payout_id FROM pte_payouts x JOIN trade_accounts t ON t.id=x.acct_id WHERE x.acct_id = ANY($1::bigint[]) AND x.status='approved' AND x.ext_seq IS NOT NULL AND x.ext_seq <= t.ext_seq", [pteT])).map((x) => Number(x.payout_id)) : []);
+  const grossOf = (ta, x) => (ta.engine === 'pte' && !cut.has(Number(x.id)) ? 0 : x.gross);
   const settings = ((await q.one("SELECT v FROM kv WHERE k=$1", [PQ.KV_KEY])) || {}).v || {};
   const fee = await feeCents(q, L);
   // the trader's share already taken this UTC month (all their accounts and every sign-up that shares their identity, the same
@@ -260,7 +267,7 @@ async function preload(rows, opt = {}) {
   for (const a of L) {
     const ta = T.find((x) => x.fs_account === String(a.id)); if (!ta) { CACHE.delete(String(a.id)); continue; }
     CACHE.set(String(a.id), { at, ta, pos: P.filter((x) => x.acct_id === ta.id), days: D.filter((x) => x.acct_id === ta.id).map((x) => ({ day: R.dayOf(x.day), start_equity: x.start_equity, end_equity: x.end_equity })),
-      pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: x.gross, balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0,
+      pays: Y.filter((x) => x.account_id === String(a.id)).map((x) => ({ status: x.status, requested_at: x.requested_at, gross: grossOf(ta, x), balance_after: x.balance_after, quote: x.quote })), settings, feeCents: fee[String(a.id)] || 0,
       monthPaid: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).n) || 0), monthOwn: Math.max(0, Number((MP.find((x) => x.id === String(a.id)) || {}).own) || 0) });
   }
   if (CACHE.size > 5000) for (const [k, v] of CACHE) if (at - v.at > TTL) CACHE.delete(k);
@@ -293,7 +300,7 @@ function inputsFor(r, a, e, opts = {}) {
     capPctFirst: capPct(r.capFirst), capPctLater: capPct(r.capLater), capFirstN: r.capFirstN, newDay: typeof r.newDay === 'boolean' ? r.newDay : undefined };
   return {
     // a trade account that is not active (paused, breached, closed) is not active for payouts either, whatever accounts.phase says
-    account: { kind: r.kind, phase: ta.status && ta.status !== 'active' ? String(ta.status) : String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length, feeBack: !!r.feeBack,
+    account: { kind: r.kind, phase: ta.status && ta.status !== 'active' ? String(ta.status) : String(a.phase), today: R.utcDay(), startBalance: +ta.start_balance, equity: Math.round((+ta.balance + upnl) * 1e6) / 1e6, splitPct: Math.round(Number(r.split)), openPositions: e.pos.length + (Number(opts.enginePos) > 0 ? Number(opts.enginePos) : 0), feeBack: !!r.feeBack,
       // the max loss line the engine judges (a trailing line moves up: rules.trailLines) and the monthly limit already used
       maxLine: (() => { const m = ta.rules && ta.rules.mode === 'perps' ? R.perpsLines(ta.rules, null).max : null; return m != null && Number.isFinite(+m) ? Math.round(+m * 1e6) / 1e6 : null; })(), monthPaid: Math.round((Number(e.monthPaid) || 0) * 1e6) / 1e6 },
     days: e.days, payouts: e.pays, settings: PQ.withRules(e.settings, rules), feeRefundCents: e.feeCents, stop: opts.stop ? String(opts.stop) : ''
@@ -321,7 +328,7 @@ function quoteFor(r, a, opts = {}) {
   // have: this login's own requests this month; null when a linked sign-up counts (left: what is left, shown instead)
   if (q.monthCap > 0) checks.push({ k: 'month', label: `Monthly payout limit of $${Number(q.monthCap).toLocaleString('en-US')} per trader (UTC month, all accounts)`, ok: !why('monthly_cap'), have: q.monthPaid == null ? null : Math.floor(q.monthPaid), need: q.monthCap, left: q.monthLeft == null ? null : Math.floor(q.monthLeft) });
   if (q.maxLine != null && why('max_loss_line')) checks.push({ k: 'line', label: 'Balance stays above the max loss line after the payout', ok: false, have: q.maxLine, need: q.maxLine });
-  checks.push({ k: 'flat', label: 'No open positions', ok: !why('open_positions'), have: e.pos.length, need: 0 });
+  checks.push({ k: 'flat', label: 'No open positions', ok: !why('open_positions'), have: e.pos.length + (Number(opts.enginePos) > 0 ? Number(opts.enginePos) : 0), need: 0 });
   checks.push({ k: 'min', label: `At least $${q.payoutMin} available`, ok: !why('below_minimum'), have: Math.floor(q.traderUsdc), need: q.payoutMin });
   if (why('pending_payout')) checks.push({ k: 'open', label: 'No other payout in review on this account', ok: false, have: r2(opts.held || 0), need: 0 });
   return { ok: q.eligible, reasons: q.reasonsBlocked.map((x) => x.message), checks, max: Math.floor(q.traderUsdc), split: q.split, cap: q.cap, lifetime: Infinity, lifetimeLeft: Infinity,

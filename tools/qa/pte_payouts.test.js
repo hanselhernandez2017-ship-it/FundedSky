@@ -234,22 +234,76 @@ T2('approved on the engine, send failed, then denied: the gross is credited back
   assert.equal((await audits(r.code, 'pte.payout.returned'))[0].meta.already, true);
 });
 
-T2('engine refusal (open position on the engine): failed, alerted, never sendable; deny is clean', async () => {
-  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+T2('open position on the engine: the request is refused up front with our sentence; nothing is held or locked', async () => {
+  const A = await fundedPte();
   await eng('POST', `/v1/accounts/${A.ext}/orders`, { clientOrderId: 'qa' + crypto.randomBytes(6).toString('hex'), instrumentId: 'BTCUSDT-PERP', side: 'BUY', type: 'MARKET', qty: '0.001' });
   await tick();
-  const r = await core.requestPayout(A.uid, A.id, 100, A.method);
-  ALERTS.length = 0;
-  assert.equal((await drive(r.code)).step, 'refused');
-  const x = await ppOf(r.code); assert.equal(x.status, 'failed'); assert.match(x.last_error, /^OPEN_POSITIONS/);
-  await tick(); assert.ok(ALERTS.some((a) => a.kind === 'payout' && /refused by the trading engine \(OPEN_POSITIONS/.test(a.text)));
-  assert.equal((await audits(r.code, 'pte.payout.refused')).length, 1);
-  await core.reviewPayout(staff, r.code, 'approve', '');
-  assert.match(await PP.sendGate(null, await payOf(r.code)), /refused this payout \(OPEN_POSITIONS/);
-  await assert.rejects(core.reviewPayout(staff, r.code, 'pay', '', null, { tx: 'qa-refused-' + r.code }), (e) => e.status === 409 && /refused this payout \(OPEN_POSITIONS/.test(e.message));
-  await core.reviewPayout(staff, r.code, 'deny', 'QA');
+  assert.equal(await PP.openPositions(A.id), 1);
+  await refused(core.requestPayout(A.uid, A.id, 100, A.method), /^Close all open positions before you request a payout\.$/);
+  assert.equal((await db.all('SELECT 1 FROM payouts WHERE account_id=$1', [A.id])).length, 0);
   assert.equal((await taRow(A.tid)).pay_lock, null);
   assert.equal((await enginePays(A.ext)).length, 0);
+});
+
+T2('engine refusal after the request (position opened meanwhile): failed, cancelled with the trader told, lock lifted; a refused payout cannot be approved or sent', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method);
+  assert.equal((await taRow(A.tid)).pay_lock, r.code);
+  // a position opened on the engine between our request and the worker's POST (pay lock races, or a fill already in flight)
+  await eng('POST', `/v1/accounts/${A.ext}/orders`, { clientOrderId: 'qa' + crypto.randomBytes(6).toString('hex'), instrumentId: 'BTCUSDT-PERP', side: 'BUY', type: 'MARKET', qty: '0.001' });
+  await tick();
+  ALERTS.length = 0;
+  const s1 = await drive(r.code); assert.deepEqual([s1.step, s1.cancelled], ['refused', true]);
+  const x = await ppOf(r.code); assert.equal(x.status, 'failed'); assert.match(x.last_error, /^OPEN_POSITIONS/);
+  await tick(); assert.ok(ALERTS.some((a) => a.kind === 'payout' && /refused by the trading engine \(OPEN_POSITIONS.*cancelled and the trader was told/.test(a.text)), JSON.stringify(ALERTS));
+  assert.equal((await audits(r.code, 'pte.payout.refused')).length, 1);
+  const p = await payOf(r.code); assert.equal(p.status, 'cancelled'); assert.match(p.note, /Refused by the trading engine \(OPEN_POSITIONS\)/);
+  assert.equal((await audits(r.code, 'payout.engine_refused')).length, 1);
+  const n = await notes(A.uid, `Payout ${r.code} could not be requested`); assert.equal(n.length, 1); assert.match(n[0].body, /Close all open positions, then request it again\. Nothing was taken from your balance\./);
+  assert.equal((await taRow(A.tid)).pay_lock, null, 'the pause is lifted');
+  assert.equal((await notes(A.uid, `Payout ${r.code} approved`)).length, 0);
+  await refused(core.reviewPayout(staff, r.code, 'approve', ''), /Only requested payouts can be approved/);
+  // a refused payout still in requested (the cancel did not run): approval is refused with the engine's reason, sending too
+  const B2 = await fundedPte();
+  const q2 = await core.requestPayout(B2.uid, B2.id, 100, B2.method);
+  await db.q("UPDATE pte_payouts SET status='failed', last_error='OPEN_POSITIONS: open positions' WHERE payout_id=(SELECT id FROM payouts WHERE code=$1)", [q2.code]);
+  await assert.rejects(core.reviewPayout(staff, q2.code, 'approve', ''), (e) => e.status === 409 && /refused this payout \(OPEN_POSITIONS.*cannot be approved\. Deny it instead\./.test(e.message));
+  assert.equal((await payOf(q2.code)).status, 'requested');
+  assert.match(await PP.sendGate(null, await payOf(q2.code)), /refused this payout \(OPEN_POSITIONS/);
+  await core.reviewPayout(staff, q2.code, 'deny', 'QA');
+  assert.equal((await taRow(B2.tid)).pay_lock, null);
+});
+
+T2('PTE approval: the trader hears "approved" only once the engine approved it (bell once, email after the commit)', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method);
+  assert.equal((await drive(r.code)).step, 'waiting');
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  assert.equal((await payOf(r.code)).status, 'approved', 'staff approval recorded');
+  assert.equal((await notes(A.uid, `Payout ${r.code} approved`)).length, 0, 'not told before the engine approved');
+  assert.equal((await audits(r.code, 'payout.approve')).length, 1);
+  assert.equal((await drive(r.code)).step, 'locked');
+  assert.equal((await ppOf(r.code)).status, 'approved');
+  assert.equal((await notes(A.uid, `Payout ${r.code} approved`)).length, 1, 'told once the engine approved');
+  assert.equal((await audits(r.code, 'pte.payout.told')).length, 1);
+  // repeated runs never tell twice
+  await db.q("DELETE FROM audit WHERE target=$1 AND action='pte.payout.close_only'", [r.code]);
+  await drive(r.code);
+  assert.equal((await notes(A.uid, `Payout ${r.code} approved`)).length, 1);
+});
+
+T2('payout window on a PTE account: the gross is added back only once our mirror shows the engine deduction (QA1 finding 4)', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' }); const cat = await core.catalog();
+  const win = async () => { const a = await db.one('SELECT * FROM accounts WHERE id=$1', [A.id]); await B.preload([a]); return R.payoutQuote(cat, a, {}).cycleProfit; };
+  assert.equal(await win(), 900);
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); const p = await payOf(r.code);
+  assert.equal(await win(), 900, 'requested: nothing deducted, nothing added back');
+  await drive(r.code); await core.reviewPayout(staff, r.code, 'approve', ''); await drive(r.code);
+  const x = await ppOf(r.code); assert.equal(x.status, 'approved'); assert.ok(Number(x.ext_seq) > 0);
+  assert.equal(await win(), 900, 'engine approved, our mirror not caught up: still the real profit');
+  // the ingester applies PAYOUT_APPROVED: balance down by the gross and the cursor past the approval
+  await db.q('UPDATE trade_accounts SET balance=balance-$2, ext_seq=$3 WHERE id=$1', [A.tid, Number(p.gross), Number(x.ext_seq)]);
+  assert.equal(await win(), 900, 'deducted and added back: still the real profit');
 });
 
 T2('uncertain request (500 after the engine acted) and a 202 review: reconciled by id, never a second payout', async () => {
@@ -301,11 +355,11 @@ T2('journal events: forward only, unknown payout ids alerted, a late REQUESTED n
   await tick(); assert.ok(ALERTS.some((a) => /did not request/.test(a.text)));
 });
 
-T2('engine not reachable: the request still commits and waits; an account not ready on the engine is refused', async () => {
+T2('engine not reachable: the request is refused before anything is held (positions unknown); an account not ready on the engine is refused', async () => {
   const A = await fundedPte(null, { noEngine: true });
-  const r = await core.requestPayout(A.uid, A.id, 100, A.method);
-  const s = await PP.syncOne((await ppOf(r.code)).id); assert.equal(s.step, 'retry');
-  assert.match((await ppOf(r.code)).last_error, /NOT_FOUND|UNKNOWN_ACCOUNT/);
+  await refused(core.requestPayout(A.uid, A.id, 100, A.method), /could not check your open positions on the trading platform\. Nothing was requested/);
+  assert.equal((await db.all('SELECT 1 FROM payouts WHERE account_id=$1', [A.id])).length, 0);
+  assert.equal((await taRow(A.tid)).pay_lock, null);
   const C = await fundedPte(null, { noEngine: true });
   // the quote passes (the mirror says active) but the engine id is missing: hold() refuses, the whole request rolls back
   await db.q('UPDATE trade_accounts SET ext_id=NULL WHERE id=$1', [C.tid]);

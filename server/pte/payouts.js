@@ -46,6 +46,7 @@
 const db = require('../db');
 const ids = require('./ids');
 const { bad } = require('../util');
+const U = () => require('../util');
 
 const pte = () => require('./client');
 const core = () => require('../core');
@@ -153,6 +154,22 @@ async function sendGate(c, p) {
 function settleKey(tenantId, x) { return `pte:${tenantId || '-'}:${x.ext_acct}:${x.ext_payout_id}`; }
 async function tenant() { try { const c = await I().cfg('pte'); return (c && c.tenantId) || ''; } catch (e) { return ''; } }
 
+// core.requestPayout, before its transaction: how many positions the FundedSky account has open on the engine (trade_positions is not
+// mirrored for engine accounts). 0 for an account that does not trade on the engine; throws a plain refusal when the engine cannot be
+// read, so a payout is never requested on an account that may still hold a position (the engine would refuse it: OPEN_POSITIONS).
+async function openPositions(fsId) {
+  const ta = await db.one('SELECT engine, ext_id, status FROM trade_accounts WHERE fs_account=$1', [String(fsId || '')]);
+  if (!isPte(ta) || !ta.ext_id) return 0;
+  let r;
+  try { r = await pte().call('GET', `/v1/accounts/${ta.ext_id}`, { as: PLATFORM_AS }); } catch (e) {
+    console.error(`[pte] payout request on ${fsId}: positions not readable: ${why(e)}`);
+    bad('We could not check your open positions on the trading platform. Nothing was requested; try again in a minute.', 503);
+  }
+  const list = r && r.data && Array.isArray(r.data.positions) ? r.data.positions : null;
+  if (!list) bad('We could not check your open positions on the trading platform. Nothing was requested; try again in a minute.', 503);
+  return list.filter((p) => p && Number(p.qty) !== 0 && Number.isFinite(Number(p.qty))).length;
+}
+
 // ---------- state ----------
 // forward-only moves: an older answer (a replay, a late journal event) never takes a row back
 const FROM = { review: ['sending', 'failed'], approved: ['sending', 'failed', 'review'], rejected: ['sending', 'failed', 'review'], failed: ['sending'] };
@@ -168,7 +185,7 @@ function alert(text, data) { setImmediate(() => { try { I().alert('payout', text
 const why = (e) => `${e.code || 'ERROR'}: ${e.message}`;
 
 async function load(id) {
-  return db.one(`SELECT x.*, p.code, p.status AS pstatus, p.reviewed_by, p.user_id, p.account_id, t.status AS tstatus, t.closed_reason, t.pay_lock, t.engine
+  return db.one(`SELECT x.*, p.code, p.status AS pstatus, p.reviewed_by, p.user_id, p.account_id, p.amount AS pamount, p.method AS pmethod, p.fee_refund AS pfee_refund, t.status AS tstatus, t.closed_reason, t.pay_lock, t.engine
     FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id JOIN trade_accounts t ON t.id=x.acct_id WHERE x.id=$1`, [id]);
 }
 // the engine's record of this payout (GET, retried by the client), or null
@@ -255,8 +272,12 @@ async function refuse(x, e) {
   const m = await move(db, x.id, 'failed', { last_error: why(e).slice(0, 300) });
   if (!m) return { step: 'raced' };
   await audit(db, null, 'pte.payout.refused', x.code, { engine: 'pte', account: x.ext_acct, code: e.code, detail: e.detail || undefined });
-  alert(`:x: Payout ${x.code} was refused by the trading engine (${e.code}: ${e.message}). Nothing was taken from the account. Deny it in Risk, Payouts.`, { payout: x.code, engine: 'pte', status: 'refused', code: e.code });
-  return { step: 'refused', code: e.code };
+  // a request still waiting for review is cancelled with the trader told why, and the pay lock lifts (core.engineRefused); one staff
+  // already approved stays for staff to deny (core refuses approving or sending a refused payout)
+  let cancelled = null;
+  try { cancelled = await core().engineRefused(x.code, e.code); } catch (err) { console.error(`[pte] payout ${x.code}: cancel after the engine refusal failed: ${err.message}`); }
+  alert(`:x: Payout ${x.code} was refused by the trading engine (${e.code}: ${e.message}). Nothing was taken from the account. ${cancelled ? 'It was cancelled and the trader was told; trading is open again.' : 'Deny it in Risk, Payouts.'}`, { payout: x.code, engine: 'pte', status: 'refused', code: e.code, cancelled: !!cancelled });
+  return { step: 'refused', code: e.code, cancelled: !!cancelled };
 }
 
 async function review(x, approve) {
@@ -318,6 +339,22 @@ async function reopen(x) {
   return { step: skip ? 'open_skipped' : 'open', skipped: skip || undefined, unlocked: !lock.locked };
 }
 
+// The trader is told "approved" (payok email, bell, dashboard) only now, once the engine has approved and deducted it (owner, Dec 27
+// 2026): core.reviewPayout skips both for engine accounts, and server/trader.js shows the payout as still in review until then. Once
+// per payout: the marker audit row is written with the bell in one transaction, the email goes after the commit.
+async function tell(x) {
+  const told = await db.tx(async (c) => {
+    const p = await c.one('SELECT id, status FROM payouts WHERE id=$1 FOR UPDATE', [x.payout_id]);
+    if (!p || p.status !== 'approved') return false;
+    if (await c.one("SELECT 1 FROM audit WHERE target=$1 AND action='pte.payout.told'", [x.code])) return false;
+    await audit(c, null, 'pte.payout.told', x.code, { engine: 'pte', account: x.ext_acct, payoutId: x.ext_payout_id });
+    await core().notify(c, x.user_id, `Payout ${x.code} approved`, `${U().money(x.pamount)} is being sent to ${x.pmethod}.`, 'payouts');
+    return true;
+  });
+  if (told) require('../mail').t('payok', x.user_id, { amount: U().money(x.pamount), method: x.pmethod, url: require('../auth').BASE() + '/app#payouts', payout: x.code, fee_refund: Number(x.pfee_refund) || '' });
+  return { step: 'told', told };
+}
+
 // The engine approved (deducted) a payout we then did not pay: the gross goes back once, as profit (the deduction was profit)
 async function giveBack(x) {
   const adjustmentId = x.ext_payout_id + ':back';
@@ -349,7 +386,7 @@ async function syncOne(id, depth = 0) {
   if (!isPte(x)) return { step: 'not_pte' };
   const P = x.pstatus;
   const M = await markers(x.code);
-  const again = async (r) => (depth < 4 && r && ['reconciled', 'replayed', 'sent', 'approved', 'rejected', 'close_only', 'returned'].includes(r.step) ? syncOne(id, depth + 1) : r);
+  const again = async (r) => (depth < 4 && r && ['reconciled', 'replayed', 'sent', 'approved', 'rejected', 'close_only', 'returned', 'told'].includes(r.step) ? syncOne(id, depth + 1) : r);
   try {
     if (x.status === 'sending') {
       const f = await find(x);
@@ -367,6 +404,7 @@ async function syncOne(id, depth = 0) {
     }
     if (x.status === 'approved') {
       if (P === 'requested') return M.has('pte.payout.mismatch') ? { step: 'waiting' } : mismatch(x, 'the trading engine approved it before FundedSky did');
+      if (P === 'approved' && !M.has('pte.payout.told')) return again(await tell(x));
       if (P === 'approved' || P === 'failed') return M.has('pte.payout.close_only') ? { step: 'locked' } : again(await closeOnly(x));
       if (NO.includes(P) && !M.has('pte.payout.returned')) return again(await giveBack(x));
       if (M.has('pte.payout.close_only') && !M.has('pte.payout.open')) return await reopen(x);
@@ -408,6 +446,7 @@ const DUE = `SELECT x.id FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id
      OR (x.status='approved' AND (
           (p.status='requested' AND NOT ${AUD('pte.payout.mismatch')})
        OR (p.status IN ('approved','failed') AND NOT ${AUD('pte.payout.close_only')})
+       OR (p.status='approved' AND NOT ${AUD('pte.payout.told')})
        OR (p.status IN ('denied','cancelled') AND NOT ${AUD('pte.payout.returned')})
        OR (p.status IN ('paid','denied','cancelled') AND ${AUD('pte.payout.close_only')} AND NOT ${AUD('pte.payout.open')})))
      OR (x.status='rejected' AND p.status IN ('approved','failed','paid') AND NOT ${AUD('pte.payout.mismatch')})
@@ -459,4 +498,4 @@ function start(o = {}) {
 }
 function stop() { stopped = true; if (iv) clearInterval(iv); iv = null; if (timer) clearTimeout(timer); timer = null; return (running || Promise.resolve()).catch(() => {}); }
 
-module.exports = { isPte, withFs, hold, release, lockSync, sendGate, settleKey, onEvent, syncOne, sweep, kick, start, stop, _opts: opts, _backoff: backoff };
+module.exports = { openPositions, isPte, withFs, hold, release, lockSync, sendGate, settleKey, onEvent, syncOne, sweep, kick, start, stop, _opts: opts, _backoff: backoff };
