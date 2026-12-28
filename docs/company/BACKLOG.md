@@ -96,3 +96,6 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [SUP/LEG] Review new Trade 2 engine-account sentences: IOC/post-only not filled, engine halt, engine cancel reasons (server/pte/tradeapi.js).
 - [ENG/engine team] trailingLockProfit meaning (our line copies the fake: min(peak - rate*limitBase, initial + lock)); replay journals for any engine accounts created before the floor fix (check count of engine='pte' on production first).
 - [SUP/LEG] Word the payout refusal bell ("Payout X could not be requested ... because ...").
+- [ENG] PTE: payouts review_refused not retried with backoff (sweep alerts every 10 s until staff deny); tradeapi TIF_IN own-key check; move cancelPayout comment (core.js) back above cancelPayout.
+- [SUP/LEG] Engine-refused payout: bell text, and whether an email is wanted (today bell only + "Trading resumed" bell).
+- [RISK] Confirm the real engine raises the trailing peak on balance adjustments (our mirror does, which errs safe).
