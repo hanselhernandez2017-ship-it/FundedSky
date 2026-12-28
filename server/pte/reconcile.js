@@ -151,6 +151,9 @@ async function lagCheck() {
 // ---------- nightly report ----------
 const ACCT_STATUS = { ACTIVE: ['active', 'paused'], PAYOUT_REVIEW: ['active', 'paused'], PASSED: ['passed'], FAILED: ['breached'], CLOSED: ['closed'] };
 const FS_PHASE = { ACTIVE: ['active', 'review'], PAYOUT_REVIEW: ['active', 'review'], PASSED: ['passed'], FAILED: ['breached', 'closed'], CLOSED: ['closed'] };
+// a passed evaluation that moved on (a funded or next-phase account has it as parent_id) is closed at FundedSky and stays PASSED on
+// the engine: that is a match, not a difference
+const PASSED_MOVED_ON = ['closed'];
 const PAY_STATUS = { review: ['REQUESTED'], approved: ['APPROVED'], rejected: ['REJECTED', null], failed: [null], sending: [null, 'REQUESTED'] };
 
 async function nightly() {
@@ -159,7 +162,8 @@ async function nightly() {
   const diff = (o) => { rep.diffs.push(o); };
   // our side first (the engine can then only be ahead of it)
   const ours = await db.all(`SELECT t.id, t.ext_id, t.fs_account, t.status, t.balance, t.ext_seq, t.ext_status, t.closed_at, a.phase,
-      (SELECT count(*)::int FROM trade_fills f WHERE f.acct_id=t.id AND f.ext_seq IS NOT NULL) AS fills
+      (SELECT count(*)::int FROM trade_fills f WHERE f.acct_id=t.id AND f.ext_seq IS NOT NULL) AS fills,
+      EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) AS kid
     FROM trade_accounts t LEFT JOIN accounts a ON a.id=t.fs_account WHERE t.engine='pte' ORDER BY t.id`);
   const pays = await db.all(`SELECT x.id, x.acct_id, x.ext_acct, x.ext_payout_id, x.status, x.amount, x.created_at, x.updated_at, p.code, p.status AS pstatus
     FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id ORDER BY x.id`);
@@ -199,9 +203,10 @@ async function nightly() {
       continue;
     }
     rep.compared++;
-    if (!(ACCT_STATUS[e.status] || []).includes(r.status)) diff(Object.assign({}, base, { what: 'status', ours: r.status, engine: e.status }));
+    const movedOn = e.status === 'PASSED' && !!r.kid;
+    if (!(ACCT_STATUS[e.status] || []).includes(r.status) && !(movedOn && PASSED_MOVED_ON.includes(r.status))) diff(Object.assign({}, base, { what: 'status', ours: r.status, engine: e.status }));
     if (r.ext_status !== e.status) diff(Object.assign({}, base, { what: 'engine status we recorded', ours: r.ext_status, engine: e.status }));
-    if (r.fs_account && r.phase && !(FS_PHASE[e.status] || []).includes(r.phase)) diff(Object.assign({}, base, { what: 'account phase', ours: r.phase, engine: e.status }));
+    if (r.fs_account && r.phase && !(FS_PHASE[e.status] || []).includes(r.phase) && !(movedOn && PASSED_MOVED_ON.includes(r.phase))) diff(Object.assign({}, base, { what: 'account phase', ours: r.phase, engine: e.status }));
     if (differ(r.balance, e.balance)) diff(Object.assign({}, base, { what: 'balance', ours: num(r.balance), engine: num(e.balance) }));
     try {
       const n = await engineFills(r.ext_id, cursor);
