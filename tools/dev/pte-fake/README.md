@@ -51,7 +51,9 @@ Do not treat these as facts about the real engine:
 - Orders during `PAYOUT_REVIEW` are refused with `ACCOUNT_LOCKED`.
 - Prices: bid and ask are one tick either side of the mark; a resting limit fills when the mark passes through it.
 - Money is rounded to 8 decimals using floating point. Maintenance margin is 0.5 %.
-- Instrument logos: each built-in instrument has `logoUrl` as a `data:image/svg+xml` address (a coloured disc with the symbol).
-  The real engine's field name and address form are not known yet.
+- Instrument logos: each built-in instrument has `iconUrl` as a path on the engine, `/v1/instruments/<id>/icon` (the real engine
+  sends `iconUrl` as a relative path; its exact shape is not in the spec). That path needs a token like any v1 read and answers a
+  coloured disc with the symbol (SVG). `/static/icons/<SYM>.svg` answers the same with no token. `state.iconReads` records
+  `{ path, auth }` for each icon request. `/_fake/instrument` passes `iconUrl` (or another logo field) through as given.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,
   `weekdaysOnly`, `maxDepthShare`, stats and daily reports.

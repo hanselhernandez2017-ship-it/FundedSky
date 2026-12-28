@@ -1,7 +1,7 @@
 'use strict';
 /* REST routes of the fake engine: the v1 paths from the OpenAPI file, plus /_fake/* test controls (no auth).
    Book, ticker, trades and candles are in market.js; /v1/webhook* is in hooks.js; /v1/ws is in ws.js. */
-const { Fail, dec } = require('./state');
+const { Fail, dec, fakeLogoSvg, colourOf } = require('./state');
 
 const ALL = ['platform', 'reviewer', 'trader'];
 const PLATFORM = ['platform'];
@@ -133,6 +133,13 @@ module.exports = function rest(route, state) {
     const day = new Date().toISOString().slice(0, 10);
     return ok({ from: c.query.get('from') || day, to: c.query.get('to') || day, days: [{ day, ...totals }], totals });
   });
+
+  /* Instrument icons (iconUrl is a path on the engine). /v1/... needs a token like any v1 read; /static/icons/<SYM>.svg needs none.
+     state.iconReads records { path, auth } for every icon request (auth: an Authorization header was sent), so tests can check
+     who got credentials. */
+  const icon = (sym, path, auth) => { state.iconReads.push({ path, auth }); const s = String(sym || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || '?'; return { status: 200, raw: Buffer.from(fakeLogoSvg(s, colourOf(s))), type: 'image/svg+xml' }; };
+  route('GET', '/v1/instruments/{id}/icon', ALL, (c) => { const i = state.instrument(c.params.id); return icon(i.base, c.url.pathname, !!c.req.headers.authorization); });
+  route('GET', '/static/icons/{file}', null, (c) => { const m = /^([A-Za-z0-9]+)\.svg$/.exec(c.params.file); if (!m) throw new Fail(404, 'NOT_FOUND', 'no such icon'); return icon(m[1], c.url.pathname, !!c.req.headers.authorization); });
 
   /* ---------- test controls ---------- */
   const targets = (body) => (body.accountId ? [state.requireAccount(body.accountId)] : [...state.accounts.values()].filter((a) => a.status === 'ACTIVE'));

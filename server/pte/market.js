@@ -433,22 +433,24 @@ function create(deps) {
   // What the engine listed and what became a market of ours, with the reason for each instrument that did not. Public market data
   // only: no key, token or header is read here.
   const count = (rows, f) => { const out = {}; for (const x of rows) { const k = String(f(x) == null ? '(none)' : f(x)).slice(0, 40) || '(empty)'; out[k] = (out[k] || 0) + 1; } return out; };
-  // logo fields show the host only: the address could carry a signed query
+  // logo fields show the host only: the address could carry a signed query. A path on the engine shows the engine's host
+  // (eh: client.engineHost(), host[:port] of the configured base), never the path.
   const LOGO_KEYS = new Set(require('./logos').FIELDS);
-  const hostOnly = (v) => { const s = typeof v === 'string' ? v : v && typeof v === 'object' && typeof v.url === 'string' ? v.url : ''; if (/^data:/i.test(s)) return '(data address, ' + s.length + ' chars)'; try { const u = new URL(s); return '(' + u.protocol + '//' + u.hostname + '/...)'; } catch (e) { return s ? '(' + s.length + ' chars)' : v; } };
-  const fieldsOf = (x) => { if (!x || typeof x !== 'object') return { value: String(x).slice(0, 80) }; const out = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) out[k.slice(0, 40)] = LOGO_KEYS.has(k) && v != null && v !== '' ? hostOnly(v) : v == null || typeof v !== 'object' ? (typeof v === 'string' ? v.slice(0, 80) : v) : Array.isArray(v) ? '[' + v.length + ' items]' : '{' + Object.keys(v).slice(0, 8).join(', ') + '}'; return out; };
+  const hostOnly = (v, eh) => { const s = typeof v === 'string' ? v : v && typeof v === 'object' && typeof v.url === 'string' ? v.url : ''; if (/^data:/i.test(s)) return '(data address, ' + s.length + ' chars)'; if (/^\/(?!\/)/.test(s)) return '(relative path, resolved against engine base ' + (eh || 'not configured') + '/...)'; try { const u = new URL(s); return '(' + u.protocol + '//' + u.hostname + '/...)'; } catch (e) { return s ? '(' + s.length + ' chars)' : v; } };
+  const fieldsOf = (x, eh) => { if (!x || typeof x !== 'object') return { value: String(x).slice(0, 80) }; const out = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) out[k.slice(0, 40)] = LOGO_KEYS.has(k) && v != null && v !== '' ? hostOnly(v, eh) : v == null || typeof v !== 'object' ? (typeof v === 'string' ? v.slice(0, 80) : v) : Array.isArray(v) ? '[' + v.length + ' items]' : '{' + Object.keys(v).slice(0, 8).join(', ') + '}'; return out; };
   async function inventory() {
     // a fresh read of the list, so the page shows what the engine says now
     listAt = 0; let error = null;
     try { await ready(); } catch (e) { error = e; }
     const L = lastLoad; const rows = L ? L.rows.filter((x) => x && typeof x === 'object') : [];
+    const eh = o.client.engineHost ? await o.client.engineHost() : '';
     return {
       error: error ? { status: error.status, code: error.code, message: error.message, detail: error.detail ? String(error.detail).slice(0, 200) : undefined } : null,
       listedAt: L ? L.at : null, engineCount: L ? L.rows.length : 0,
       kinds: count(rows, (x) => x.kind), quotes: count(rows, (x) => x.quote), statuses: count(rows, (x) => x.status),
-      sample: rows.slice(0, 3).map(fieldsOf),
+      sample: rows.slice(0, 3).map((x) => fieldsOf(x, eh)),
       // the first instrument's field names and which logo field was found on how many instruments (server/pte/logos.js describe)
-      instrumentKeys: Object.assign(require('./logos').describe(rows), { served: o.logos.stats() }),
+      instrumentKeys: Object.assign(require('./logos').describe(rows), { engineBase: eh || null, served: o.logos.stats() }),
       mappedCount: list.size, mapped: [...list.values()].slice(0, 200).map((i) => ({ id: i.id, pteId: i.pteId, status: i.status })),
       unmapped: L ? L.skipped.slice(0, 500) : []
     };
