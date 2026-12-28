@@ -900,6 +900,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
   let capHit = null;
   // engine (PTE) accounts: positions live on the engine (not in trade_positions), so they are read from it before the transaction (no
   // network call inside it) and the quote refuses with its usual sentence; an engine we cannot read refuses too (fail closed)
+  if (!(await db.one('SELECT 1 FROM accounts WHERE id=$1 AND user_id=$2', [accountId, userId]))) bad('Account not found', 404);
   const enginePos = await require('./pte/payouts').openPositions(accountId);
   return payRun(accountId, async (c, ta) => {
     const cat = await catalog();
