@@ -23,7 +23,7 @@ function stopped(env, pos) {
   const a = env.account;
   if (!a) return 'No account.';
   if (a.status === 'breached' || a.status === 'passed') return a.statusReason || 'This account is read only.';
-  if (a.status === 'halted') return a.haltedUntil ? 'Daily Loss limit reached: trading stops until 00:00 UTC.' : a.statusReason || 'Trading on this account is paused.';
+  if (a.status === 'halted') return a.statusReason || 'Trading on this account is paused.';
   const t = env.status(pos.market);
   if (t.status === 'halted') return t.statusReason || 'Orders, fills and triggers wait until it reopens.';
   if (env.conn && ['reconnecting', 'paused', 'down'].includes(env.conn.state)) return 'Reconnecting to the price feed. Orders open again when prices return.';

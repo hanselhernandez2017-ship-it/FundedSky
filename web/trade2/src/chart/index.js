@@ -854,6 +854,8 @@ function mountChart(el, ctx, opts) {
     prefs.scale = 'auto';
     prefs.show = { ...DEFAULT_PREFS.show };
     persist();
+    // the shared Show Positions & Orders setting is part of this menu, so it resets too
+    ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: true } });
     indicators.setList(prefs.ind);
     if (prefs.type !== 'candles') { prefs.type = 'candles'; persist(); makeMain(); } else { main.priceScale().applyOptions({ mode: 0 }); scaleMode(); paintMark(); makeWatermark(); }
     indicators.setBars(bars, true);
@@ -875,7 +877,7 @@ function mountChart(el, ctx, opts) {
   /* ---------- screenshot, fullscreen, landscape ---------- */
   function screenshot() {
     let c;
-    try { c = chart.takeScreenshot(); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
+    try { c = chart.takeScreenshot(true); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
     const m = mkt();
     const d = new Date(ctx.now());
     const stamp = 'FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';

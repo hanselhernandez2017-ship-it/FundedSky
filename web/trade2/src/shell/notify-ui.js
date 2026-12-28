@@ -62,10 +62,10 @@ export function initNotify(ctx) {
     const acc = ctx.account(ev.accountId);
     const label = acc ? acc.label : '';
     if (ev.type === 'rule' && ev.level !== 'warn' && (ev.accountId === s.accountId || ev.level === 'breach' || ev.level === 'pass')) {
-      const title = ev.level === 'breach' ? 'Account Breached' : ev.level === 'pass' ? 'Profit Target Reached' : ev.level === 'pause' ? 'Daily Loss Limit Reached' : 'Rule Warning';
-      const rule = ev.level === 'pause' || (ev.data && ev.data.rule === 'Daily Loss') ? 'daily' : 'max';
+      const title = ev.level === 'breach' ? 'Account Breached' : ev.level === 'pass' ? 'Profit Target Reached' : 'Rule Warning';
+      const rule = (ev.data && ev.data.rule === 'Daily Loss') ? 'daily' : 'max';
       const key = ev.level === 'pass' ? 'target-' + ev.accountId : 'rule-' + rule + '-' + ev.accountId;
-      notify('rule', { title, body: label + ': ' + ev.message, key, tone: ev.level === 'pass' ? 'sk' : ev.level === 'breach' || ev.level === 'pause' ? 'no' : 'wa', sound: ev.level === 'pass' ? 'tp' : 'warning' });
+      notify('rule', { title, body: label + ': ' + ev.message, key, tone: ev.level === 'pass' ? 'sk' : ev.level === 'breach' ? 'no' : 'wa', sound: ev.level === 'pass' ? 'tp' : 'warning' });
     }
     if (ev.accountId !== s.accountId) return;
     if (ev.type === 'liquidation') notify('liq', { title: 'Liquidated', body: ev.message, tone: 'no', market: ev.market });

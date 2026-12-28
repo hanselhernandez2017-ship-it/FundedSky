@@ -134,6 +134,9 @@ async function mirror(t, ta, ctx) {
       audits.push(['account.reinstate', { from: fs.phase, reason: d.reason || null, trade: 'T' + ta.id, event: e.key }]);
     }
   }
+  // trading days as Trade 2 counts them: every UTC day with a fill, today and the day of a breach included (a breached account never rolls)
+  const td = (await t.one('SELECT count(*)::int AS n FROM trade_days WHERE acct_id=$1 AND trades > 0', [ta.id])).n;
+  if (td !== fs.days_traded) set.days_traded = td; else delete set.days_traded;
   const ks = Object.keys(set);
   if (ks.length) await t.q(`UPDATE accounts SET ${ks.map((k, i) => `${k}=$${i + 2}`).join(', ')} WHERE id=$1`, [fs.id, ...ks.map((k) => (k === 'steps' ? JSON.stringify(set[k]) : set[k]))]);
   for (const [action, meta] of audits) await t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', [action, fs.id, JSON.stringify(meta)]);
@@ -150,7 +153,6 @@ async function dayClosed(t, ta, fs, d, set) {
     ON CONFLICT (account_id,day) DO UPDATE SET pnl=$3, n_trades=$4, eod_balance=$5, floor=$6, closed=true, start_equity=$7, end_equity=$8`, [fs.id, d.day, pnl, n, r2(d.balance != null ? d.balance : ta.balance), floor, r2(start), r2(end)]);
   if (had && had.closed) return;
   if (n > 0) {
-    set.days_traded = (set.days_traded != null ? set.days_traded : (fs.days_traded || 0)) + 1;
     const best = set.best_day != null ? set.best_day : +fs.best_day; if (pnl > best) set.best_day = pnl;
     if (fs.kind === 'funded') {
       const r = R.rulesFor(await core().catalog(), fs);

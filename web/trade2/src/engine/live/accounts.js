@@ -33,7 +33,7 @@ export function toCaps(caps) {
 }
 
 /* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
-   closed and a liquidated Practice -> halted (no haltedUntil: staff or a reset brings it back). */
+   closed and a liquidated Practice -> halted (staff or a reset brings it back). */
 export function statusOf(a) {
   if (a.status === 'active' && a.payLock) return 'payout-review';
   if (a.status === 'active' && a.checksWait) return 'close-only';
@@ -63,7 +63,7 @@ export function rulesOf(kind, start, equity, R, L) {
     const m = R.maxLoss;
     const t = R.profitTarget;
     return {
-      dailyLoss: d ? { limit: n(d.limit), used: n(d.used), left: left0(n(d.left)), floor: n(d.floor), resetsAt: n(d.resetsAt) || nextUtcMidnight(), action: d.action === 'pause' ? 'pause' : 'breach' } : null,
+      dailyLoss: d ? { limit: n(d.limit), used: n(d.used), left: left0(n(d.left)), floor: n(d.floor), resetsAt: n(d.resetsAt) || nextUtcMidnight() } : null,
       maxLoss: m ? { limit: n(m.limit), used: n(m.used), left: left0(n(m.left)), floor: n(m.floor), type: m.type === 'trailing' ? 'trailing' : 'static' } : null,
       profitTarget: t && n(t.target) != null ? { target: n(t.target), progress: n(t.progress), left: left0(n(t.left)) } : null
     };
@@ -122,7 +122,6 @@ export function toAccount(row, st) {
     dayStartEquity: dse,
     status: st2,
     statusReason: st2 === 'active' ? '' : reason || '',
-    haltedUntil: null,
     canOpen: status === 'active' && !payLock && !checksWait,
     canClose: status === 'active' || status === 'paused',
     positionsCount: positions,

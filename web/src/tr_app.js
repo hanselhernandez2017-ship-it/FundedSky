@@ -6,6 +6,11 @@
   const money = (v) => '$' + Math.round(v).toLocaleString('en-US');
   const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + '$' + Math.abs(Math.round(v)).toLocaleString('en-US');
   const money2 = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: Number.isInteger(Number(v)) ? 0 : 2, maximumFractionDigits: 2 });
+  // Daily Loss Left and its breakdown, the same figure and words as FundedSky Trade (web/trade2 accounts/parts.js lossRoom):
+  // the day's starting equity less the limit is the line, so today's gain adds to the room
+  const dayLoss = (a) => { const p = a.perps && a.perps.left; const lf = Math.max(0, Math.floor((p && p.daily != null ? p.daily : a.dll - a.dllUsed) + 1e-6)); const diff = lf - Math.round(a.dll);
+    const why = !lf ? `Today’s loss reached the ${money(a.dll)} limit` : `Limit ${money(a.dll)}` + (diff ? `${diff > 0 ? ' + today’s gain ' : ' − today’s loss '}${money(Math.abs(diff))}` : '');
+    return { left: lf, text: money(lf), why }; };
   const pct = (v, d = 0) => v.toFixed(d) + '%';
   const MOBILE = root.dataset.mobile === '1'; const KEEP = window.__FS_KEEP || {};
   const S = { page: root.dataset.page || 'journal', tab: KEEP.tab || {}, af: KEEP.af, afm: KEEP.afm, acct: KEEP.acct || (ACC[0] || {}).id, drawer: null, toast: '', bell: false, more: false, theme: root.dataset.theme || 'dark', jYM: KEEP.jYM || null, jDay: KEEP.jDay || null, jAcct: KEEP.jAcct || 'all', q: '', tkt: KEEP.tkt || null, course: null, pts: ME.pts, redeemed: COUPONS.filter((c) => !c.used).map((c) => ({ id: c.code, code: c.code, label: c.label })), payReq: null, joined: (ME.settings.comps || {}), set: Object.assign({ twofa: false, nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: false, nComp: true, mfaPay: true, hideBr: true }, ME.settings), read: new Set(NOTES.filter((n) => n.read).map((n) => n.id)), pm: Math.max(0, METHODS.findIndex((m) => m.def)), wallet: 'ok', busy: false };

@@ -84,8 +84,7 @@ export const leftText = (v) => usd(Math.floor(v + 1e-6), { d: 0 });
 export function lossRoom(a, key) {
   const daily = key === 'daily';
   const rule = daily ? a.rules.dailyLoss : a.rules.maxLoss;
-  /* a paused account has no room until the reset */
-  const raw = daily && a.status === 'halted' && a.haltedUntil ? 0 : rule.left;
+  const raw = rule.left;
   const left = leftText(raw);
   const limit = whole(rule.limit);
   if (raw <= 0) return { left, why: (daily ? 'Today\u2019s loss' : 'Loss') + ' reached the ' + limit + ' limit' };
@@ -108,12 +107,11 @@ export function ruleRows(a) {
   const out = [];
   if (r.dailyLoss) {
     const df = r.dailyLoss.used / r.dailyLoss.limit;
-    const pause = r.dailyLoss.action === 'pause';
     /* an evaluation fails ("Breached"); a funded account is closed (Terms 4.3) */
     const ends = a.kind === 'funded' ? 'Closes the account' : 'Breached';
     const room = lossRoom(a, 'daily');
     out.push({ key: 'daily', label: 'Daily Loss', head: 'Daily Loss Left', value: room.left, limit: whole(r.dailyLoss.limit), frac: df, tone: lossTone(df), left: room.why,
-      tip: (pause ? 'Trading pauses' : ends) + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from the day\u2019s starting equity: the higher of your balance and your equity at 00:00 UTC. It resets then.' });
+      tip: ends + ' if equity falls to ' + usd(r.dailyLoss.floor) + ' before 00:00 UTC. Measured from the day\u2019s starting equity: the higher of your balance and your equity at 00:00 UTC. It resets then.' });
   }
   if (r.maxLoss) {
     const mf = r.maxLoss.used / r.maxLoss.limit;

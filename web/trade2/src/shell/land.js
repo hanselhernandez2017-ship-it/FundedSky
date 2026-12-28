@@ -21,7 +21,6 @@ export function landState(ctx, tick, pos) {
   if (!a) return { tone: '', text: 'No Account', why: 'Get an account to start trading.', block: 'all' };
   if (a.status === 'breached') return { tone: 'no', text: 'Account Breached \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
   if (a.status === 'passed') return { tone: 'sk', text: 'Account Passed \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
-  if (a.status === 'halted' && a.haltedUntil) return { tone: 'no', text: 'Daily Loss Reached \u00b7 Until 00:00 UTC', why: 'Trading stops until 00:00 UTC. You can still cancel orders.', block: 'all' };
   if (a.status === 'halted') return { tone: 'wa', text: 'Trading Paused', why: a.statusReason || 'Trading on this account is paused.', block: 'all' };
   const t = tick || {};
   if (t.status === 'halted') return { tone: 'wa', text: 'Market Paused', why: t.statusReason || 'Orders, fills and triggers wait until it reopens.', block: 'all' };
@@ -33,7 +32,7 @@ export function landState(ctx, tick, pos) {
   }
   const dl = a.rules && a.rules.dailyLoss;
   const used = dl && dl.limit ? dl.used / dl.limit : 0;
-  if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + lossPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, ' + (dl.action === 'pause' ? 'trading pauses until then.' : a.kind === 'funded' ? 'the account is closed.' : 'the account is breached.'), block: null };
+  if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + lossPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, ' + (a.kind === 'funded' ? 'the account is closed.' : 'the account is breached.'), block: null };
   return null;
 }
 

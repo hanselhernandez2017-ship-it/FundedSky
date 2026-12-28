@@ -142,6 +142,7 @@ test('1: a resize the engine refuses or does not confirm is told to the trader; 
   await fake('/_fake/next', { status: 500, method: 'POST', path: '/orders/oco', commit: false });
   const r = await api.syncTpSl(a, BTC, 'test');
   assert.equal(r.failed, 'UNCONFIRMED'); assert.equal(notes.length, 2);
+  assert.match(notes[1].body, /did not confirm the resized take profit and stop loss/); assert.doesNotMatch(notes[1].body, /may or may not|still cover only part/);
   L = await legs(a); assert.equal(L.sl.length, 1);
   assert.equal((await api.syncTpSl(a, BTC, 'test')).changed, true);
   await onePairCovers(a, 0.3);
@@ -174,7 +175,7 @@ test('4: a failed cancel during a TP / SL replacement still cancels the other le
   const r = await api.setPositionTpSl(a, { market: 'BTC-PERP', tp: null });
   assert.equal(r.ok, true);
   assert.deepEqual(r.left, [old.tp[0].clientOrderId]);
-  assert.match(r.warning, /could not cancel an old order on your BTC-PERP position \(take profit at 70000\)/);
+  assert.match(r.warning, /could not cancel an old order on your BTC-PERP position \(take profit at \$70,000\.00\)/);
   await sleep(30);
   const L = await legs(a);
   assert.ok(!L.sl.some((x) => x.clientOrderId === old.sl[0].clientOrderId), 'the old stop loss was still cancelled');
@@ -186,6 +187,19 @@ test('4: a failed cancel during a TP / SL replacement still cancels the other le
   assert.equal(r2.left, undefined);
   await sleep(30);
   const L2 = await legs(a); assert.equal(L2.tp.length, 0); assert.equal(L2.sl.length, 1); assert.equal(+L2.sl[0].stopPrice, 60500);
+});
+
+test('4: two old legs that cannot be cancelled: plural wording and both prices as money', async () => {
+  const a = await mkAcct();
+  await buy(a, 0.1);
+  await api.setPositionTpSl(a, { market: 'BTC-PERP', tp: 97000.5, sl: 60000 });
+  // the add places a new pair for the whole position; both old legs fail to cancel
+  await fake('/_fake/next', { status: 500, method: 'DELETE', commit: false });
+  await fake('/_fake/next', { status: 500, method: 'DELETE', commit: false });
+  await buy(a, 0.2);
+  await sleep(30);
+  assert.equal(notes.length, 1); assert.equal(notes[0].title, 'Old Take Profit / Stop Loss Still Open');
+  assert.match(notes[0].body, /^We could not cancel 2 old orders on your BTC-PERP position \(.*\$97,000\.50.*\)\. They can still fill\./);
 });
 
 test('live figures: an order switches the stream to an at-once read; P&L and Daily Loss Left follow the mark every second', async () => {

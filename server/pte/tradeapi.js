@@ -56,6 +56,8 @@ const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
 const iso = (us) => (num(us) ? new Date(Math.floor(+us / 1000)).toISOString() : null);
 const usd = (v) => '$' + Math.round(+v).toLocaleString('en-US');
+// a trigger price as money: cents, and more decimals for low-priced markets
+const usdPx = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
 const ORDER_TYPE = { MARKET: 'market', LIMIT: 'limit', STOP_MARKET: 'stop-market', TAKE_PROFIT_MARKET: 'take-profit-market' };
 const TIF_OUT = { GTC: 'gtc', IOC: 'ioc', FOK: 'fok', POST_ONLY: 'post-only' };
 const TIF_IN = { gtc: 'GTC', ioc: 'IOC', 'post-only': 'POST_ONLY' };
@@ -611,7 +613,7 @@ function create(deps) {
     await o.notify(a.user_id, title, body);
   }
   const LEFT_TITLE = 'Old Take Profit / Stop Loss Still Open';
-  const leftBody = (ins, left) => `We could not cancel ${left.length === 1 ? 'an old order' : left.length + ' old orders'} on your ${ins.label} position (${left.map((l) => (l.leg === 'tp' ? 'take profit' : 'stop loss') + (l.trig != null ? ' at ' + l.trig : '')).join(', ')}). It can still fill. Open FundedSky Trade and set the position's take profit and stop loss again, or close the position.`;
+  const leftBody = (ins, left) => `We could not cancel ${left.length === 1 ? 'an old order' : left.length + ' old orders'} on your ${ins.label} position (${left.map((l) => (l.leg === 'tp' ? 'take profit' : 'stop loss') + (l.trig != null ? ' at ' + usdPx(l.trig) : '')).join(', ')}). ${left.length === 1 ? 'It' : 'They'} can still fill. Open FundedSky Trade and set the position's take profit and stop loss again, or close the position.`;
   // wait up to syncWaitMs for an OCO's legs to show as open (after an uncertain or 202 answer)
   async function ocoSeen(a, cid) {
     const t0 = Date.now();
@@ -667,16 +669,16 @@ function create(deps) {
         const raw = (x) => (x ? (num(x.stopPrice) != null ? String(x.stopPrice) : String(x.limitPrice)) : null);
         const slPx = raw(all.sl[0]); const tpPx = raw(all.tp[0]);
         const before = { qty: Math.abs(pq), tp: all.tp.map(remOf), sl: all.sl.map(remOf) };
+        const unconfirmed = `Your ${ins.label} position changed size, but the trading engine did not confirm the resized take profit and stop loss. Open FundedSky Trade, check Open Orders and set them again on the position if needed.`;
         let placed;
         try { placed = await placeOco(a, ins, qty, slPx, tpPx); } catch (e) {
           if (!(e instanceof C().HttpError)) throw e;
           await warn(a, 'resize_failed', ins, { why, code: e.code || null, before }, 'Take Profit / Stop Loss Not Resized',
-            `Your ${ins.label} position changed size, but we could not resize its take profit and stop loss to cover all of it. ${e.message} They still cover only part of the position. Open FundedSky Trade and set them again on the position.`);
+            e.uncertain ? unconfirmed : `Your ${ins.label} position changed size, but we could not resize its take profit and stop loss to cover all of it. ${e.message} They still cover only part of the position. Open FundedSky Trade and set them again on the position.`);
           return { changed: false, failed: e.code || 'ERROR' };
         }
         if (!placed) {
-          await warn(a, 'resize_failed', ins, { why, code: 'UNCONFIRMED', before }, 'Take Profit / Stop Loss Not Resized',
-            `Your ${ins.label} position changed size, but the trading engine did not confirm the resized take profit and stop loss. Open FundedSky Trade, check Open Orders and set them again on the position if needed.`);
+          await warn(a, 'resize_failed', ins, { why, code: 'UNCONFIRMED', before }, 'Take Profit / Stop Loss Not Resized', unconfirmed);
           return { changed: false, failed: 'UNCONFIRMED' };
         }
         const left = await cancelLegs(a, all.tp.concat(all.sl));

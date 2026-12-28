@@ -40,7 +40,7 @@ test('account from list row and state: engine rules, day start, trading days, id
   assert.equal(a.todayPnl, -10);
   assert.equal(a.tradingDays, 3);
   assert.equal(a.minTradingDays, null);
-  assert.deepEqual(a.rules.dailyLoss, { limit: 300, used: 10, left: 290, floor: 9710, resetsAt: 1798416000000, action: 'breach' });
+  assert.deepEqual(a.rules.dailyLoss, { limit: 300, used: 10, left: 290, floor: 9710, resetsAt: 1798416000000 });
   assert.equal(a.rules.maxLoss.floor, 9500);
   assert.equal(a.rules.maxLoss.type, 'static');
   assert.deepEqual(a.rules.profitTarget, { target: 800, progress: 0, left: 800 });
