@@ -8,7 +8,7 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'trade', 'schema.sql'), 'utf8')); // FundedSky Trade: simulated perps (additive, idempotent)
   await pteSchema();
   await qtyNumeric();
-  const c =await db.one('SELECT id FROM catalog WHERE id=1');
+  const c = await db.one('SELECT id FROM catalog WHERE id=1');
   if (!c) await db.q('INSERT INTO catalog(id,data) VALUES(1,$1)', [DEFAULT_CATALOG]);
   const seed = require('./seed');
   await seed.run();

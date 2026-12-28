@@ -471,7 +471,7 @@ async function fixComp(fsId) {
 }
 
 // ---------- reconcile ----------
-const PHASE_OK = { active: ['active', 'review'], paused: ['active', 'review'], breached: ['breached'], passed: ['passed'], closed: ['closed'] };
+const PHASE_OK = { active: ['active', 'review'], provisioning: ['active', 'review'], paused: ['active', 'review'], breached: ['breached'], passed: ['passed'], closed: ['closed'] };
 async function reconcile() {
   const rows = await db.all(`SELECT t.id, t.status, t.balance, t.fs_account, a.id AS aid, a.phase, a.balance AS abal, EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) AS kid
     FROM trade_accounts t LEFT JOIN accounts a ON a.id=t.fs_account WHERE t.fs_account IS NOT NULL ORDER BY t.id`);

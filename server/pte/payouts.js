@@ -417,6 +417,8 @@ let running = null; let rerun = false; let timer = null; let iv = null; let stop
 const opts = { everyMs: 10000, lease: true };
 
 async function sweep() {
+  /* nothing to do (and no lease write or audit scan) while no account runs on the engine */
+  if (!(await db.one("SELECT 1 FROM trade_accounts WHERE engine='pte' LIMIT 1"))) return { skipped: 'no engine accounts' };
   const L = opts.lease ? await require('../lease').acquire('pte.payouts', { staleSec: 120 }) : null;
   if (opts.lease && !L) return { skipped: 'lease' };
   const out = { done: 0, results: [] };
