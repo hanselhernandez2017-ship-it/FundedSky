@@ -10,9 +10,27 @@ import { usd, clock, usedPct } from '../core/format.js';
 import { bindTips } from '../markets/tip.js';
 import { ruleRows } from './parts.js';
 import { watchRules, WARN_PCT, ALERT_PCT, leftText } from './rulewatch.js';
+import { hasRisk, openRiskSettings } from './risk.js';
 
 const PILL = ['pill', 'land', 'landscape'];
-const NAMES = { daily: ['Daily Loss Left', 'Daily Left'], max: ['Max Loss Left', 'Max Left'], target: ['Profit Target', 'Target'] };
+const NAMES = { daily: ['Daily Loss Left', 'Daily Left'], max: ['Max Loss Left', 'Max Left'], target: ['Profit Target', 'Target'],
+  /* the trader's own Risk Settings (desktop strip only) */
+  plock: ['Risk Settings Lock', 'Locked'], ploss: ['My Loss Limit Left', 'My Loss Left'], pprofit: ['To My Profit Lock', 'To Lock'], ptrades: ['Trades Today', 'Trades'] };
+/* the Risk Settings items to show: a lock first, then each control that is on */
+function pkeys(a) {
+  const p = a.personal;
+  if (!p || p.available === false) return [];
+  if (p.locked && p.lock) return ['plock'];
+  return [p.lossLimit != null && 'ploss', p.profitLock != null && 'pprofit', p.maxTrades != null && 'ptrades'].filter(Boolean);
+}
+function pmodel(a, key, now) {
+  const p = a.personal;
+  if (key === 'plock') return { value: 'Locked', tail: 'Unlocks in ' + clock(p.lock.until - now), frac: 1, tone: 'no', tip: p.lock.title + ': ' + p.lock.msg };
+  if (key === 'ptrades') { const n = p.trades || 0; const f = n / p.maxTrades; return { value: n + ' / ' + p.maxTrades, tail: '', frac: f, tone: f >= 0.9 ? 'no' : f >= 0.75 ? 'wa' : '', tip: 'Max Trades Per Day (your own setting): ' + n + ' of ' + p.maxTrades + ' used. At the limit new trades lock until 00:00 UTC.' }; }
+  if (key === 'pprofit') { const up = Math.max(0, p.today || 0); return { value: p.profitLeft != null ? toGo(Math.max(0, p.profitLeft)) : '\u2013', tail: 'to go', frac: up / p.profitLock, tone: 'sk', tip: 'Daily Profit Lock (your own setting): at ' + usd(p.profitLock, { d: 0 }) + ' up today your positions close and new trades lock until 00:00 UTC.' }; }
+  const used = Math.max(0, -(p.today || 0)); const f = used / p.lossLimit; const pct = usedPct(f);
+  return { value: p.lossLeft != null ? leftText(Math.max(0, p.lossLeft)) : '\u2013', tail: '', frac: f, tone: pct >= ALERT_PCT ? 'no' : pct >= WARN_PCT ? 'wa' : '', tip: 'Personal Daily Loss Limit (your own setting): ' + usd(used) + ' lost today of ' + usd(p.lossLimit, { d: 0 }) + '. At the limit your positions close and new trades lock until 00:00 UTC. It never fails the account.' };
+}
 
 const toGo = (v) => usd(Math.ceil(v - 1e-6), { d: 0 });
 const isFinal = (a) => a.status === 'breached' || a.status === 'passed';
@@ -22,6 +40,7 @@ const flashed = new Set();
 /* Which items a variant shows. Phone: Daily Loss and the target; Max Loss takes the target's place when it is the tighter
    limit (less money left, or 75% used) or there is no target. Landscape: one number, the limit that would be hit first. */
 function keys(a, mode) {
+  if (!a.rules) return [];
   const { dailyLoss: d, maxLoss: m, profitTarget } = a.rules;
   const has = [d && 'daily', m && 'max', profitTarget && 'target'].filter(Boolean);
   const maxFirst = !!m && (!d || (m.left < d.left));
@@ -71,24 +90,27 @@ export function mountRuleMeter(el, ctx, opts) {
 
   const paint = () => {
     const a = ctx.store.get().session.signedIn ? ctx.account() : null;
-    const show = !!(a && a.rules);
+    /* desktop: also on Practice when a Risk Settings control is on */
+    const mine = a && mode === '' ? pkeys(a) : [];
+    const show = !!(a && (a.rules || mine.length));
     el.hidden = !show;
     if (!show) { if (key !== '') { key = ''; el.innerHTML = ''; } return; }
-    const list = isFinal(a) ? [] : keys(a, mode);
-    const next = [a.id, a.status, list.join()].join('|');
+    const list = isFinal(a) ? [] : keys(a, mode).concat(mine);
+    const gear = mode === '' && !isFinal(a) && hasRisk(ctx, a);
+    const next = [a.id, a.status, list.join(), gear].join('|');
     if (next !== key) {
       key = next;
       const body = isFinal(a) ? finalHtml(a, mode) : list.map((k) => itemHtml(k, mode)).join('');
       el.innerHTML = tap
         ? '<button type="button" class="ac-rmb" aria-haspopup="dialog">' + body + (mode === 'phone' ? ICON.chevr : '') + '</button>'
-        : '<div class="ac-rmb" role="group" aria-label="Rule limits">' + body + '</div>';
+        : '<div class="ac-rmb" role="group" aria-label="Rule limits">' + body + (gear ? '<button type="button" class="ac-rmrs" data-risk title="Risk Settings">' + ICON.lock + '<span>Risk Settings</span></button>' : '') + '</div>';
     }
     const box = el.firstElementChild;
     const said = [];
     const rows = ruleRows(a);
     for (const k of list) {
       const item = box.querySelector('[data-r="' + k + '"]');
-      const m = model(a, k, ctx.now());
+      const m = NAMES[k] && k.charAt(0) === 'p' ? pmodel(a, k, ctx.now()) : model(a, k, ctx.now());
       setText(item.querySelector('[data-v]'), m.value);
       const t = item.querySelector('[data-t]');
       if (t) setText(t, m.tail);
@@ -101,6 +123,7 @@ export function mountRuleMeter(el, ctx, opts) {
       bar.firstElementChild.style.width = (Math.max(0, Math.min(1, m.frac || 0)) * 100).toFixed(1) + '%';
       said.push(NAMES[k][0] + ' ' + m.value);
       const row = rows.find((r) => r.key === k);
+      if (!tap && m.tip) item.setAttribute('data-tip', m.tip);
       if (!tap && row) item.setAttribute('data-tip', k === 'target' ? row.label + ' ' + row.value + ' of ' + row.limit + '. ' + row.tip : row.head + ' ' + row.value + '. ' + row.left + '. ' + row.tip);
     }
     if (isFinal(a)) {
@@ -114,7 +137,8 @@ export function mountRuleMeter(el, ctx, opts) {
   paint();
   const offs = [
     ctx.store.watch(['accounts', 'accountId', 'session'], paint),
-    tap ? on(el, 'click', '.ac-rmb', () => ctx.sheet({ title: 'Rules', mount: 'rules-card', opts: { variant: 'page' } })) : bindTips(el)
+    tap ? on(el, 'click', '.ac-rmb', () => ctx.sheet({ title: 'Rules', mount: 'rules-card', opts: { variant: 'page' } })) : bindTips(el),
+    on(el, 'click', '[data-risk]', () => openRiskSettings(ctx))
   ];
   const t = setInterval(paint, 1000);
   return () => { clearInterval(t); offs.forEach((f) => f()); el.innerHTML = ''; };

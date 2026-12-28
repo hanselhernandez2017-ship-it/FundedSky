@@ -14,7 +14,7 @@ import { pairName } from '../../core/format.js';
 const n = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 const ms = (v) => (v == null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
 const KIND = { practice: 'practice', eval: 'evaluation', comp: 'evaluation', funded: 'funded' };
-const FILL_KIND = { trade: 'order', close: 'order', tp: 'take-profit', sl: 'stop-loss', liquidation: 'liquidation', breach: 'breach' };
+const FILL_KIND = { trade: 'order', close: 'order', personal: 'order', tp: 'take-profit', sl: 'stop-loss', liquidation: 'liquidation', breach: 'breach' };
 const ORDER_TYPE = { tp: 'take-profit', sl: 'stop-loss' };
 const nextUtcMidnight = () => Math.floor(Date.now() / 86400e3) * 86400e3 + 86400e3;
 
@@ -96,8 +96,12 @@ export function toAccount(row, st) {
   const start = n(A ? A.start : base.start) || 0;
   const balance = n(S ? S.balance : base.balance);
   const equity = n(S ? S.equity : base.equity);
-  const st2 = statusOf({ status, payLock, checksWait });
-  const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + pairName(A.haltedMarket) + ' is halted, so you can only close or reduce positions.' : null);
+  /* the trader's own lock (Risk Settings: personal loss limit, profit lock, max trades, Lock Me Out): close only, never a breach */
+  const personal = A && A.personal ? A.personal : null;
+  const plock = !!(personal && personal.locked && personal.lock);
+  const st0 = statusOf({ status, payLock, checksWait });
+  const st2 = st0 === 'active' && plock ? 'close-only' : st0;
+  const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + pairName(A.haltedMarket) + ' is halted, so you can only close or reduce positions.' : null) || (plock && st0 === 'active' ? personal.lock.msg : null);
   const dse = A && n(A.dayStartEquity) != null ? n(A.dayStartEquity) : A && A.rules && A.rules.dailyLoss ? n(A.rules.dailyLoss.base) : null;
   const positions = S ? S.positions.length : n(base.positions) || 0;
   /* the rows the Open Orders table shows (waiting TP / SL sit on their entry order) */
@@ -122,7 +126,7 @@ export function toAccount(row, st) {
     dayStartEquity: dse,
     status: st2,
     statusReason: st2 === 'active' ? '' : reason || '',
-    canOpen: status === 'active' && !payLock && !checksWait,
+    canOpen: status === 'active' && !payLock && !checksWait && !plock,
     canClose: status === 'active' || status === 'paused',
     positionsCount: positions,
     ordersCount: orders,
@@ -136,7 +140,9 @@ export function toAccount(row, st) {
     fsAccount: base.fsAccount || (A && A.fsAccount ? { id: A.fsAccount } : null),
     payLock: payLock || null,
     /* 'pte': the account lives on the trading engine and trades only here (no old platform for it) */
-    engine: (base.engine || (A && A.engine)) === 'pte' ? 'pte' : 'fs'
+    engine: (base.engine || (A && A.engine)) === 'pte' ? 'pte' : 'fs',
+    /* Risk Settings as the server sends them (engine/live/personal.js has the shape); null until the account's state is read */
+    personal
   };
 }
 

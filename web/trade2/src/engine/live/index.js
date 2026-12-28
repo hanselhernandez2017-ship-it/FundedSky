@@ -8,6 +8,7 @@ import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
 import { toId, serverId, toCaps } from './accounts.js';
 import { get, query } from './http.js';
+import { createRiskSettings } from './personal.js';
 
 export function createLiveEngine(opts = {}) {
   const stream = createStream();
@@ -99,7 +100,9 @@ export function createLiveEngine(opts = {}) {
     setLeverage: acc.setLeverage,
     setPositionTpSl: acc.setPositionTpSl,
     resetPractice: acc.resetPractice,
-    getEquityHistory: acc.getEquityHistory
+    getEquityHistory: acc.getEquityHistory,
+    /* optional: Risk Settings (personal risk controls, personal.js) */
+    ...createRiskSettings()
   };
   return engine;
 }

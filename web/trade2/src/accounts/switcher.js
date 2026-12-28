@@ -6,6 +6,7 @@ import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { sizeBadge } from '../core/sizeart.js';
 import { paintEquity, hasEquity, dropEquity, isSample } from './equity.js';
+import { hasRisk, openRiskSettings } from './risk.js';
 import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText, acctNo, balanceText } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
@@ -61,13 +62,15 @@ function itemHtml(ctx, a) {
     + '</div>';
 }
 
-/* The menu body, used by the popover and the sheet. opts: { onPick(), onReset(id), autofocus } */
+/* The menu body, used by the popover and the sheet. opts: { onPick(), onReset(id), onRisk(), autofocus } */
 function mountList(el, ctx, opts) {
   let query = '';
   el.classList.add('ac-menu');
   el.innerHTML = '<div class="ac-mh"><label class="ac-search">' + ICON.search + '<input type="search" placeholder="Search Accounts" aria-label="Search accounts" autocomplete="off" spellcheck="false" enterkeyhint="go"></label>'
     + '<div class="ac-tabs" role="tablist" aria-label="Account types">' + TABS.map(([k, l]) => '<button type="button" role="tab" data-tab-acc="' + k + '" aria-selected="' + (k === memory.tab) + '">' + l + '</button>').join('') + '</div></div>'
-    + '<div class="ac-list" aria-label="Accounts"></div>' + (isSample(ctx) ? '<p class="ac-foot mu">Sample history in the small charts.</p>' : '');
+    + '<div class="ac-list" aria-label="Accounts"></div>'
+    + (opts.onRisk && hasRisk(ctx, ctx.account()) ? '<button type="button" class="ac-more ac-riskb" data-risk>' + ICON.lock + '<span>Risk Settings<small class="mu">Your own loss limit, profit lock, trade limit and Lock Me Out for this account</small></span>' + ICON.chevr + '</button>' : '')
+    + (isSample(ctx) ? '<p class="ac-foot mu">Sample history in the small charts.</p>' : '');
   const listEl = el.querySelector('.ac-list');
   const input = el.querySelector('input');
   let key = '';
@@ -118,6 +121,7 @@ function mountList(el, ctx, opts) {
     on(el, 'click', '[data-tab-acc]', (e, b) => { memory.tab = b.dataset.tabAcc; el.querySelectorAll('[data-tab-acc]').forEach((x) => x.setAttribute('aria-selected', String(x === b))); paint(); }),
     on(el, 'click', '[data-acc]', (e, b) => pick(b.dataset.acc)),
     on(el, 'click', '[data-reset]', (e, b) => opts.onReset(b.dataset.reset)),
+    on(el, 'click', '[data-risk]', () => opts.onRisk()),
     on(el, 'keydown', 'input', (e) => { if (e.key === 'Enter') { e.preventDefault(); const f = items()[0]; if (f) pick(f.dataset.acc); } }),
     on(el, 'keydown', '.ac-menu, input, .ac-item', (e) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -138,7 +142,7 @@ function mountList(el, ctx, opts) {
 export function openAccountSheet(ctx) {
   ctx.sheet({
     title: 'Switch Account',
-    mount: (el, c, o) => mountList(el, ctx, { onPick: o.close, onReset: (id) => { o.close(); confirmReset(ctx, id); }, autofocus: ctx.store.get().layout !== 'phone' })
+    mount: (el, c, o) => mountList(el, ctx, { onPick: o.close, onReset: (id) => { o.close(); confirmReset(ctx, id); }, onRisk: () => { o.close(); openRiskSettings(ctx); }, autofocus: ctx.store.get().layout !== 'phone' })
   });
 }
 
@@ -170,7 +174,8 @@ function mountDrop(el, ctx, opts) {
         + sizeBadge(a, 28, 'drop')
         + '<span class="ac-r1"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-money"><span class="ac-lab">Balance</span><b class="num ac-eq" data-eq></b></span></span>'
         + '<span class="ac-r2"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + stateSlot(a) + '<span class="ac-left mu" data-left></span></span></button>').join('') + '</div>'
-        + '<button type="button" class="ac-more" data-more>Account Details And Settings' + ICON.chevr + '</button>';
+        + '<button type="button" class="ac-more" data-more>Account Details And Settings' + ICON.chevr + '</button>'
+        + (hasRisk(ctx, ctx.account()) ? '<button type="button" class="ac-more" data-risk>Risk Settings' + ICON.chevr + '</button>' : '');
     }
     for (const a of list) {
       const row = el.querySelector('[data-acc="' + CSS.escape(a.id) + '"]');
@@ -183,6 +188,7 @@ function mountDrop(el, ctx, opts) {
   const offs = [
     on(el, 'click', '[data-acc]', (e, b) => { opts.close(); ctx.store.set({ accountId: b.dataset.acc }); }),
     on(el, 'click', '[data-more]', () => { opts.close(); if (ctx.openAccount) ctx.openAccount(); }),
+    on(el, 'click', '[data-risk]', () => { opts.close(); openRiskSettings(ctx); }),
     ctx.store.watch(['accounts', 'accountId'], paint)
   ];
   paint();
@@ -264,7 +270,7 @@ export function mountSwitcher(el, ctx, opts) {
       pop = h('<div class="ac-pop" role="dialog" aria-label="Switch account"><div></div></div>');
       el.appendChild(pop);
       btn.setAttribute('aria-expanded', 'true');
-      popUndo = mountList(pop.firstElementChild, ctx, { onPick: () => close(true), onReset: (id) => { close(true); confirmReset(ctx, id); }, autofocus: true });
+      popUndo = mountList(pop.firstElementChild, ctx, { onPick: () => close(true), onReset: (id) => { close(true); confirmReset(ctx, id); }, onRisk: () => { close(false); openRiskSettings(ctx); }, autofocus: true });
       document.addEventListener('pointerdown', outside, true);
       document.addEventListener('keydown', esckey, true);
     }),

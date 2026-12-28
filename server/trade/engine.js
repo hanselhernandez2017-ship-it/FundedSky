@@ -54,6 +54,10 @@
 //               Resume: the next price-loop pass and rollDue pick the waiting accounts up (a sweep and a rollDue are started at once).
 //             A prop account whose checks are waiting (it holds a halted or stale market) can only reduce positions anywhere until
 //             they run again, so it cannot trade past its lines unseen; resting orders that add exposure wait (not cancelled).
+// Personal   the trader's own Risk Settings (server/trade/personal.js: loss limit, profit lock, max trades, Lock Me Out), after the
+//             firm checks in the same transaction: afterFill, funding and the price loop (PSN.fast). While locked, placeOrder and
+//             modifyOrder refuse new exposure and execResting cancels an opening order; a personal close walks the book like a stop
+//             (fill kind 'personal'). Never a breach or a status change.
 // Concurrency every change to an account runs in one transaction that first locks its trade_accounts row (locked()). When the
 //             FundedSky account (accounts) is needed too, it is locked second (withAccount): always trade_accounts first.
 //
@@ -300,7 +304,7 @@ function create(o) {
     for (const m of acctMarkets.get(acctId) || []) { const s = byMarket.get(m); if (!s) continue; s.accts.delete(acctId); for (const [id, r] of s.orders) if (r.acct_id === acctId) s.orders.delete(id); }
     acctMarkets.delete(acctId); acctCache.delete(acctId); syncWatch();
   }
-  const changed = async (acctId, userId) => { await refresh(acctId).catch((e) => console.error('[trade] refresh', e.message)); E.emit('acct', acctId, userId); };
+  const changed = async (acctId, userId) => { await refresh(acctId).catch((e) => console.error('[trade] refresh', e.message)); await PSN.reload(acctId).catch((e) => console.error('[trade] personal refresh', e.message)); E.emit('acct', acctId, userId); };
   const emitEvents = (L) => { for (const e of L || []) E.emit('event', e); if (L && L.length) E.emit('outbox', L.length); };
   // after a change committed by someone else's transaction (bridge: openProp, adjust, pauseIn, closeIn in its own tx)
   async function notify(acctId) { const a = await db.one('SELECT user_id FROM trade_accounts WHERE id=$1', [acctId]); if (a) await changed(+acctId, a.user_id); }
@@ -513,6 +517,8 @@ function create(o) {
         (SELECT count(DISTINCT (created_at AT TIME ZONE 'UTC')::date)::int FROM trade_fills WHERE acct_id=$1 AND epoch=$2) AS n`, [a.id, a.epoch, R.utcMidnight()]);
       Object.assign(acct, { dayStartEquity: r2(+a.balance - +x.f - +x.u), dayStartAt: R.utcMidnight(), rules: null, tradingDays: x.n, minDays: null });
     }
+    // the trader's personal risk controls (Risk Settings): settings, pending loosening, lock and today's progress
+    acct.personal = await PSN.view(a, P, O, s);
     return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps, tradfi: { taker: feesFor(c, { cat: 'stocks' }).taker, maker: feesFor(c, { cat: 'stocks' }).maker } }, defaultLev: c.defaultLev, minNotional: c.minNotional, markets: marketStatus() };
   }
   // Trade 2's rules shape from the snapshot and rules.perpsCheck's lines (k). Nothing is recomputed: the max loss floor is lines.max,
@@ -616,6 +622,8 @@ function create(o) {
       const pos = P.find((p) => p.market === o.market); const psz = pos ? +pos.sz : 0; const dirn = o.side === 'buy' ? 1 : -1;
       let sz = o.sz;
       if (o.reduceOnly) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); sz = Math.min(sz, Math.abs(psz)); }
+      // the trader's own lock (personal risk controls): nothing that adds or flips exposure
+      if (!o.reduceOnly && POL.grows(psz, dirn, sz)) await PSN.gate(t, a);
       // the market's status (close-only: nothing that adds exposure), then a prop account whose rule checks are waiting
       POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn });
       if (PROP(a) && POL.grows(psz, dirn, sz)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
@@ -680,7 +688,9 @@ function create(o) {
     }
     return out;
   }
-  async function afterFill(t, a, P, O) { if (PROP(a)) return judge(t, a, P, O); const s = summary(a, P, O, quote, inst); return POL.forAccount(a).afterFill(t, a, s); }
+  async function firmAfter(t, a, P, O) { if (PROP(a)) return judge(t, a, P, O); const s = summary(a, P, O, quote, inst); return POL.forAccount(a).afterFill(t, a, s); }
+  // the firm checks first, then the trader's personal risk controls (server/trade/personal.js), in the same transaction
+  async function afterFill(t, a, P, O) { const r = await firmAfter(t, a, P, O); await PSN.check(t, a, P, O); return r; }
 
   async function cancel(acctId, orderId) {
     if (!/^\d{1,18}$/.test(String(orderId))) bad('That order was not found.', 404);
@@ -831,6 +841,7 @@ function create(o) {
       }
       if (rest > 0) {
         POL.marketGate(statusNow(r.market), { posSz: psz, sz: rest, dirn });
+        if (!r.reduce_only && POL.grows(psz, dirn, rest)) await PSN.gate(t, a);
         if (PROP(a) && POL.grows(psz, dirn, rest)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
         POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz: rest, dirn, reduceOnly: r.reduce_only, markets: mk, thinOi: thinOiOf(ins) });
         if (!r.reduce_only && rest * px < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
@@ -947,6 +958,7 @@ function create(o) {
       await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
       for (const r of [...s.orders.values()].filter((x) => crosses(x, q)).sort(priority)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
+      for (const id of [...s.accts]) await PSN.fast(id, acctCache.get(id)).catch((e) => console.error('[trade] personal check ' + id, e.message));
       ticks.price = new Date();
     } finally { busy.delete(m); }
   }
@@ -975,6 +987,8 @@ function create(o) {
           // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
           if (statusNow(r.market) === 'close_only') { await t.q("UPDATE trade_orders SET status='cancelled', reason='The market is in close-only mode', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           if (PROP(a) && waitingOn(P)) return null;
+          // the trader's own lock (personal risk controls): cancelled, like a close-only market
+          if (await PSN.blocks(t, a)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: new trades are locked by your risk settings', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           // the account's rules (open-interest cap, tradable class) and the position cap again on the position as it is now: each resting
           // order was checked against the position when it was placed, so several of them could otherwise fill past the cap together
           // (open interest missing for a moment, a 409, makes it wait for the next price instead)
@@ -1079,6 +1093,7 @@ function create(o) {
             if (PROP(a)) await dayAdd(t, a, { funding: amt });
           }
           if (n && PROP(a)) await judge(t, a, P, O);
+          if (n) await PSN.check(t, a, P, O);
         });
       } catch (e) { console.error('[trade] funding T' + id, e.message); }
     }
@@ -1256,6 +1271,7 @@ function create(o) {
     const sc = await scopeIds();
     const ids = await db.all("SELECT acct_id FROM (SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open') x WHERE $1::bigint[] IS NULL OR acct_id = ANY($1::bigint[])", [sc]);
     for (const r of ids) await refresh(r.acct_id);
+    await PSN.start();
     if (!listening) { listening = true; feed.on('tick', onTick); feed.on('book', onTick); feed.on('ctx', onTick); feed.on('markets', syncWatch); }
     const every = (ms, fn) => { const h = setInterval(() => bg(fn), ms); if (h.unref) h.unref(); timers.push(h); };
     every(5000, sweep); every(60000, () => fundingTick()); setTimeout(() => bg(() => fundingTick()), 20000).unref();
@@ -1263,7 +1279,11 @@ function create(o) {
     // the board's settings stay current here even when they were changed by another server (no 'change' event reaches us)
     if (!fixedCtrl()) { const h = setInterval(() => { controls(true).catch(() => {}); }, CTRL_MS); if (h.unref) h.unref(); timers.push(h); }
   }
-  function stop() { ADM().events.removeListener('change', onCtrlChange); ADM().events.removeListener('cfg', onCfgChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
+  function stop() { PSN.stop(); ADM().events.removeListener('change', onCtrlChange); ADM().events.removeListener('cfg', onCfgChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
+
+  // personal risk controls (server/trade/personal.js), on the engine's own functions: a personal close walks the book like a stop
+  const PSN = require('./personal').bind({ db, feed, quote, inst, summary, fresh, take, fill, firmAfter, config, locked, scopeIds, acctLabel: (a) => (a.kind === 'practice' ? 'your Practice account' : a.fs_account || 'T' + a.id) });
+  E.personal = PSN;
 
   return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, setPositionTpSl, modifyOrder, equityHistory, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,

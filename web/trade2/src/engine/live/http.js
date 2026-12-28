@@ -20,6 +20,7 @@ const BY_MESSAGE = [
   [/limit price|valid (price|limit)|would fill at once/i, ERR.BAD_PRICE],
   [/leverage .*can be/i, ERR.LEVERAGE_TOO_HIGH],
   [/reduce-only/i, ERR.REDUCE_ONLY],
+  [/^New trades are locked by /, ERR.CLOSE_ONLY],
   [/paused|payout .*reviewed/i, ERR.ACCOUNT_HALTED],
   [/can no longer trade|broke a rule|is closed|was liquidated|cannot trade|cannot be reset/i, ERR.ACCOUNT_READ_ONLY]
 ];
@@ -28,7 +29,7 @@ const BY_MESSAGE = [
    through to the sentence above */
 const BY_CODE = {
   signed_out: ERR.NOT_SIGNED_IN, rate_limited: ERR.RATE_LIMIT, not_supported: ERR.NOT_SUPPORTED, halted: ERR.MARKET_HALTED,
-  no_price: ERR.MARKET_HALTED, close_only: ERR.CLOSE_ONLY, pay_lock: ERR.CLOSE_ONLY, checks_wait: ERR.CLOSE_ONLY,
+  no_price: ERR.MARKET_HALTED, close_only: ERR.CLOSE_ONLY, pay_lock: ERR.CLOSE_ONLY, personal_lock: ERR.CLOSE_ONLY, checks_wait: ERR.CLOSE_ONLY,
   account_paused: ERR.CLOSE_ONLY, liquidated: ERR.ACCOUNT_HALTED, account_locked: ERR.ACCOUNT_READ_ONLY, forbidden: ERR.ACCOUNT_READ_ONLY,
   insufficient_margin: ERR.INSUFFICIENT_MARGIN, min_notional: ERR.MIN_NOTIONAL
 };
