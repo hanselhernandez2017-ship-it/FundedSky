@@ -18,8 +18,12 @@ const DEF = {
   review: { on: true, th: [0], sev: 'high', act: 'alert' },
   // FundedSky Trade (perpetuals) detectors
   lev: { on: true, th: [90, 1], sev: 'medium', act: 'alert' }, oi: { on: true, th: [80], sev: 'medium', act: 'alert' },
-  funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'hold' }
+  funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'hold' },
+  // Trading engine (PTE) risk flags (pte_flags, written by server/pte/ingest.js): an extra signal, always Alert Only (ALERT_ONLY)
+  engine: { on: true, th: [0], sev: 'medium', act: 'alert' }
 };
+// Rules that never hold, pause or close, whatever the board stored for them (the plan: engine flags are an extra signal only)
+const ALERT_ONLY = ['engine'];
 // Futures-only detectors (contract limits, the CME daily close and weekend, news windows) no longer run. Their old alerts stay in the
 // store and stay readable; the entries stay in DEF so old alert types, names and audit lines still resolve.
 const RETIRED = ['contracts', 'weekend', 'news'];
@@ -186,7 +190,11 @@ function perpsDetect(o) {
         rec: 'Check whether fills land just before price moves, which can mean the trader is using stale prices or a faster feed.' }); }); }
   return out;
 }
-// What the perps detectors read: prop accounts only (practice accounts have no FundedSky account to alert on). fills: since `since`;
+// What the perps detectors read: prop accounts only (both engines: trade accounts on the trading engine, engine 'pte', have their
+// fills mirrored into trade_fills by server/pte/ingest.js in journal order, a fill that crosses zero included, so roundTrips and
+// riskperps split a Reverse the same way; their positions and funding hours are not mirrored, so the leverage, open-interest and
+// funding-hour inputs only cover our own engine's accounts. No detector here needs market prices: latency reads fill times and
+// realized P&L only). Prop accounts only (practice accounts have no FundedSky account to alert on). fills: since `since`;
 // allFills: from LOOKBACK earlier, so positions opened a little before the window are known (riskperps.positions). accts: the prop
 // trade accounts { [id]: { uid, fs, start, rules } }.
 const LOOKBACK = 2 * 864e5;
@@ -203,6 +211,20 @@ async function perpsData(since) {
     return { fills, allFills, positions, funding, fsOf: Object.fromEntries(tas.map((t) => [t.id, t.fs_account])), accts: Object.fromEntries(tas.map((t) => [t.id, { uid: t.user_id, fs: t.fs_account, start: t.start_balance, rules: t.rules || {} }])), oiOf };
   } catch (e) { return none; }
 }
+// Open trading engine flags: [{ flagId, label, score, at, accts: [FundedSky ids], uids }]. A flag names engine account ids
+// (data.accounts, else the account it was stored on); each is mapped to our trade account on engine 'pte'. [] when the table is missing.
+const flagLabel = (k) => String(k || 'Risk Flag').replace(/[_:.-]+/g, ' ').trim().toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 60) || 'Risk Flag';
+async function engineFlags() {
+  let rows; try { rows = await db.all("SELECT flag_id, kind, data, ext_acct, acct_id, created_at FROM pte_flags WHERE status='open' ORDER BY created_at DESC LIMIT 500"); } catch (e) { return []; }
+  if (!rows.length) return [];
+  const extOf = (r) => { const d = r.data || {}; const l = (Array.isArray(d.accounts) ? d.accounts : []).filter((x) => typeof x === 'string' && x).slice(0, 20); return l.length ? l : r.ext_acct ? [r.ext_acct] : []; };
+  const exts = [...new Set(rows.flatMap(extOf))]; const tids = [...new Set(rows.map((r) => r.acct_id).filter(Boolean))];
+  const tas = await db.all("SELECT id, ext_id, fs_account, user_id FROM trade_accounts WHERE engine='pte' AND fs_account IS NOT NULL AND (ext_id = ANY($1::text[]) OR id = ANY($2::bigint[]))", [exts, tids]);
+  const byExt = Object.fromEntries(tas.filter((t) => t.ext_id).map((t) => [t.ext_id, t])); const byId = Object.fromEntries(tas.map((t) => [t.id, t]));
+  return rows.map((r) => { const d = r.data || {}; const list = extOf(r).map((x) => byExt[x]).concat(r.acct_id && byId[r.acct_id] ? [byId[r.acct_id]] : []).filter(Boolean);
+    const sc = d.score != null && (typeof d.score === 'string' || typeof d.score === 'number') ? String(d.score).slice(0, 12) : '';
+    return { flagId: String(r.flag_id).slice(0, 64), label: flagLabel(r.kind || d.detector), score: sc, at: new Date(r.created_at).toISOString(), accts: [...new Set(list.map((t) => t.fs_account))], uids: [...new Set(list.map((t) => t.user_id))] }; });
+}
 // The detector list for the Risk and Settings boards: [{ id, label, desc, on }] (+ retired, th, sev, act). Stored settings
 // (kv store.risk.detectors) decide on, th, sev and act; retired detectors are always off. Unknown ids are simply not listed.
 const DESC = {
@@ -210,6 +232,7 @@ const DESC = {
   oi: "A position that is large against the market's open interest cap (a percent of open interest, set in the rules).",
   funding: 'Positions opened just before an hourly funding payment and closed just after it, again and again.',
   latency: 'Quick trades that keep winning, which can mean fills right before a price move or stale-price arbitrage.',
+  engine: 'A risk flag raised by the trading engine on its own accounts (copy trading, hedging, short profitable bursts, martingale). Alert Only: review it here and on the Trading Engine page.',
   hedge: 'Opposite positions in the same market, opened close together and held at the same time, on accounts of one person: the same login, identity, device, sign-in address, card or payout wallet.',
   copy: 'Different traders opening the same market and side within seconds of each other, sized alike for their accounts, again and again.',
   group: 'Three or more traders opening the same position in the same few seconds, again and again (a signal group or one person behind several sign-ups).',
@@ -223,11 +246,11 @@ const DESC = {
   payoutpat: 'A payout requested soon after funding, with most of the profit from one position.',
   contracts: 'Retired. Futures only: more contracts than the account allowed.', weekend: 'Retired. Futures only: held past the daily close or over the weekend.', news: 'Retired. Futures only: orders inside a news window.'
 };
-const ORDER = ['lev', 'oi', 'funding', 'latency', 'hedge', 'copy', 'group', 'share', 'payment', 'hft', 'martingale', 'allin', 'consistency', 'vpn', 'multi', 'chargeback', 'payoutpat', 'review', 'contracts', 'weekend', 'news'];
+const ORDER = ['lev', 'oi', 'funding', 'latency', 'engine', 'hedge', 'copy', 'group', 'share', 'payment', 'hft', 'martingale', 'allin', 'consistency', 'vpn', 'multi', 'chargeback', 'payoutpat', 'review', 'contracts', 'weekend', 'news'];
 async function detectorList() {
   const st = (await kv('store.risk.detectors')) || {};
   return ORDER.filter((id) => DEF[id]).map((id) => { const c = Object.assign({}, DEF[id], st[id] || {}); const ret = RETIRED.includes(id);
-    return { id, label: NAME[id] || id, desc: DESC[id] || '', on: ret ? false : c.on !== false, retired: ret, th: c.th, sev: c.sev, act: c.act }; });
+    return { id, label: NAME[id] || id, desc: DESC[id] || '', on: ret ? false : c.on !== false, retired: ret, th: c.th, sev: c.sev, act: ALERT_ONLY.includes(id) ? 'alert' : c.act }; });
 }
 
 // opts.dryRun: run the detectors over the last opts.days days (default 7) and return what they would raise, without storing,
@@ -238,6 +261,7 @@ async function scan(opts) {
   if (!opts.dryRun) { await actReset(); await actSevere(); }
   const cfg = Object.assign({}, DEF, (await kv('store.risk.detectors')) || {});
   Object.keys(DEF).forEach((k) => { cfg[k] = Object.assign({}, DEF[k], cfg[k] || {}); });
+  ALERT_ONLY.forEach((k) => { cfg[k].act = 'alert'; });
   if (opts.only && DEF[opts.only] && Array.isArray(opts.th)) cfg[opts.only] = Object.assign({}, cfg[opts.only], { on: true, th: opts.th.map((v, i) => (Number.isFinite(Number(v)) ? Number(v) : cfg[opts.only].th[i])) });
   const SET = await settings();
   const since = new Date(Date.now() - (opts.dryRun ? Math.max(1, Math.min(90, Number(opts.days) || 7)) : 7) * 864e5);
@@ -352,6 +376,11 @@ async function scan(opts) {
     const fsPos = {}; pos.forEach((x) => { const fs = (pd.accts[x.acct] || {}).fs; if (fs) (fsPos[fs] = fsPos[fs] || []).push(x); });
     const pat = ON('payoutpat') ? RP.payoutPattern(payouts.map((p) => ({ code: p.code, uid: p.user_id, fs: p.account_id, amount: p.amount, requested_at: p.requested_at, funded_at: (A[p.account_id] || {}).funded_at })), fsPos, T('payoutpat')) : [];
     cross.concat(own, pat).forEach((x) => { const ids = x.accts.filter((id) => A[id]); if (!x.uids.every((u) => U[u])) return; add(x.key, x.type, ids, x.uids, x.sum, x.ev, x.rec, x.when); }); }
+  // Trading engine risk flags still open (pte_flags), one alert per engine flag, on every account of ours the flag names
+  if (cfg.engine.on !== false) for (const f of await engineFlags()) { const ids = f.accts.filter((id) => A[id]); const uids = f.uids.filter((u) => U[u]); if (!ids.length || !uids.length) continue;
+    add('engine:' + f.flagId, 'engine', ids, uids, `The trading engine flagged ${f.label.toLowerCase()} on ${ids.length === 1 ? ids[0] : ids.length + ' accounts'}.`,
+      { h: ['Engine Flag', 'Detector', 'Accounts', 'Score'], rows: [[f.flagId, f.label, ids.join(', '), f.score || '—']] },
+      'A signal from the trading engine for review only: it holds and pauses nothing. Check the trades, then decide the flag on the Trading Engine page as well as this alert.', f.at); }
   if (opts.dryRun) { const mine = opts.only ? out.filter((x) => x.type === opts.only) : out; return { dryRun: true, days: Math.round((Date.now() - since) / 864e5), alerts: mine.length, keys: mine.slice(0, 20).map((x) => x.key), ...(opts.key ? { hit: mine.some((x) => x.key === String(opts.key)) } : {}) }; }
   // Only one scan merges, acts and stores at a time (the automation and Scan Now can overlap). The second waits here for the first
   // to finish, then reads the alerts the first stored, so an alert the first raised is not new again and is never acted on twice.
@@ -399,7 +428,7 @@ async function holdIfFree(code, entry) {
   return !!(await db.one('UPDATE kv SET v = v || jsonb_build_object($2::text, $3::jsonb), updated_at=now() WHERE k=$1 AND NOT (v ? $2) RETURNING 1', [HOLDK, code, JSON.stringify(entry)]));
 }
 const autoEntry = (rec) => ({ by: ACTOR, note: `Held by the risk scan for ${rec.ids[rec.ids.length - 1]}`, at: new Date().toISOString(), auto: rec.key, alert: rec.ids[rec.ids.length - 1] });
-const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Duplicate Identity or Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review', lev: 'Leverage Near the Cap', oi: 'Position Large Against Open Interest', funding: 'Funding Farming', latency: 'Fills Ahead of Price Moves' };
+const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Traders', group: 'Group Trading', share: 'Shared Device or IP', payment: 'Shared Card or Payout Wallet', hft: 'Very Short Holds', news: 'News Window Trade', contracts: 'Over Max Contracts', martingale: 'Doubling After Losses', allin: 'Max Size on Every Trade', consistency: 'One Day Carries the Profit', vpn: 'Country Mismatch', multi: 'Duplicate Identity or Over the Account Limit', weekend: 'Held Past the Close or Over the Weekend', chargeback: 'Chargeback Risk', payoutpat: 'Payout Right After Passing', review: 'Order Needs Review', lev: 'Leverage Near the Cap', oi: 'Position Large Against Open Interest', funding: 'Funding Farming', latency: 'Fills Ahead of Price Moves', engine: 'Engine Risk Flag' };
 const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
 const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
 
@@ -408,8 +437,51 @@ const PAUSE_BELL = (ids) => ['New trades are paused while we review your account
 const PW = require('./perpsw');
 const RISK_REASON = 'Under review';
 const pauseKey = (rec, id) => 'risk:' + rec.key + ':' + id + ':' + Date.parse(rec.at);
+
+// Trading engine (PTE) accounts: our engine never pauses them (engine.withFs refuses them). The scan sets the engine account to
+// CLOSE_ONLY (new exposure refused, closing allowed) the way Back Office does (server/pte/adminapi.js POST /pte/account/:id/trading):
+// PUT /v1/accounts/{ext}/trading as the platform, a neutral reason for the engine, never retried, and one audit row
+// pte.account.trading (or .failed) with our reason, which server/pte/ingest.js shows the trader when TRADING_MODE_SET arrives (the
+// 'paused' outbox row then sends the bell and email). riskKey marks the row as this alert's, so release() only reopens what it set.
+const PTE_REASON = 'FundedSky risk review';
+const pteMeta = (e) => ({ code: e && e.code, status: e && e.status, uncertain: !!(e && e.uncertain) });
+async function pteTrading(ta, mode, reason, extra) {
+  const core = require('./core'); const C = require('./pte/client'); const ids = require('./pte/ids');
+  const meta = Object.assign({ mode, reason, ext: ta.ext_id, user: ta.user_id, status: ta.status, actor: ACTOR }, extra);
+  try {
+    const out = await C.call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: { role: 'platform', subject: ids.PLATFORM }, body: { mode, reason: PTE_REASON } });
+    await core.audit(null, 'pte.account.trading', ta.fs_account, Object.assign(meta, out && out.pending ? { pending: true, commandId: out.commandId } : {}));
+    return { ok: true, pending: !!(out && out.pending) };
+  } catch (e) {
+    if (!(e instanceof C.HttpError)) throw e;
+    await core.audit(null, 'pte.account.trading.failed', ta.fs_account, Object.assign(meta, pteMeta(e)));
+    return { ok: false, uncertain: !!e.uncertain, error: e.message, code: e.code };
+  }
+}
+// Pause: only an active engine account with its engine id and no payout lock (a payout's own close-only is the payout's to lift).
+// An uncertain answer (timeout, 5xx) keeps the claim: the engine may have acted, so release() must be able to reopen it.
+async function ptePause(ta, rec, alert) {
+  if (ta.status !== 'active' || !ta.ext_id || !require('./pte/ids').valid(ta.ext_id) || ta.pay_lock) return null;
+  const r = await pteTrading(ta, 'CLOSE_ONLY', RISK_REASON, { alert: alert.id, rule: alert.type, riskKey: rec.key });
+  if (r.ok) return { pte: true, pending: r.pending, status: 'paused' };
+  if (r.uncertain) { require('./integrations').alert('risk', `:warning: ${ta.fs_account} (trading engine) may not have been paused for alert ${alert.id}: the engine did not answer clearly. Check it on the Trading Engine page.`).catch(() => {}); return { pte: true, uncertain: true, status: 'unknown' }; }
+  return null;
+}
+// Reopen: only while the newest mode change we recorded on the account is this alert's CLOSE_ONLY (staff or a payout changed it
+// since: theirs), the account can still trade, and no payout lock holds it (the Back Office refuses OPEN then too).
+async function pteResume(ta, rec, key) {
+  const last = await db.one("SELECT action, meta FROM audit WHERE action IN ('pte.account.trading', 'pte.account.trading.failed') AND target=$1 ORDER BY id DESC LIMIT 1", [ta.fs_account]);
+  const m = (last && last.meta) || {};
+  // ours: this alert's CLOSE_ONLY, sent (or sent with an uncertain answer: the engine may have acted)
+  if (m.riskKey !== key || m.mode !== 'CLOSE_ONLY' || (last.action !== 'pte.account.trading' && !m.uncertain)) return { skipped: 'changed since' };
+  if (['closed', 'breached', 'liquidated', 'passed'].includes(ta.status)) return { skipped: ta.status };
+  if (ta.pay_lock) return { failed: 'A payout lock holds the account' };
+  const r = await pteTrading(ta, 'OPEN', 'Review finished', { alert: rec.ids[rec.ids.length - 1], rule: rec.type, riskKey: key });
+  return r.ok ? { status: 'active', pending: r.pending } : { failed: r.error || 'refused' };
+}
 async function act(alert, what, U) {
   const core = require('./core');
+  if (ALERT_ONLY.includes(alert.type)) return false;
   const cur = (await autoAll())[alert.key]; if (cur && cur.open) { if (!cur.ids.includes(alert.id)) { cur.ids.push(alert.id); await autoPut(alert.key, cur); } return false; }
   const uids = (alert.uids || []).filter((i) => U[i] && !isTest(U[i])); if (!uids.length) return false;
   const rec = { key: alert.key, ids: [alert.id], type: alert.type, act: what, at: new Date().toISOString(), uids, held: [], paused: [], covers: [], block: what !== 'pause', released: [], open: true };
@@ -430,14 +502,14 @@ async function act(alert, what, U) {
     // FundedSky Trade (perps): paused in the engine too (new exposure refused, closing allowed), once per alert (key). The outbox
     // tells the trader (bell and email, neutral reason), so the scan's own bell leaves this account out. A trade account the engine
     // does not pause (not active, or no live price) gives the claim back: nothing is paused that the trader could still trade on.
-    let trade = null;
-    if (await PW.tradeOf(id)) {
-      try { const p = await PW.pause(id, { reason: RISK_REASON, key: pauseKey(rec, id) }); if (p && !p.skipped && !p.already) trade = p; }
+    let trade = null; const ta = await PW.tradeOf(id);
+    if (ta) {
+      try { const p = ta.engine === 'pte' ? await ptePause(ta, rec, alert) : await PW.pause(id, { reason: RISK_REASON, key: pauseKey(rec, id) }); if (p && !p.skipped && !p.already) trade = p; }
       catch (e) { console.error('risk autopause', id, e.message); }
       if (!trade) { await db.q("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1 AND sim->>'riskPause' = $2", [id, rec.key]); continue; }
     }
     rec.paused.push(id); if (!trade) (pausedBy[a.user_id] = pausedBy[a.user_id] || []).push(id);
-    await core.audit(null, 'account.autopause', id, Object.assign({ user: a.user_id }, meta, trade ? { trade: true, key: 'paused:' + pauseKey(rec, id) } : {})); }
+    await core.audit(null, 'account.autopause', id, Object.assign({ user: a.user_id }, meta, trade ? (trade.pte ? { trade: true, engine: 'pte', uncertain: trade.uncertain || undefined } : { trade: true, key: 'paused:' + pauseKey(rec, id) }) : {})); }
   await autoPut(rec.key, rec);
   for (const uid of Object.keys(heldBy)) await core.notify(null, +uid, PAY_BELL[0], PAY_BELL[1], 'payouts');
   for (const [uid, ids] of Object.entries(pausedBy)) { const b = PAUSE_BELL(ids); await core.notify(null, +uid, b[0], b[1], 'accounts'); }
@@ -470,8 +542,10 @@ async function release(key, by, why) {
     // FundedSky Trade (perps): unpaused in the engine (once per release: the key), only while the pause there is still the scan's;
     // the outbox tells the trader, so the scan's own bell leaves this account out
     const ta = await PW.tradeOf(id); let trade = null;
-    if (ta) { if (ta.status === 'paused' && ta.closed_reason === RISK_REASON) { try { trade = await PW.unpause(id, { reason: 'Review finished', key: pauseKey(rec, id) + ':end:' + Date.parse(rec.closedAt) }); } catch (e) { console.error('risk autoresume', id, e.message); require('./integrations').alert('risk', `:warning: ${id} (FundedSky Trade) could not be unpaused after alert ${key} was decided (${e.message}). Resume it by hand.`).catch(() => {}); } } }
-    await core.audit(null, 'account.autoresume', id, Object.assign({}, meta, ta ? { trade: true, tradeStatus: trade ? trade.status : ta.status } : {}));
+    if (ta && ta.engine === 'pte') { try { trade = await pteResume(ta, rec, key); } catch (e) { trade = { failed: e.message }; }
+      if (trade.failed) { require('./integrations').alert('risk', `:warning: ${id} (trading engine) could not be reopened after alert ${key} was decided (${trade.failed}). Set it to Open on the Trading Engine page.`).catch(() => {}); trade = null; } }
+    else if (ta) { if (ta.status === 'paused' && ta.closed_reason === RISK_REASON) { try { trade = await PW.unpause(id, { reason: 'Review finished', key: pauseKey(rec, id) + ':end:' + Date.parse(rec.closedAt) }); } catch (e) { console.error('risk autoresume', id, e.message); require('./integrations').alert('risk', `:warning: ${id} (FundedSky Trade) could not be unpaused after alert ${key} was decided (${e.message}). Resume it by hand.`).catch(() => {}); } } }
+    await core.audit(null, 'account.autoresume', id, Object.assign({}, meta, !ta ? {} : ta.engine === 'pte' ? { trade: true, engine: 'pte', tradeStatus: (trade && trade.status) || ta.status, skipped: (trade && trade.skipped) || undefined } : { trade: true, tradeStatus: trade ? trade.status : ta.status }));
     if (!ta && OPEN_PHASES.includes(a.phase)) (freedAcc[a.user_id] = freedAcc[a.user_id] || []).push(id); }
   for (const [uid, codes] of Object.entries(freedPay)) await core.notify(null, +uid, codes.length === 1 ? `Payout ${codes[0]} is back in review` : 'Your payouts are back in review', 'Our check is done. Your payout continues through the usual review.', 'payouts');
   for (const [uid, ids] of Object.entries(freedAcc)) await core.notify(null, +uid, `Trading is open again on ${ids.join(', ')}`, 'You can open new trades again.', 'accounts');
