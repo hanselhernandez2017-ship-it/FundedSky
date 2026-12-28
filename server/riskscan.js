@@ -449,7 +449,7 @@ const PTE_REASON = 'FundedSky risk review';
 const pteMeta = (e) => ({ code: e && e.code, status: e && e.status, uncertain: !!(e && e.uncertain) });
 async function pteTrading(ta, mode, reason, extra) {
   const core = require('./core'); const C = require('./pte/client'); const ids = require('./pte/ids');
-  const meta = Object.assign({ mode, reason, ext: ta.ext_id, user: ta.user_id, status: ta.status, actor: ACTOR }, extra);
+  const meta = Object.assign({ mode, reason, public: reason, ext: ta.ext_id, user: ta.user_id, status: ta.status, actor: ACTOR }, extra);
   try {
     const out = await C.call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: { role: 'platform', subject: ids.PLATFORM }, body: { mode, reason: PTE_REASON } });
     await core.audit(null, 'pte.account.trading', ta.fs_account, Object.assign(meta, out && out.pending ? { pending: true, commandId: out.commandId } : {}));

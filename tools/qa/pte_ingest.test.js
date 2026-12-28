@@ -153,13 +153,14 @@ test('day roll closes the day (day_closed outbox) and opens the next at max(bala
 });
 
 test('close-only from staff -> paused (+ outbox); a payout close-only is quiet; OPEN -> unpaused', async () => {
-  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.trading',$1,$2)", [A.fsId, JSON.stringify({ mode: 'CLOSE_ONLY', reason: 'Checking a copy-trading alert' })]);
+  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.trading',$1,$2)", [A.fsId, JSON.stringify({ mode: 'CLOSE_ONLY', reason: 'Checking a copy-trading alert', public: 'Paused by FundedSky' })]);
   fake.state.setTrading(acct(A.ext), { mode: 'CLOSE_ONLY', reason: 'FundedSky staff action (staff:1)' });
   await caughtUp(A);
   let ta = await row(A.taId);
   assert.equal(ta.status, 'paused');
   const p = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='paused'", [A.taId]);
-  assert.equal(p.data.reason, 'Checking a copy-trading alert', 'the staff reason, never the engine text with the staff id');
+  assert.equal(p.data.reason, 'Paused by FundedSky', 'the neutral wording (meta.public), never the typed staff reason or the engine text with the staff id');
+  assert.equal(ta.closed_reason, 'Paused by FundedSky');
   fake.state.setTrading(acct(A.ext), { mode: 'OPEN', reason: 'FundedSky staff action (staff:1)' });
   await caughtUp(A);
   ta = await row(A.taId);
@@ -225,14 +226,16 @@ test('close: status closed + outbox; positions flattened after the close are clo
   mark(65000);
   order(C, 'BUY', 0.1);
   await until(() => acct(C.ext).positions.size === 1, 2000, 'position');
-  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.close',$1,$2)", [C.fsId, JSON.stringify({ reason: 'Duplicate account' })]);
+  await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.account.close',$1,$2)", [C.fsId, JSON.stringify({ reason: 'Duplicate account', public: 'Closed by FundedSky after a risk review' })]);
   fake.state.closeAccount(acct(C.ext), { reason: 'FundedSky staff action (staff:1)' });
   await caughtUp(C);
   const ta = await row(C.taId);
-  assert.equal(ta.status, 'closed'); assert.equal(ta.ext_status, 'CLOSED'); assert.equal(ta.closed_reason, 'Duplicate account');
+  assert.equal(ta.status, 'closed'); assert.equal(ta.ext_status, 'CLOSED'); assert.equal(ta.closed_reason, 'Closed by FundedSky after a risk review', 'never the typed staff reason');
   assert.equal((await db.one('SELECT kind FROM trade_fills WHERE acct_id=$1 ORDER BY ext_seq DESC LIMIT 1', [C.taId])).kind, 'close');
   const ev = await db.one("SELECT * FROM trade_events WHERE acct_id=$1 AND kind='closed'", [C.taId]);
-  assert.equal(ev.data.reason, 'Duplicate account'); assert.equal(ev.data.balance, acct(C.ext).balance);
+  assert.equal(ev.data.reason, 'Closed by FundedSky after a risk review');
+  const bell = await db.one('SELECT title, body FROM notifications WHERE user_id=$1 AND body LIKE $2 ORDER BY id DESC LIMIT 1', [uid, '%Duplicate%']).catch(() => null);
+  assert.equal(bell, null, 'the typed staff reason never reaches the trader'); assert.equal(ev.data.balance, acct(C.ext).balance);
   assert.equal((await db.one('SELECT phase FROM accounts WHERE id=$1', [C.fsId])).phase, 'closed');
 });
 

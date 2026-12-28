@@ -146,3 +146,27 @@ CREATE TABLE IF NOT EXISTS pte_flags (
 );
 CREATE INDEX IF NOT EXISTS pte_flags_open ON pte_flags(created_at DESC) WHERE status = 'open';
 CREATE INDEX IF NOT EXISTS pte_flags_acct ON pte_flags(acct_id) WHERE acct_id IS NOT NULL;
+
+-- Account controls our own code sends to PTE (server/pte/control.js): close, pause (CLOSE_ONLY) and unpause (OPEN) after a refund,
+-- chargeback, dispute, ban or data deletion, inactivity, Phase 2 blocked, a pack reversal or the Users › Tools buttons. One row per
+-- key (a repeat changes nothing). A failed send stays queued and is retried until the account reaches the state (never dropped);
+-- reason is the trader-facing wording (the engine only gets a neutral one), never a staff member's typed reason.
+CREATE TABLE IF NOT EXISTS pte_controls (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  op TEXT NOT NULL CHECK (op IN ('close', 'pause', 'unpause')),
+  key TEXT NOT NULL UNIQUE,
+  reason TEXT NOT NULL,
+  actor INTEGER,
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'done', 'failed')),
+  tries INTEGER NOT NULL DEFAULT 0,
+  defers INTEGER NOT NULL DEFAULT 0,                -- waits while the engine account is not open yet (or a payout lock holds an unpause)
+  sent_at TIMESTAMPTZ,                              -- the engine took it, or answered uncertainly (it may have acted)
+  next_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_error TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS defers INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
+CREATE INDEX IF NOT EXISTS pte_controls_due ON pte_controls(next_at) WHERE status = 'queued';

@@ -127,7 +127,7 @@ test('account trading: admin only, reason and confirm, neutral reason to the eng
   assert.equal((await api('admin', 'POST', '/pte/account/NOPE-1/trading', { mode: 'CLOSE_ONLY', reason: 'qa test', confirm: true })).status, 404);
   const r = await api('admin', 'POST', `/pte/account/${FS_ID}/trading`, { mode: 'CLOSE_ONLY', reason: 'qa test reason with a name', confirm: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
-  const a = await lastAudit('pte.account.trading'); assert.equal(a.target, FS_ID); assert.equal(a.meta.reason, 'qa test reason with a name');
+  const a = await lastAudit('pte.account.trading'); assert.equal(a.target, FS_ID); assert.equal(a.meta.reason, 'qa test reason with a name'); assert.equal(a.meta.public, 'Paused by FundedSky', 'the trader is told the neutral wording, never the typed reason');
   // the engine got the neutral reason, never the staff text
   const ev = await fetch(FAKE + '/v1/accounts/' + extId + '/events?afterSeq=0', { headers: { authorization: 'Bearer ' + PTOK } }).then((x) => x.json());
   const set = (Array.isArray(ev) ? ev : ev.events || []).filter((e) => e.type === 'TRADING_MODE_SET').pop();

@@ -63,7 +63,7 @@ async function runOnce() {
       if (idle >= r.inactivity && await require('./perpsw').tradeOf(a.id)) {
         // FundedSky Trade (perps): closed through the engine (once per idle spell: the key), which tells the trader from its outbox
         try { const c = await require('./perpsw').close(a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, key: 'inactive:' + a.id + ':' + lastAt.toISOString().slice(0, 10) });
-          if (c && !c.already && !c.skipped) { await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null, trade: true }); hit('inactiveClosed'); } }
+          if (c && !c.already && !c.skipped && !c.dup) { await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null, trade: true }); hit('inactiveClosed'); } }
         catch (e) { console.error('inactivity close', a.id, e.message); }
         continue; }
       if (idle >= r.inactivity) { const shut = await db.one("UPDATE accounts SET phase='breached', breached_at=now(), breach_reason=$2 WHERE id=$1 AND phase='active' RETURNING id", [a.id, `Inactivity: no trades for ${r.inactivity} days`]);
