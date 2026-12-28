@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Trade 2 trading tools: keyboard shortcut rules (web/trade2/src/shell/hotkeys.js), what Flatten All sends
-// (shell/flatten-run.js) and the CSV export (portfolio/csv.js). Pure logic with a fake engine, no server or database:
+// (shell/flatten-run.js), what the cancel hotkey cancels (shell/cancel-run.js) and the CSV export (portfolio/csv.js). Pure logic with a fake engine, no server or database:
 //
 //   node --test tools/qa/trade2_pro_tools.test.js
 'use strict';
@@ -88,6 +88,27 @@ function fake({ positions = [], orders = [], fail = {}, pending = [] } = {}) {
 const pos = (market, side = 'long') => ({ market, side });
 const limit = (id, market, side = 'buy') => ({ id, market, side, type: 'limit', reduceOnly: false });
 const stop = (market) => ({ id: 'sl:' + market, market, type: 'stop-loss', reduceOnly: true, wholePosition: true });
+
+test('cancel hotkey: only the counted orders go; Take Profit, Stop Loss and take profit levels stay', async () => {
+  const C = await load('shell/cancel-run.js');
+  const level = { id: 'L1', market: 'BTC-USD', side: 'sell', type: 'take-profit', reduceOnly: true, leg: { no: 1, pct: 50 } };
+  const fixed = { id: 'w', market: 'BTC-USD', type: 'stop-loss', noCancel: true };
+  const e = fake({ positions: [pos('BTC-USD')], orders: [limit('1', 'BTC-USD'), stop('BTC-USD'), level, fixed, limit('2', 'BTC-USD', 'sell'), limit('3', 'ETH-USD')] });
+  const list = C.hotCancellable(await e.getOpenOrders(), 'BTC-USD');
+  assert.deepEqual(list.map((o) => o.id), ['1', '2']);
+  const r = await C.runCancel(e, 'a', list);
+  assert.deepEqual(e.calls, ['cancel 1', 'cancel 2']);
+  assert.deepEqual(e.left().orders, ['sl:BTC-USD', 'L1', 'w', '3']);
+  assert.deepEqual([r.cancelled, r.pending, r.results], [2, false, []]);
+});
+
+test('cancel hotkey: a failed cancel is reported and the rest still go', async () => {
+  const C = await load('shell/cancel-run.js');
+  const engine = { cancelOrder: async ({ orderId }) => { if (orderId === '1') return { ok: false, message: 'That order is already filled.' }; if (orderId === '2') throw new Error('offline'); return { ok: true }; } };
+  const r = await C.runCancel(engine, 'a', [limit('1', 'BTC-USD'), limit('2', 'BTC-USD'), limit('3', 'BTC-USD')]);
+  assert.equal(r.cancelled, 1);
+  assert.deepEqual(r.results.map((x) => x.message), ['That order is already filled.', 'No connection. Check your positions and open orders before trying again.']);
+});
 
 test('flatten: orders only is one cancel-all', async () => {
   const F = await load('shell/flatten-run.js');

@@ -214,7 +214,7 @@ function bind(x) {
     await audit(t, null, a, 'trade.personal.hit', Object.assign({ control: kind }, info, { until: new Date(e.lock_until).toISOString(), cancelled, closed, flatPending: !!e.flat, balance: r6(+a.balance), status: a.status }, firmBreach ? { firmBreach: true } : {}));
     if (firmBreach) return closed;
     const what = kind === 'trades' ? 'New trades are locked until 00:00 UTC. Your open positions stay open.' : e.flat ? 'We started closing your positions; any we could not close yet (a halted market or not enough liquidity) close as soon as prices allow. New trades are locked until 00:00 UTC.' : 'Your positions were closed and new trades are locked until 00:00 UTC.';
-    const orders = kind === 'trades' ? ' Orders that would open or add to a position were cancelled.' : '';
+    const orders = kind === 'trades' && cancelled > 0 ? ' Orders that would open or add to a position were cancelled.' : '';
     await notify(t, a, `${TITLE[kind]} Reached`, `${TITLE[kind]} on ${x.acctLabel(a)} was reached. ${what}${orders} This is your own setting, not a FundedSky rule, and it does not fail the account.`);
     return closed;
   }
