@@ -54,3 +54,4 @@ The 10 standing rules in `CLAUDE.md` always apply.
 
 ## 2026-12-27: External trading engine (PTE): payout "Approved"
 - On engine accounts, the trader is told a payout is "Approved" (email, bell, dashboard) only after the engine has also approved and deducted it, not at the moment staff click Approve. Money can't be sent before that either.
+- Trading fees (owner, Dec 28): crypto stays 0.045% taker / 0.015% maker; stocks, indices and commodities 0.020% / 0.005% (2 / 0.5 bps), set as the engine default for that class; changeable in Back Office › Trading Platforms › Trading Fees. Engine (PTE) accounts keep one crypto rate per account.

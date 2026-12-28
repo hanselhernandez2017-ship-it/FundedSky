@@ -27,10 +27,10 @@ const ENG = require('../../server/trade/engine');
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
 // ---------- pure ----------
-test('defaults are unchanged: 4.5 / 1.5 bps for crypto and for stocks, indices and commodities', () => {
-  assert.equal(ENG.DEF.takerBps, 4.5); assert.equal(ENG.DEF.makerBps, 1.5); assert.equal(ENG.DEF.tradfiTakerBps, 4.5); assert.equal(ENG.DEF.tradfiMakerBps, 1.5);
-  assert.deepEqual(A.feesOf(null), { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5 });
-  assert.deepEqual(A.feesOf({ takerBps: 4, makerBps: 'x', tradfiTakerBps: -1 }), { takerBps: 4, makerBps: 1.5, tradfiTakerBps: 4, tradfiMakerBps: 1.5 }, 'an unsaved stocks pair shows the crypto pair');
+test('defaults: 4.5 / 1.5 bps for crypto, 2 / 0.5 for stocks, indices and commodities (owner, 28 Dec)', () => {
+  assert.equal(ENG.DEF.takerBps, 4.5); assert.equal(ENG.DEF.makerBps, 1.5); assert.equal(ENG.DEF.tradfiTakerBps, 2); assert.equal(ENG.DEF.tradfiMakerBps, 0.5);
+  assert.deepEqual(A.feesOf(null), { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5 });
+  assert.deepEqual(A.feesOf({ takerBps: 4, makerBps: 'x', tradfiTakerBps: -1 }), { takerBps: 4, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5 }, 'an unsaved stocks pair shows its default');
 });
 test('feeBps: 0 to 10 bps with at most 2 decimals; anything else refused', () => {
   assert.equal(A.feeBps(0, 'x'), 0); assert.equal(A.feeBps(10, 'x'), 10); assert.equal(A.feeBps('4.5', 'x'), 4.5); assert.equal(A.feeBps(1.25, 'x'), 1.25);
@@ -41,7 +41,7 @@ test('feesFor: crypto markets pay the crypto pair; stocks, indices and commoditi
   assert.deepEqual(ENG.feesFor(c, { cat: 'crypto' }), { taker: 4, maker: 1, cls: 'crypto' });
   for (const cat of ['stocks', 'indices', 'commodities']) assert.deepEqual(ENG.feesFor(c, { cat }), { taker: 2, maker: 0.5, cls: 'tradfi' }, cat);
   assert.equal(ENG.feesFor(c, null).taker, 4); assert.equal(ENG.feesFor(c, {}).taker, 4);
-  assert.deepEqual(ENG.feesFor({ takerBps: 4, makerBps: 1 }, { cat: 'stocks' }), { taker: 4, maker: 1, cls: 'tradfi' }, 'no stocks pair saved: the crypto pair');
+  assert.deepEqual(ENG.feesFor({ takerBps: 4, makerBps: 1 }, { cat: 'stocks' }), { taker: 2, maker: 0.5, cls: 'tradfi' }, 'no stocks pair saved: its default');
   assert.equal(ENG.feesFor(c, { id: 'XYZ-NVDA-PERP' }).taker, 2, 'an unknown dex id goes by its three-part form'); assert.equal(ENG.feesFor(c, { id: 'BTC-PERP' }).taker, 4);
 });
 
@@ -57,7 +57,7 @@ function call(method, path, who, body) {
   });
 }
 const cfgNow = async () => ((await db.one("SELECT v FROM kv WHERE k='trade.cfg'")) || {}).v || null;
-const body = (o) => Object.assign({ takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5, reason: 'qa fee test', confirm: true }, o);
+const body = (o) => Object.assign({ takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5, reason: 'qa fee test', confirm: true }, o);
 
 class FakeFeed extends EventEmitter {
   constructor() { super(); this.I = new Map(); this.Q = new Map(); this.B = new Map(); }
@@ -104,7 +104,7 @@ test.after(async () => {
 const skip = () => !DB_OK;
 
 test('reads: admin, risk and finance see the fees (only admin may write); support and traders are refused', { skip: skip() }, async () => {
-  for (const w of ['admin', 'risk', 'finance']) { const r = await call('GET', '/fees', w); assert.equal(r.status, 200, w); assert.equal(r.json.takerBps, 4.5); assert.equal(r.json.tradfiMakerBps, 1.5); assert.equal(r.json.can.write, w === 'admin', w); assert.equal(r.json.engine.next.takerFeeRate, '0.00045'); }
+  for (const w of ['admin', 'risk', 'finance']) { const r = await call('GET', '/fees', w); assert.equal(r.status, 200, w); assert.equal(r.json.takerBps, 4.5); assert.equal(r.json.tradfiMakerBps, 0.5); assert.equal(r.json.can.write, w === 'admin', w); assert.equal(r.json.engine.next.takerFeeRate, '0.00045'); }
   for (const w of ['support', 'trader']) { const r = await call('GET', '/fees', w); assert.equal(r.status, 403, w); }
 });
 test('changes: support, risk, finance and traders are refused and nothing is saved', { skip: skip() }, async () => {
@@ -125,11 +125,11 @@ test('a change is saved, audited (old -> new, who, reason), reaches the next fil
   await db.q("INSERT INTO kv(k,v) VALUES('trade.cfg','{\"startBalance\":50000}') ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v");
   const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,role) VALUES($1,$2,'x','Fee Test','trader') RETURNING id", ['T-TFEE' + crypto.randomBytes(4).toString('hex'), `qa-tfee-t-${crypto.randomBytes(4).toString('hex')}@example.test`]); USERS.push(u.id);
   const acct = (await E.ensurePractice(u.id)).id;
-  // 1. defaults: 4.5 bps on both classes. Warms the engine's 30-second cache.
+  // 1. defaults: 4.5 bps crypto, 2 bps stocks. Warms the engine's 30-second cache.
   prices(); const f1 = (await E.placeOrder(acct, mkt({ market: 'BTC-PERP', side: 'buy', sz: 10 }))).fills[0];
   near(+f1.fee, +f1.sz * +f1.px * 4.5 / 1e4);
   prices(); const s1 = (await E.placeOrder(acct, mkt({ market: 'XYZ-NVDA-PERP', side: 'buy', sz: 5 }))).fills[0];
-  near(+s1.fee, +s1.sz * +s1.px * 4.5 / 1e4);
+  near(+s1.fee, +s1.sz * +s1.px * 2 / 1e4);
   const before = await db.all('SELECT id, market, fee FROM trade_fills WHERE acct_id=$1 ORDER BY id', [acct]); assert.equal(before.length, 2);
   near(+before[0].fee, +f1.fee); near(+before[1].fee, +s1.fee);
   // 2. the admin lowers both pairs (stocks more than crypto)
@@ -138,7 +138,7 @@ test('a change is saved, audited (old -> new, who, reason), reaches the next fil
   const v = await cfgNow(); assert.equal(v.startBalance, 50000, 'the rest of trade.cfg is kept'); assert.deepEqual([v.takerBps, v.makerBps, v.tradfiTakerBps, v.tradfiMakerBps], [4, 1, 2, 0.5]);
   const au = await db.all("SELECT actor_id, target, meta FROM audit WHERE action='trade.fees' AND actor_id=$1", [U.admin.id]);
   assert.equal(au.length, 1); assert.equal(au[0].target, 'trade.cfg'); assert.equal(au[0].meta.reason, 'match the market');
-  assert.deepEqual(au[0].meta.from, { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5 }); assert.deepEqual(au[0].meta.to, { takerBps: 4, makerBps: 1, tradfiTakerBps: 2, tradfiMakerBps: 0.5 });
+  assert.deepEqual(au[0].meta.from, { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5 }); assert.deepEqual(au[0].meta.to, { takerBps: 4, makerBps: 1, tradfiTakerBps: 2, tradfiMakerBps: 0.5 });
   const g = await call('GET', '/fees', 'risk'); assert.equal(g.json.history[0].reason, 'match the market'); assert.equal(g.json.history[0].byId, U.admin.id);
   assert.equal(g.json.engine.next.takerFeeRate, '0.0004', 'new external-engine accounts would get the crypto pair');
   // 3. the very next fills (well inside the 30-second cache) pay the new rates, by class

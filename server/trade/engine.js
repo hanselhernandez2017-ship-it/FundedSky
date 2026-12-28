@@ -32,7 +32,7 @@
 //             Prop accounts: never above rules.levCap(snapshot, market) (policy.js); a class at 0 (forex) cannot be traded.
 // Fees        taker / maker basis points on notional, by market class (kv trade.cfg, Back Office › Trading Platforms › Trading Fees):
 //             crypto (main dex) takerBps / makerBps, stocks, indices and commodities (cat other than 'crypto') tradfiTakerBps /
-//             tradfiMakerBps; every default 4.5 / 1.5. feesFor(cfg, instrument) picks the pair. Each fill stores the fee it paid.
+//             tradfiMakerBps; crypto default 4.5 / 1.5, stocks, indices and commodities 2 / 0.5 (owner, 28 Dec 2026). feesFor(cfg, instrument) picks the pair. Each fill stores the fee it paid.
 // Funding     on the hour, every position opened before that hour pays or gets size x oracle x hourly rate (trade_funding,
 //             one row per account, market and hour, so a second run of the same hour does nothing).
 // Liquidation (Practice) equity below maintenance: every order is cancelled and every position closed at market; the account is
@@ -94,7 +94,7 @@ const LIVE = ['active', 'paused'];
 const PROP_KINDS = ['eval', 'funded', 'comp'];
 
 // kv trade.cfg overrides any of these (numbers; thinMarkets and thinDexes are lists of market ids and dex names)
-const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
+const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
   execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [] };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
@@ -107,7 +107,7 @@ const mmrOf = (ins) => 1 / (2 * Math.max(1, (ins && ins.hlMaxLev) || 1));
 const isTradfi = (ins) => !!(ins && (ins.cat ? ins.cat !== 'crypto' : String(ins.id || '').split('-').length === 3));
 function feesFor(c, ins) {
   const C = c || DEF; const t = isTradfi(ins); const n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' && +v >= 0 ? +v : d);
-  return t ? { taker: n(C.tradfiTakerBps, n(C.takerBps, DEF.tradfiTakerBps)), maker: n(C.tradfiMakerBps, n(C.makerBps, DEF.tradfiMakerBps)), cls: 'tradfi' } : { taker: n(C.takerBps, DEF.takerBps), maker: n(C.makerBps, DEF.makerBps), cls: 'crypto' };
+  return t ? { taker: n(C.tradfiTakerBps, DEF.tradfiTakerBps), maker: n(C.tradfiMakerBps, DEF.tradfiMakerBps), cls: 'tradfi' } : { taker: n(C.takerBps, DEF.takerBps), maker: n(C.makerBps, DEF.makerBps), cls: 'crypto' };
 }
 
 // ---------- pure helpers (unit-tested) ----------
