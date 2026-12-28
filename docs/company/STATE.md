@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-28 02:54 UTC, commit fd5d1b1 (Trading Engine Base URL accepts a path, trailing /v1 dropped; engine path guard refuses encoded dots/slashes). Before: d52dc30 01:19 UTC (PTE integration off, Trade 2 account bar). Owner entered the engine's sandbox keys; Test Connection passed (131 instruments).
+- Last deploy: 2026-12-28 04:05 UTC, commit ad3da70 (Trading Engine diagnostics; fewer parallel engine reads, candle failure cache; tolerant instrument shapes). Before: fd5d1b1 02:54 UTC. Engine connected (sandbox at Roman's server), webhooks accepted since 03:22 UTC after the Tenant ID fix; Trade 2 switch and engine Rollout set to Staff by the owner.
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
