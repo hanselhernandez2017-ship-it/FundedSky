@@ -487,6 +487,34 @@ T2('engine refuses our review (409 ACCOUNT_LOCKED): one alert and audit row, bac
   assert.equal(await PP.sendGate(null, p), '');
 });
 
+T2('engine refuses the approval, staff deny, the engine refuses the rejection too: a second audit row and alert, listed for staff until it goes through', async () => {
+  const A = await fundedPte(); const staff = await mkUser({ role: 'admin' });
+  const r = await core.requestPayout(A.uid, A.id, 100, A.method); await drive(r.code);
+  await core.reviewPayout(staff, r.code, 'approve', '');
+  const x = await ppOf(r.code);
+  const call0 = client.call; const seen = [];
+  client.call = (m, pth, o) => { if (m === 'POST' && /\/review$/.test(pth)) { seen.push(o.body.approve); const e = new Error('The account is locked.'); Object.assign(e, { name: 'HttpError', status: 409, code: 'ACCOUNT_LOCKED' }); return Promise.reject(e); } return call0(m, pth, o); };
+  try {
+    ALERTS.length = 0;
+    assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    await core.reviewPayout(staff, r.code, 'deny', 'QA');
+    for (let i = 0; i < 2; i++) assert.equal((await PP.syncOne(x.id)).step, 'review_refused');
+    assert.deepEqual(seen, [true, false, false]);
+    await tick();
+    const mine = ALERTS.filter((a) => a.data && a.data.payout === r.code);
+    assert.equal(mine.length, 2, 'one alert for the approval, one for the rejection');
+    assert.match(mine[1].text, new RegExp(`^:warning: Payout ${r.code} is denied here, but the trading engine refused the rejection \\(ACCOUNT_LOCKED: The account is locked\\.\\), so the engine still has the payout open`));
+    const rows = await audits(r.code, 'pte.payout.review_refused');
+    assert.deepEqual(rows.map((y) => [y.meta.code, y.meta.approve]), [['ACCOUNT_LOCKED', true], ['ACCOUNT_LOCKED', false]]);
+    assert.ok((await PP.stuckRejections()).some((y) => y.code === r.code && y.status === 'denied' && y.err === 'ACCOUNT_LOCKED: The account is locked.'), 'listed for staff (Finance)');
+    assert.equal((await enginePays(A.ext))[0].status, 'REQUESTED');
+  } finally { client.call = call0; }
+  PP._backoff.delete(x.id);
+  assert.equal((await drive(r.code)).step, 'done');
+  assert.equal((await ppOf(r.code)).status, 'rejected'); assert.equal((await enginePays(A.ext))[0].status, 'REJECTED');
+  assert.ok(!(await PP.stuckRejections()).some((y) => y.code === r.code), 'off the list once the engine accepts');
+});
+
 test('mail.t: database out of connections is tried again (until an outbox row exists); other errors are not', () => {
   const M = require('../../server/mail');
   assert.equal(M._dbDown(Object.assign(new Error('sorry, too many clients already'), { code: '53300' })), true);
