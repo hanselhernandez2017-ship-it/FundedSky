@@ -172,7 +172,7 @@ const COMP_PLATFORM = 'FundedSky Trade';
 // A futures-era competition account replaced by a FundedSky X one (server/compsperps.js movePerps): kept for the record, never
 // ranked, never counted as the trader's entry
 const MOVED = 'Moved to FundedSky X';
-const LIVE_ACCT = "NOT (a.phase='closed' AND a.breach_reason IS NOT DISTINCT FROM '" + MOVED + "')";
+const LIVE_ACCT = "NOT (a.phase='closed' AND COALESCE(a.breach_reason,'') IN ('Moved to FundedSky Trade','" + MOVED + "'))";
 // 1-Step plans only: competition accounts never pass, so a 2-Step plan is never a competition or prize plan (owner, Dec 21 2026)
 const compPlans = (cat) => cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && p.forSale !== false && (p.platforms || []).includes(COMP_PLATFORM) && require('./catalog').stepsOf(p.id, cat) !== 2);
 const compPlan = (cat, planId) => { const E = compPlans(cat); return E.find((p) => p.id === (planId || COMP_PLAN)) || null; };
