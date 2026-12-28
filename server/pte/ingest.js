@@ -83,7 +83,10 @@ const deps = {
   provision: () => require('./provision'),
   payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); },
   // after a batch with fills: the position TP / SL follows the new size (server/pte/tradeapi.js syncTpSl); not awaited
-  tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds)
+  tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds),
+  // our id for an engine instrument id, as Trade 2 shows it (server/pte/market.js ourId: the loaded list with its overrides first,
+  // else instruments.fromPte); null when neither knows it
+  ourId: (pid) => { try { return require('./market').ourId(pid); } catch (e) { return INS.fromPte(pid); } }
 };
 function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
 
@@ -486,7 +489,8 @@ async function applyOne(t, st, ev, next) {
       if (!(qty > 0) || !(px > 0) || (d.side !== 'BUY' && d.side !== 'SELL')) return badEvent(st, ev, 'fill without a size, price or side');
       const side = d.side === 'BUY' ? 'buy' : 'sell'; const signed = side === 'buy' ? qty : -qty;
       const fee = num(d.fee) || 0; const realized = num(d.realizedPnl) || 0;
-      const market = INS.fromPte(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
+      // our id as Trade 2 shows it (stocks, indices, commodities in the engine's USD form: XYZ-<SYM>-PERP; deps.ourId)
+      const market = deps.ourId(d.instrumentId) || clip(d.instrumentId, 40) || 'UNKNOWN';
       const posAfter = num(d.positionQtyAfter); const posBefore = posAfter !== null ? r8(posAfter - signed) : null;
       const ord = (st.P.orders && st.P.orders.get(d.orderId)) || null; const leg = legOf(ord && ord.cid);
       const nd = next && next.type === 'LIQUIDATED' ? dataOf(next) : null;
@@ -618,9 +622,11 @@ function badEvent(st, ev, why) {
   st.audits.push(['trade.pte_bad_event', { type: clip(ev.type, 60), seq: ev.sequence, why }]);
   st.after.push(() => deps.alert(`:warning: PTE ingest passed over ${ev.type} #${ev.sequence} on ${ev.accountId}: ${why}. Check the account against the engine.`));
 }
-// The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size
+// The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size.
+// A stock, index or commodity is looked up under its old id too (AAPL-PERP before XYZ-AAPL-PERP, instruments.aliases), so a
+// position opened before the id changed still gets its entry.
 async function entryOf(t, acctId, market, posBefore) {
-  const p = await t.one('SELECT side, sz, px, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND market=$2 AND ext_seq IS NOT NULL ORDER BY ext_seq DESC LIMIT 1', [acctId, market]);
+  const p = await t.one('SELECT side, sz, px, pos_before, entry_before FROM trade_fills WHERE acct_id=$1 AND market = ANY($2::text[]) AND ext_seq IS NOT NULL ORDER BY ext_seq DESC LIMIT 1', [acctId, INS.aliases(market)]);
   if (!p || p.pos_before == null) return null;
   const pb = Number(p.pos_before); const s = (p.side === 'buy' ? 1 : -1) * Number(p.sz); const pa = r8(pb + s);
   if (!pa || Math.abs(pa - posBefore) > 1e-9) return null;

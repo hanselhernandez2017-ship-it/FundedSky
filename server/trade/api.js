@@ -28,6 +28,9 @@ const PTE = () => require('../pte/tradeapi');
 const isPte = (a) => !!a && a.engine === 'pte';
 // market logos from the engine's instrument list (memory only, filled when server/pte/market.js reads the list; no engine call here)
 const LOGOS = () => require('../pte/logos');
+// aka: the old ids of a market (a stock, index or commodity was AAPL-PERP on trading engine accounts before Dec 28 2026, now
+// XYZ-AAPL-PERP on both engines: server/pte/instruments.js aliases). Trade 2 moves stars, alerts, drawings and links saved under them.
+const AKA = (id) => require('../pte/instruments').aliases(id).slice(1);
 // a saved keyboard shortcut map, or null when it is not one: at most 40 actions, each a short name and '' (off) or a binding of
 // the shape web/trade2/src/shell/hotkeys.js accepts (the same pattern as its VALID; the tools test compares them)
 const BINDING = /^(Ctrl\+)?(Shift\+)?(Alt\+)?(F[0-9]{1,2}|Home|End|PageUp|PageDown|Insert|Space|[^+\s]|\+)$/;
@@ -230,7 +233,7 @@ function mount(app, { h, limit }) {
       mark: q.mark != null ? q.mark : null, oracle: q.oracle != null ? q.oracle : null, oi: q.oi != null ? q.oi : null, openInterest: q.oi > 0 && px > 0 ? Math.round(q.oi * px) : null,
       high24: s.high != null && Number.isFinite(s.high) ? s.high : null, low24: s.low != null && Number.isFinite(s.low) ? s.low : null,
       pxDec: INS.pxDecimals(px, ins.szDec), tick: INS.tickOf(px, ins.szDec), sizeStep: INS.sizeStepOf(ins.szDec), minNotional: C.minNotional, takerFee: require('./engine').feesFor(C, ins).taker / 1e4, makerFee: require('./engine').feesFor(C, ins).maker / 1e4,
-      mmr: require('./engine').mmrOf(ins), hours: INS.hoursOf(ins), ...(LOGOS().url(ins.id) ? { logo: LOGOS().url(ins.id) } : {}) }; };
+      mmr: require('./engine').mmrOf(ins), hours: INS.hoursOf(ins), ...(LOGOS().url(ins.id) ? { logo: LOGOS().url(ins.id) } : {}), ...(AKA(ins.id).length ? { aka: AKA(ins.id) } : {}) }; };
   // 24-hour high / low for the whole list, rebuilt at most every 10 s (feed.stats24 reads the cached hourly bars; it fetches only
   // for a market someone is watching, so this never reads Hyperliquid once per market)
   let H24 = { t: 0, m: new Map(), p: null };

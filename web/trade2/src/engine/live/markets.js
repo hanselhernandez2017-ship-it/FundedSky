@@ -56,6 +56,8 @@ export function toMarket(row) {
     status,
     statusReason: statusReasonOf(status),
     /* the trading engine's logo, through our own server only (core/coins.js); null when there is none */
-    logo: logoOf(row.logo)
+    logo: logoOf(row.logo),
+    /* old ids of this market (AAPL-PERP for XYZ-AAPL-PERP): boot.js moves what was saved under them */
+    aka: Array.isArray(row.aka) ? row.aka.filter((x) => typeof x === 'string' && x).slice(0, 4) : []
   };
 }

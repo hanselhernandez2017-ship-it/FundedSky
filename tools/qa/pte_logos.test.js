@@ -274,14 +274,16 @@ test('market.js with the fake engine: relative iconUrl read through the engine t
     await add({ instrumentId: 'WIFUSDT-PERP', base: 'WIF', quote: 'USDT', iconUrl: 'http://cdn.example.com/wif.png' });
     const L = await M.markets();
     const by = Object.fromEntries(L.markets.map((r) => [r.id, r]));
-    for (const id of ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'HYPE-PERP', 'AAPL-PERP']) assert.match(by[id].logo, new RegExp('^/api/trade/logo/' + id + '\\?v=[0-9a-f]{12}$'), id);
+    // the engine's AAPL-PERP is our XYZ-AAPL-PERP (server/pte/instruments.js), the id our own feed uses
+    for (const id of ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'HYPE-PERP', 'XYZ-AAPL-PERP']) assert.match(by[id].logo, new RegExp('^/api/trade/logo/' + id + '\\?v=[0-9a-f]{12}$'), id);
+    assert.ok(!by['AAPL-PERP'], 'no crypto AAPL-PERP row');
     assert.ok(by['WIF-PERP'] && !('logo' in by['WIF-PERP']), 'an http logo is refused');
     // relative under the API: from the fake engine, with the platform token
     const s = await logos.serve('SOL-PERP'); assert.equal(s.type, 'image/svg+xml'); assert.match(s.body.toString(), />SOL</);
     // relative outside the API: from the fake engine, with no credentials
-    const a = await logos.serve('AAPL-PERP'); assert.match(a.body.toString(), />AAPL</);
-    // our own feed's id for Apple gets the same logo
-    assert.equal(logos.url('XYZ-AAPL-PERP'), by['AAPL-PERP'].logo); assert.ok((await logos.serve('XYZ-AAPL-PERP')).body.equals(a.body));
+    const a = await logos.serve('XYZ-AAPL-PERP'); assert.match(a.body.toString(), />AAPL</);
+    // an old address (/api/trade/logo/AAPL-PERP, kept by a browser) still gets the same logo
+    assert.equal(logos.url('AAPL-PERP'), by['XYZ-AAPL-PERP'].logo); assert.ok((await logos.serve('AAPL-PERP')).body.equals(a.body));
     assert.deepEqual(F.state.iconReads, [{ path: '/v1/instruments/SOLUSDT-PERP/icon', auth: true }, { path: '/static/icons/AAPL.svg', auth: false }]);
     // absolute https to a third-party host: the public fetcher, no Authorization (only Accept and User-Agent), never the engine
     const h = await withDns({ 'cdn.example.com': ['93.184.216.34'] }, () => logos.serve('HYPE-PERP')); assert.ok(h && h.body.equals(PNG));

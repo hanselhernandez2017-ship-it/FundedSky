@@ -6,6 +6,9 @@
 // Exports (the shared instance; create(deps) makes another, for tests):
 //   await ready()                     load the instrument list and start the shared ticker subscriptions (every async call does this)
 //   has(id) · instrument(id)          sync, after ready(): { id, pteId, sym, label, name, cat, szDec, tick, step, minQty, maxLev, status }
+//                                     id may be an old id of the market (AAPL-PERP for XYZ-AAPL-PERP, instruments.canon); the
+//                                     instrument always carries the current id
+//   ourId(pteId)                      sync: our id for an engine instrument id (the loaded list first, else instruments.fromPte), or null
 //                                     each market row also carries logo (/api/trade/logo/<id>?v=...) when the engine's instrument has a
 //                                     usable logo (server/pte/logos.js, which this file fills on every list read)
 //   await markets()                   { cats, markets: [marketRow], trending, feed: 'pte', haltAll }        (GET /api/trade/markets)
@@ -81,7 +84,9 @@ function create(deps) {
   function toIns(x, id) {
     const p = PI.parseOurs(id); const cat = INS.catOf(p.dex.toLowerCase(), p.sym); if (!cat) return null;
     const tiers = Array.isArray(x.maintenanceMarginTiers) ? x.maintenanceMarginTiers : [];
-    return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name: INS.NAMES[p.sym] || p.sym, cat,
+    // a crypto coin whose symbol is also a stock, index or commodity (SPX, the SPX6900 coin) never takes that market's name (S&P 500)
+    const name = !p.dex && PI.tradfiId(p.sym) ? p.sym : INS.NAMES[p.sym] || p.sym;
+    return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name, cat,
       szDec: decimals(x.stepSize), pxDec: decimals(x.tickSize), tick: num(x.tickSize), step: num(x.stepSize), minQty: num(x.minQty),
       maxLev: Math.max(1, Math.min(Math.floor(num(x.maxLeverage) || 1), INS.levCeiling())), mmr: tiers.length ? num(tiers[0].rate) : null,
       status: PI.statusOf(x.status), markPrice: num(x.markPrice) };
@@ -112,9 +117,12 @@ function create(deps) {
     // a list we already have is good enough while the engine does not answer
     try { await loading; } catch (e) { if (!list.size) throw e; listAt = Date.now() - o.listMs + 5000; o.log('[pte] instrument list: ' + e.message); }
   }
-  const has = (id) => list.has(id);
-  const instrument = (id) => list.get(id) || null;
-  async function need(id) { await ready(); const ins = list.get(id); if (!ins) bad('That market is not available.', 404); return ins; }
+  // the id the list holds for id: itself, or the current id of an old one (AAPL-PERP -> XYZ-AAPL-PERP)
+  const keyOf = (id) => (typeof id !== 'string' ? null : list.has(id) ? id : list.has(PI.canon(id)) ? PI.canon(id) : null);
+  const has = (id) => !!keyOf(id);
+  const instrument = (id) => list.get(keyOf(id)) || null;
+  const ourId = (pteId) => (pteId == null || pteId === '' ? null : byPid.get(String(pteId)) || PI.fromPte(String(pteId)) || null);
+  async function need(id) { await ready(); const ins = instrument(id); if (!ins) bad('That market is not available.', 404); return ins; }
 
   // ---------- the engine stream ----------
   async function openStream(gen) {
@@ -198,8 +206,8 @@ function create(deps) {
     if (Date.now() - d.tkAt > o.staleMs) return 'stale';
     return midOf(t) > 0 && num(t.mark) > 0 ? '' : 'no price';
   }
-  function quote(id) {
-    const ins = list.get(id); if (!ins) return null;
+  function quote(id0) {
+    const ins = instrument(id0); if (!ins) return null; const id = ins.id;
     const d = data(id); const t = d.tk || {}; const w = why(ins, d); const st = o.statusOf(id); const mid = midOf(t); const mark = num(t.mark) || mid;
     const vol = num(t.volume24h); const board = st === 'halted' && !w;
     return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, oi: null,
@@ -207,14 +215,18 @@ function create(deps) {
   }
   function mids() { const out = {}; for (const [id, d] of M) { if (!list.has(id) || !d.tk) continue; const m = midOf(d.tk); if (m != null) out[id] = m; } return out; }
   // tells watchers when the halted state or the board status of a market changed
-  function check(id) {
-    const d = M.get(id); if (!d || !d.watchers.size) return;
+  function check(id0) {
+    const id = keyOf(id0) || id0; const d = M.get(id); if (!d || !d.watchers.size) return;
     const q = quote(id); if (!q) return;
     const key = q.halted + '|' + q.haltWhy + '|' + q.status; if (key === d.state) return; d.state = key;
     for (const w of d.watchers) call(w.onStatus, { id, halted: q.halted, why: q.haltWhy, status: q.status });
   }
   const call = (fn, v) => { if (typeof fn !== 'function') return; try { fn(v); } catch (e) { o.log('[pte] market listener: ' + e.message); } };
 
+  // the old ids of a market (Trade 2 moves stars, alerts, drawings and links saved under them: boot.js adoptAliases)
+  const aka = (id) => PI.aliases(id).slice(1).filter((x) => !list.has(x));
+  // Fees: an engine account pays the engine's one maker / taker rate for every market (its AccountConfig, set from trade.cfg's crypto
+  // pair: owner, Dec 28 2026), so the row shows that pair for stocks too; our engine's stocks pair (engine.feesFor) does not apply.
   function marketRow(ins, c) {
     const q = quote(ins.id); const t = data(ins.id).tk || {}; const C = c || {};
     let mine = null; try { mine = o.ours ? o.ours(ins.id) : null; } catch (e) { mine = null; }
@@ -222,7 +234,7 @@ function create(deps) {
     return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev, thin: !!(mine && mine.thin), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm), funding: q.funding, halted: q.halted, status: q.status,
       mark: q.mark, oracle: q.oracle, oi: null, openInterest: null, high24: num(t.high24h), low24: num(t.low24h),
       pxDec: ins.pxDec, tick: ins.tick, sizeStep: ins.step, minNotional: C.minNotional != null ? C.minNotional : 10, takerFee: (C.takerBps != null ? C.takerBps : 4.5) / 1e4, makerFee: (C.makerBps != null ? C.makerBps : 1.5) / 1e4,
-      mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins), ...(o.logos.url(ins.id) ? { logo: o.logos.url(ins.id) } : {}) };
+      mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins), ...(o.logos.url(ins.id) ? { logo: o.logos.url(ins.id) } : {}), ...(aka(ins.id).length ? { aka: aka(ins.id) } : {}) };
   }
   // REST only for tickers the stream has not kept fresh (the ticker stream down, or frames we could not read), at the client's
   // lowest priority so it never delays trading or the chart. The engine has no bulk ticker endpoint (OpenAPI: one ticker per
@@ -246,8 +258,8 @@ function create(deps) {
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: rows, trending: rows.slice().sort((a, b) => b.vol - a.vol).slice(0, 12).map((r) => r.id), feed: 'pte', haltAll: !!o.marketStatus().all };
   }
   // prio: the client priority of a REST read when the ticker is older than 2 s ('market' for the screen, 'account' for an order's check)
-  async function ticker(id, prio) {
-    const ins = await need(id); await o.controls(); if (Date.now() - data(id).tkAt > 2000) await fetchTicker(id, prio || 'market');
+  async function ticker(id0, prio) {
+    const ins = await need(id0); const id = ins.id; await o.controls(); if (Date.now() - data(id).tkAt > 2000) await fetchTicker(id, prio || 'market');
     const row = marketRow(ins, await o.config()); const t = data(id).tk || {};
     const next = num(t.nextFundingTime) || Math.ceil(Date.now() / 3600e3) * 3600e3;
     return { market: row, q: quote(id), high: row.high24, low: row.low24, nextFunding: next };
@@ -269,8 +281,8 @@ function create(deps) {
     return d.bookP;
   }
   const freshBook = (d) => !!d.book && Date.now() - d.book.t < o.bookMs;
-  async function book(id) {
-    await need(id); const d = data(id);
+  async function book(id0) {
+    const id = (await need(id0)).id; const d = data(id);
     if (!freshBook(d)) await fetchBook(id);
     return { market: id, book: freshBook(d) ? d.book : null };
   }
@@ -289,8 +301,8 @@ function create(deps) {
     const fresh = addPrints(id, arr);
     if (fresh.length) for (const w of data(id).watchers) call(w.onTrades, fresh);
   }
-  async function trades(id) {
-    const ins = await need(id); const d = data(id);
+  async function trades(id0) {
+    const ins = await need(id0); const id = ins.id; const d = data(id);
     // the buffer is complete only while the trades subscription is on; otherwise one REST read, cached 30 s
     if (!d.printsAt || (!d.subs.trades && Date.now() - d.printsAt > 30000)) {
       const rows = await get(ipath(ins, 'trades'), { limit: 50 }); addPrints(id, Array.isArray(rows) ? rows : []); d.printsAt = Date.now();
@@ -354,8 +366,8 @@ function create(deps) {
     }, (err) => { const out = candleFail(err); if (out !== err) { if (fails.size > 2000) fails.clear(); fails.set(k, { at: Date.now(), err: out }); } throw out; }).finally(() => { e.p = null; });
     try { return await e.p; } catch (err) { if (e.bars) return e.bars; bars.delete(k); throw err; }
   }
-  async function candles(id, iv, n = BARS, before, prio) {
-    const ins = await need(id); if (!HL.IV_MS[iv]) bad('Choose a timeframe.');
+  async function candles(id0, iv, n = BARS, before, prio) {
+    const ins = await need(id0); const id = ins.id; if (!HL.IV_MS[iv]) bad('Choose a timeframe.');
     const all = await history(ins, iv, prio); const cut = before === undefined || before === null ? all : all.filter((b) => b.t < before);
     const out = { market: id, iv, candles: cut.slice(-Math.max(1, Math.min(BARS, n || BARS))) };
     if (before !== undefined && before !== null) out.before = before;
@@ -388,11 +400,11 @@ function create(deps) {
     const k = id + '|' + iv; const s = candleSubs.get(k); if (!s || !s.n || --s.n > 0) return;
     s.linger = setTimeout(() => { if (s.off) s.off(); candleSubs.delete(k); }, o.lingerMs); if (s.linger.unref) s.linger.unref();
   }
-  function watch(id, handlers) {
+  function watch(id0, handlers) {
     const w = Object.assign({}, handlers); if (w.iv && !HL.IV_MS[w.iv]) w.iv = '';
-    let gone = false; let on = false; let d = null;
+    let gone = false; let on = false; let d = null; let id = id0;
     ready().then(() => {
-      const ins = list.get(id); if (gone || !ins || !stream) return;
+      const ins = instrument(id0); if (gone || !ins || !stream) return; id = ins.id;
       d = data(id); on = true;
       retain(d, 'book', ins); retain(d, 'trades', ins); if (w.iv) retainCandles(id, ins, w.iv);
       d.watchers.add(w);
@@ -457,7 +469,7 @@ function create(deps) {
   }
   // One raw read of each REST market endpoint for a market of ours, with exactly the params this file sends
   async function probe(id, iv = '1h') {
-    await ready(); const ins = list.get(id); if (!ins) return { id, error: 'not a market of ours' };
+    await ready(); const ins = instrument(id); if (!ins) return { id, error: 'not a market of ours' }; id = ins.id;
     const one = async (what, query, rowsOf) => {
       const t0 = Date.now();
       try { const d = await get(ipath(ins, what), query); return Object.assign({ ok: true, ms: Date.now() - t0, query: query || null }, rowsOf(d)); } catch (e) {
@@ -482,7 +494,7 @@ function create(deps) {
     M.clear(); bars.clear(); fails.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null; lastLoad = null;
   }
 
-  return { ready, has, instrument, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe, streamStats };
+  return { ready, has, instrument, ourId, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe, streamStats };
 }
 
 module.exports = Object.assign(create(), { create });

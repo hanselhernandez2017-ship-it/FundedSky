@@ -23,9 +23,10 @@
 //     sends Content-Security-Policy default-src 'none' with sandbox and X-Content-Type-Options nosniff
 // No key, token or header of ours is ever sent to a logo host other than the configured engine host.
 //
-// Our own feed lists stocks, indices and commodities as <DEX>-<SYM>-PERP (XYZ-AAPL-PERP); the engine's AAPL-PERP becomes our
-// AAPL-PERP (server/pte/instruments.js). For the logo only (trading ids are untouched), a dex market with no logo of its own uses
-// <SYM>-PERP's when <SYM> is a stock, index or commodity of that dex (server/trade/instruments.js catOf); crypto never aliases.
+// Since Dec 28 2026 the engine's AAPL-PERP is our XYZ-AAPL-PERP (server/pte/instruments.js), the same id our own feed uses, so a
+// stock, index or commodity finds its logo under its own id. Two fallbacks stay, harmless: a dex market with no logo of its own
+// uses <SYM>-PERP's when <SYM> is a stock, index or commodity of that dex (a list set with old ids), and an old id (an
+// /api/trade/logo/AAPL-PERP address a browser kept) finds the logo of its current id. Crypto never aliases.
 const https = require('https');
 const crypto = require('crypto');
 const NG = require('../netguard');
@@ -239,6 +240,7 @@ function create(deps) {
   // the id whose logo a market shows: its own, or for a stock / index / commodity on a dex (XYZ-AAPL-PERP) its symbol's (AAPL-PERP)
   const keyOf = (id) => {
     if (src.has(id)) return id;
+    const c = PI.canon(id); if (c !== id && src.has(c)) return c;
     const p = PI.parseOurs(id); if (!p || !p.dex || !INS.catOf(p.dex.toLowerCase(), p.sym)) return null;
     return src.has(p.sym + '-PERP') ? p.sym + '-PERP' : null;
   };

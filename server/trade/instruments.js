@@ -63,7 +63,9 @@ function build(metas, levCap = 20) {
     const cat = catOf(dex, a.coin);
     if (!cat) { const k = dex ? a.coin : 'main:' + a.coin; if (!warned.has(k)) { warned.add(k); console.log('[trade] market not on a category list, hidden: ' + k); } continue; }
     const sym = symOf(a.coin); const id = idOf(dex, a.coin); if (!ID_RE.test(id)) continue;
-    out.push({ id, coin: a.coin, dex: dex || '', sym, label: sym + '-USD', name: NAMES[sym.toUpperCase()] || sym, cat, szDec: a.szDec, hlMaxLev: a.maxLev, maxLev: Math.max(1, Math.min(a.maxLev || 1, levCap)), onlyIsolated: !!a.onlyIsolated });
+    // a main-dex coin named like a stock, index or commodity (SPX, the SPX6900 coin) keeps its symbol, never that market's name
+    const S = sym.toUpperCase(); const name = !dex && XYZ_CAT[S] ? sym : NAMES[S] || sym;
+    out.push({ id, coin: a.coin, dex: dex || '', sym, label: sym + '-USD', name, cat, szDec: a.szDec, hlMaxLev: a.maxLev, maxLev: Math.max(1, Math.min(a.maxLev || 1, levCap)), onlyIsolated: !!a.onlyIsolated });
   }
   return out;
 }
