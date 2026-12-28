@@ -5,6 +5,11 @@
 .coin-ic>svg{display:block;width:100%;height:100%}
 /* a logo file covers its letter glyph; alt="" shows nothing if it fails, so the glyph stays */
 .coin-ic>img{position:absolute;inset:0;width:100%;height:100%;border:0;border-radius:50%}
+/* the trading engine's logo (core/coins.js): cropped to the disc; once loaded (.ld) the glyph is hidden and a plain white disc sits
+   behind it, for logos with a transparent background, in both themes */
+.coin-ic>img.ext{object-fit:cover}
+.coin-ic.ld{background:#fff}
+.coin-ic.ld>svg{visibility:hidden}
 /* hairline ring: keeps dark discs visible on the dark theme and pale ones on the light theme */
 .coin-ic::after{content:"";position:absolute;inset:0;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12);pointer-events:none}
 html[data-theme=light] .coin-ic::after{box-shadow:inset 0 0 0 1px rgba(16,18,22,.14)}

@@ -81,6 +81,12 @@ function svgUrl(svg, width, height) {
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(copy));
 }
 
+/* coinIcon without its engine logo (the glyph), for a logo that failed */
+function glyphOnly(market, theme) {
+  const html = coinIcon(market, SIZE).replace(/<img class="ext"[^>]*>/, '').replace(' ld"', '"');
+  return marketLogo(market, theme, html);
+}
+
 /* -> a SIZE*SCALE square canvas, or null */
 export async function marketLogo(market, theme, html) {
   const t = tokens(theme);
@@ -107,14 +113,17 @@ export async function marketLogo(market, theme, html) {
     const w = (inner.width || SIZE) * unit;
     const h = (inner.height || SIZE) * unit;
     const src = !art ? bg[1].replace(/\\"/g, '"') : art.tagName.toLowerCase() === 'img' ? art.getAttribute('src') : svgUrl(art, w, h);
-    /* only bundled art: an outside address would taint the canvas */
-    if (!/^(?:data:|\/static\/coins\/)/.test(src)) return null;
+    /* only bundled art or our own logo route: an outside address would taint the canvas */
+    if (!/^(?:data:|\/static\/coins\/|\/api\/trade\/logo\/)/.test(src)) return null;
+    const ext = /^\/api\/trade\/logo\//.test(src);
     const img = await load(src);
+    /* an engine logo that does not load: the glyph under it instead */
+    if (!img && ext) return glyphOnly(market, theme);
     if (!img) return null;
     const out = document.createElement('canvas');
     out.width = out.height = SIZE * SCALE;
     const g = out.getContext('2d');
-    const fill = cs.backgroundColor;
+    const fill = ext ? '#fff' : cs.backgroundColor;
     if (art && fill && fill !== 'transparent' && !/, 0\)$/.test(fill)) {
       g.fillStyle = fill;
       g.beginPath();

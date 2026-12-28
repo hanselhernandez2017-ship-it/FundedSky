@@ -26,7 +26,9 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
     assert.deepStrictEqual(L.markets.map((r) => r.id).sort(), ['BTC-PERP', 'ETH-PERP', 'SOL-PERP']);
     const btc = L.markets.find((r) => r.id === 'BTC-PERP');
     // the same keys as marketRow in server/trade/api.js
-    assert.deepStrictEqual(Object.keys(btc).sort(), 'id label sym name cat szDec maxLev thin mid prev vol funding halted status mark oracle oi openInterest high24 low24 pxDec tick sizeStep minNotional takerFee makerFee mmr hours'.split(' ').sort());
+    // plus logo: our /api/trade/logo route when the engine's instrument has a usable logo (the fake's have one; server/pte/logos.js)
+    assert.deepStrictEqual(Object.keys(btc).sort(), 'id label sym name cat szDec maxLev thin mid prev vol funding halted status mark oracle oi openInterest high24 low24 pxDec tick sizeStep minNotional takerFee makerFee mmr hours logo'.split(' ').sort());
+    assert.match(btc.logo, /^\/api\/trade\/logo\/BTC-PERP\?v=[0-9a-f]{12}$/);
     assert.strictEqual(btc.tick, 0.1); assert.strictEqual(btc.sizeStep, 0.001); assert.strictEqual(btc.szDec, 3);
     assert.strictEqual(btc.maxLev, 20); assert.strictEqual(btc.halted, false); assert.ok(btc.mid > 0 && btc.vol > 0);
     assert.strictEqual(open.ticker, 3);

@@ -6,6 +6,8 @@
 // Exports (the shared instance; create(deps) makes another, for tests):
 //   await ready()                     load the instrument list and start the shared ticker subscriptions (every async call does this)
 //   has(id) · instrument(id)          sync, after ready(): { id, pteId, sym, label, name, cat, szDec, tick, step, minQty, maxLev, status }
+//                                     each market row also carries logo (/api/trade/logo/<id>?v=...) when the engine's instrument has a
+//                                     usable logo (server/pte/logos.js, which this file fills on every list read)
 //   await markets()                   { cats, markets: [marketRow], trending, feed: 'pte', haltAll }        (GET /api/trade/markets)
 //   await ticker(id, prio)            { market: marketRow, q, high, low, nextFunding }                     (GET /api/trade/ticker)
 //   quote(id)                         sync quote ({ mid, mark, oracle, funding, bid, ask, halted, haltWhy, status, ... }) or null
@@ -52,6 +54,8 @@ function defaults() {
     config: () => engine().config(),
     // our own lower ceiling for a market we also price ourselves (thin markets), shown next to the engine's own maximum
     ours: (id) => { const F = require('../trade/feed').get(); const i = F.instrument(id); return i ? { maxLev: engine().marketMaxLev(i), thin: !!engine().thinOf(i) } : null; },
+    // market logos from the instrument list (server/pte/logos.js; shared with server/trade/api.js)
+    logos: require('./logos'),
     listMs: 60000, tickerMs: 10000, fillWaitMs: 3000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
     log: (s) => console.error(s)
   };
@@ -87,14 +91,15 @@ function create(deps) {
     const rows = await get('/v1/instruments');
     if (gen !== generation) return;
     if (!Array.isArray(rows)) throw new Error('PTE market: the instrument list is not a list');
-    const map = PI.map(rows, o.overrides); const next = new Map(); const rev = new Map(); const skipped = map.skipped.slice();
+    const map = PI.map(rows, o.overrides); const next = new Map(); const rev = new Map(); const skipped = map.skipped.slice(); const pairs = [];
     for (const x of rows) {
       const id = x && map.fromPte[x.instrumentId]; if (!id) continue;
       if (PI.statusOf(x.status) === 'DELISTED') { skipped.push({ pteId: String(x.instrumentId), reason: 'status DELISTED' }); continue; }
       const ins = toIns(x, id); if (!ins) { skipped.push({ pteId: String(x.instrumentId), reason: 'no market class for ' + id + ' (catOf null)' }); continue; }
-      next.set(id, ins); rev.set(ins.pteId, id);
+      next.set(id, ins); rev.set(ins.pteId, id); pairs.push([id, x]);
     }
     lastLoad = { at: Date.now(), rows, skipped };
+    o.logos.setList(pairs);
     for (const [id, d] of M) if (d.tkOff && (!next.has(id) || next.get(id).pteId !== list.get(id).pteId)) { d.tkOff(); d.tkOff = null; }
     list = next; byPid = rev; listAt = Date.now();
     await openStream(gen);
@@ -217,7 +222,7 @@ function create(deps) {
     return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev, thin: !!(mine && mine.thin), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm), funding: q.funding, halted: q.halted, status: q.status,
       mark: q.mark, oracle: q.oracle, oi: null, openInterest: null, high24: num(t.high24h), low24: num(t.low24h),
       pxDec: ins.pxDec, tick: ins.tick, sizeStep: ins.step, minNotional: C.minNotional != null ? C.minNotional : 10, takerFee: (C.takerBps != null ? C.takerBps : 4.5) / 1e4, makerFee: (C.makerBps != null ? C.makerBps : 1.5) / 1e4,
-      mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins) };
+      mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins), ...(o.logos.url(ins.id) ? { logo: o.logos.url(ins.id) } : {}) };
   }
   // REST only for tickers the stream has not kept fresh (the ticker stream down, or frames we could not read), at the client's
   // lowest priority so it never delays trading or the chart. The engine has no bulk ticker endpoint (OpenAPI: one ticker per
@@ -428,7 +433,10 @@ function create(deps) {
   // What the engine listed and what became a market of ours, with the reason for each instrument that did not. Public market data
   // only: no key, token or header is read here.
   const count = (rows, f) => { const out = {}; for (const x of rows) { const k = String(f(x) == null ? '(none)' : f(x)).slice(0, 40) || '(empty)'; out[k] = (out[k] || 0) + 1; } return out; };
-  const fieldsOf = (x) => { if (!x || typeof x !== 'object') return { value: String(x).slice(0, 80) }; const out = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) out[k.slice(0, 40)] = v == null || typeof v !== 'object' ? (typeof v === 'string' ? v.slice(0, 80) : v) : Array.isArray(v) ? '[' + v.length + ' items]' : '{' + Object.keys(v).slice(0, 8).join(', ') + '}'; return out; };
+  // logo fields show the host only: the address could carry a signed query
+  const LOGO_KEYS = new Set(require('./logos').FIELDS);
+  const hostOnly = (v) => { const s = typeof v === 'string' ? v : v && typeof v === 'object' && typeof v.url === 'string' ? v.url : ''; if (/^data:/i.test(s)) return '(data address, ' + s.length + ' chars)'; try { const u = new URL(s); return '(' + u.protocol + '//' + u.hostname + '/...)'; } catch (e) { return s ? '(' + s.length + ' chars)' : v; } };
+  const fieldsOf = (x) => { if (!x || typeof x !== 'object') return { value: String(x).slice(0, 80) }; const out = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) out[k.slice(0, 40)] = LOGO_KEYS.has(k) && v != null && v !== '' ? hostOnly(v) : v == null || typeof v !== 'object' ? (typeof v === 'string' ? v.slice(0, 80) : v) : Array.isArray(v) ? '[' + v.length + ' items]' : '{' + Object.keys(v).slice(0, 8).join(', ') + '}'; return out; };
   async function inventory() {
     // a fresh read of the list, so the page shows what the engine says now
     listAt = 0; let error = null;
@@ -439,6 +447,8 @@ function create(deps) {
       listedAt: L ? L.at : null, engineCount: L ? L.rows.length : 0,
       kinds: count(rows, (x) => x.kind), quotes: count(rows, (x) => x.quote), statuses: count(rows, (x) => x.status),
       sample: rows.slice(0, 3).map(fieldsOf),
+      // the first instrument's field names and which logo field was found on how many instruments (server/pte/logos.js describe)
+      instrumentKeys: Object.assign(require('./logos').describe(rows), { served: o.logos.stats() }),
       mappedCount: list.size, mapped: [...list.values()].slice(0, 200).map((i) => ({ id: i.id, pteId: i.pteId, status: i.status })),
       unmapped: L ? L.skipped.slice(0, 500) : []
     };
@@ -466,6 +476,7 @@ function create(deps) {
     clearInterval(timer); timer = null;
     closeStream();
     for (const d of M.values()) d.watchers.clear();
+    o.logos.setList([]);
     M.clear(); bars.clear(); fails.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null; lastLoad = null;
   }
 

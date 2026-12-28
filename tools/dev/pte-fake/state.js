@@ -34,10 +34,14 @@ const CONFIG_KEYS = ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase', 'da
   'dailyLossAction', 'trailingLockProfit', 'maxContracts', 'maxContractsBeforePayout', 'microContractWeight', 'inactivityDays',
   'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'payoutRules', 'maxDepthShare', 'maxPositionNotional'];
 
+// A stand-in logo (a coloured disc with the symbol) as a data address. The real engine's field name and address form are not in
+// the spec; the fake sends logoUrl, one of the names server/pte/logos.js reads.
+const fakeLogo = (sym, bg) => 'data:image/svg+xml;base64,' + Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="32" fill="' + bg + '"/><text x="32" y="40" font-family="Arial,sans-serif" font-size="' + (sym.length > 3 ? 15 : 20) + '" font-weight="700" fill="#fff" text-anchor="middle">' + sym + '</text></svg>').toString('base64');
+
 const INSTRUMENTS = [
-  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100 },
-  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100 },
-  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50 },
+  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, logoUrl: fakeLogo('BTC', '#E8891B') },
+  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, logoUrl: fakeLogo('ETH', '#5B6CC9') },
+  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50, logoUrl: fakeLogo('SOL', '#7E4FD8') },
 ];
 
 /* Emits: 'event' (after append; sequence 0 = platform item), 'mark' (instrumentId, price), 'tokens' (subject), 'reset'. */
@@ -754,4 +758,4 @@ class State extends EventEmitter {
   }
 }
 
-module.exports = { State, Fail, dec, round };
+module.exports = { fakeLogo, State, Fail, dec, round };

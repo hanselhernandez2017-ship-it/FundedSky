@@ -135,6 +135,42 @@ test('coin logos and glyphs for live ids', async () => {
   for (const m of ['XYZ-DASH-PERP', { id: 'XYZ-BTC-PERP', base: 'BTC', category: 'stocks' }, { id: 'ACT-PERP', base: 'ACT' }]) assert.ok(!/<img|#F7931A/.test(coinIcon(m)), JSON.stringify(m));
 });
 
+test('engine logos: our CC0 coin logo first, then the engine logo through our route, then the glyph', async () => {
+  const { coinIcon, setLogo, logoOf } = await src('core/coins.js');
+  const M = await src('engine/live/markets.js');
+  const L = (id) => '/api/trade/logo/' + id + '?v=0123456789ab';
+  const row = (id, sym, cat, logo) => M.toMarket({ id, sym, name: sym, cat, szDec: 2, maxLev: 10, mid: 10, logo });
+  /* only our own route is taken from the market list */
+  assert.equal(row('SOL-PERP', 'SOL', 'crypto', L('SOL-PERP')).logo, L('SOL-PERP'));
+  for (const bad of ['https://cdn.example.com/sol.png', '//evil.example.com/x', 'javascript:alert(1)', '/api/trade/logo/SOL-PERP"><script>', '/static/x.png', null, 7]) {
+    assert.equal(row('SOL-PERP', 'SOL', 'crypto', bad).logo, null, String(bad)); assert.equal(logoOf(bad), null);
+  }
+  const ext = (html) => (/<img class="ext" src="([^"]+)"/.exec(html) || [])[1] || null;
+  /* 1. a coin in our inline set or our files keeps our logo */
+  assert.equal(ext(coinIcon(row('BTC-PERP', 'BTC', 'crypto', L('BTC-PERP')))), null);
+  assert.ok(!coinIcon(row('BTC-PERP', 'BTC', 'crypto', L('BTC-PERP'))).includes('coin-ic g'));
+  const atom = coinIcon(row('ATOM-PERP', 'ATOM', 'crypto', L('ATOM-PERP')));
+  assert.ok(atom.includes('/static/coins/atom.svg') && ext(atom) === null);
+  /* 2. otherwise the engine logo over the glyph (the glyph stays underneath until it loads, and if it fails) */
+  const sol = coinIcon(row('SOL-PERP', 'SOL', 'crypto', L('SOL-PERP')));
+  assert.equal(ext(sol), L('SOL-PERP')); assert.ok(sol.includes('coin-ic g ci-cry') && sol.includes('>SO</text>') && sol.includes('loading="lazy"'));
+  const nvda = coinIcon(row('XYZ-NVDA-PERP', 'NVDA', 'stocks', L('XYZ-NVDA-PERP')));
+  assert.equal(ext(nvda), L('XYZ-NVDA-PERP')); assert.ok(nvda.includes('ci-stk') && nvda.includes('>NV</text>'));
+  const gold = coinIcon(row('XYZ-GOLD-PERP', 'GOLD', 'commodities', L('XYZ-GOLD-PERP')));
+  assert.equal(ext(gold), L('XYZ-GOLD-PERP'));
+  /* a bare id (positions, orders, alerts) finds the logo the market list remembered */
+  assert.equal(ext(coinIcon('XYZ-NVDA-PERP')), null);
+  setLogo('XYZ-NVDA-PERP', L('XYZ-NVDA-PERP')); setLogo('HYPE-PERP', L('HYPE-PERP'));
+  assert.equal(ext(coinIcon('XYZ-NVDA-PERP', 16)), L('XYZ-NVDA-PERP'));
+  assert.equal(ext(coinIcon('HYPE-PERP')), L('HYPE-PERP'));
+  assert.equal(ext(coinIcon('BTC-PERP')), null);
+  setLogo('HYPE-PERP', 'https://cdn.example.com/hype.png');
+  assert.equal(ext(coinIcon('HYPE-PERP')), null, 'an outside address clears it');
+  setLogo('XYZ-NVDA-PERP', null);
+  /* 3. no logo: the glyph, as before */
+  assert.ok(!coinIcon(row('XYZ-TSLA-PERP', 'TSLA', 'stocks', null)).includes('<img'));
+});
+
 test('competition and funded accounts have no phase', async () => {
   const A = await load();
   const { phaseLabel } = await src('accounts/parts.js');

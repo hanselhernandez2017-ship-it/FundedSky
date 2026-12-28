@@ -5,6 +5,7 @@
 import { get, query } from './http.js';
 import { toMarket, marketStatusOf, statusReasonOf } from './markets.js';
 import { TF_SEC } from '../adapter.js';
+import { setLogo } from '../../core/coins.js';
 
 const LIST_MS = 5000;
 const SIDE_MS = 2500;
@@ -126,8 +127,9 @@ export function createMarketData(stream) {
         const next = toMarket(row);
         const have = markets.get(row.id);
         /* the same object is kept so a holder sees status changes; decimals stay as first shown */
-        if (have) Object.assign(have, { status: next.status, statusReason: next.statusReason, maxLeverage: next.maxLeverage, takerFee: next.takerFee, makerFee: next.makerFee });
+        if (have) Object.assign(have, { status: next.status, statusReason: next.statusReason, maxLeverage: next.maxLeverage, takerFee: next.takerFee, makerFee: next.makerFee, logo: next.logo });
         else markets.set(row.id, next);
+        setLogo(row.id, next.logo);
         const p = { prev: row.prev, vol: row.vol, funding: row.funding, halted: row.halted, status: row.status };
         if (row.mid != null) p.mid = row.mid;
         patch(row.id, p);
