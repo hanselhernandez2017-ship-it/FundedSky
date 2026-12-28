@@ -25,7 +25,8 @@
 // complete it); the trader is told a neutral reason, and the staff reason stays in the audit log. Until the engine runs here
 // (feed off) the board shows them as Coming Soon.
 // Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
-// trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js), trade.fees (below).
+// trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js), trade.fees (below),
+// trade.personal.release (a trader's personal lock ended for a platform error; written by server/trade/personal.js).
 //
 // Trading fees (GET/POST /fees): two pairs in kv trade.cfg, the only trade.cfg keys this file writes (the rest is kept as it is):
 //   crypto                              takerBps / makerBps
@@ -365,6 +366,18 @@ function mount(app, deps = {}) {
     });
     V.clear();
     return Object.assign({ ok: true, changed: out.changed }, await v2Out(Object.assign(V.norm(out.v), { by: out.v.by || null, at: out.v.at || null })));
+  }));
+
+  // Personal risk controls (server/trade/personal.js): end a trader's own lock ONLY for a proven platform error. Admin or risk,
+  // a reason and confirm: true. :id is the trade account (T123 or 123) or its FundedSky account id. Audited as
+  // trade.personal.release on T<id>; the released controls stay off until 00:00 UTC. Users › account shows the card and history.
+  R.post('/personal/:id/release', h(async (req) => {
+    needWrite(req.user); const b = req.body || {}; confirmed(b); const E = ENG(); if (!E || !E.personal) bad('FundedSky X is not running here.', 503);
+    const raw = clean(req.params.id, 64); const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(raw);
+    const ta = m ? await db().one('SELECT id, engine FROM trade_accounts WHERE id=$1', [m[1]]) : await db().one('SELECT id, engine FROM trade_accounts WHERE fs_account=$1', [raw]);
+    if (!ta) bad('That trading account was not found.', 404);
+    if (ta.engine && ta.engine !== 'fs') bad('Risk Settings are not available on accounts on the Trading Engine.', 409);
+    return E.personal.release(ta.id, { reason: b.reason, actor: req.user.id });
   }));
 
   app.use('/api/admin/trade', R);

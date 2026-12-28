@@ -8,6 +8,7 @@ import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
 import { toId, serverId, toCaps } from './accounts.js';
 import { api, get, query } from './http.js';
+import { createRiskSettings } from './personal.js';
 
 export function createLiveEngine(opts = {}) {
   const stream = createStream();
@@ -115,7 +116,9 @@ export function createLiveEngine(opts = {}) {
     async saveHotkeys(keys) {
       const r = await api('/api/trade/hotkeys', { method: 'POST', body: { keys } });
       return !(r && r.ok === false);
-    }
+    },
+    /* optional: Risk Settings (personal risk controls, personal.js) */
+    ...createRiskSettings()
   };
   return engine;
 }

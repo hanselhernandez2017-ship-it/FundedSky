@@ -144,7 +144,7 @@ async function endReview(fsId) {
 async function engineView(fsId, q) {
   const ta = await tradeOf(fsId, q); if (!ta) return null;
   // equity on live prices from the engine; with a position whose market has no live price it is unknown (null, stale: true)
-  let equity = null, stale = false, positions = 0;
+  let equity = null, stale = false, positions = 0, personal = null;
   // an engine (PTE) account: its positions are on the engine only (server/pte/live.js); unreadable -> equity and positions unknown
   if (ta.engine === 'pte') {
     const L = require('./pte/live');
@@ -154,11 +154,15 @@ async function engineView(fsId, q) {
     const st = await eng().state(ta.id);
     positions = st && st.sum && Array.isArray(st.sum.positions) ? st.sum.positions.length : 0; stale = !!(st && st.acct && st.acct.stale && positions);
     if (st && st.sum && Number.isFinite(+st.sum.equity) && !stale) equity = +st.sum.equity;
+    // the trader's personal risk controls (server/trade/personal.js): settings, pending loosening, lock; a hit is never a breach
+    personal = st && st.acct ? st.acct.personal || null : null;
   } catch (e) { equity = null; }
+  const personalLog = ta.engine === 'pte' ? [] : (await (q || db).all("SELECT l.created_at at, l.action, l.meta, s.first, s.last, s.role FROM audit l LEFT JOIN users s ON s.id=l.actor_id WHERE l.target=$1 AND l.action LIKE 'trade.personal.%' ORDER BY l.id DESC LIMIT 30", ['T' + ta.id]).catch(() => []))
+    .map((l) => ({ at: l.at, action: l.action.replace('trade.personal.', ''), meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : null, role: l.role || null }));
   const dse = ta.day_start_equity == null ? null : +ta.day_start_equity;
   return { id: ta.id, tid: 'T' + ta.id, engine: ta.engine === 'pte' ? 'pte' : 'fs', kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
     // lev: the leverage caps by market class from the rules snapshot (btc_eth, top10, ...; 0 = off); levChosen: the trader's own choice per market
-    lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at };
+    lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at, personal, personalLog };
 }
 
 // Health board: FundedSky X at a glance. Each part is null when it is not known here.

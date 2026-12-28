@@ -179,3 +179,31 @@ CREATE TABLE IF NOT EXISTS trade_events (
 CREATE UNIQUE INDEX IF NOT EXISTS trade_events_key ON trade_events(key) WHERE key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS trade_events_todo ON trade_events(id) WHERE done_at IS NULL;
 CREATE INDEX IF NOT EXISTS trade_events_acct ON trade_events(acct_id, id DESC);
+
+-- Personal risk controls (server/trade/personal.js; docs/company/personal-risk.md): one row per trade account, made when the trader
+-- first uses Risk Settings. Settings in force (loss_limit, profit_lock in dollars; max_trades), a loosening waiting for the next
+-- 00:00 UTC (pending { lossLimit|profitLock|maxTrades: value or null to remove }, pending_at), the UTC day the row is on (day; the
+-- day's hits, staff releases and a close still owed end with it), Practice's day start balance (day_base for epoch base_epoch), a
+-- control's lock until 00:00 UTC (lock_until, lock_why loss | profit | trades), Lock Me Out (out_until, out_close: also close
+-- positions), flat (positions still to close after a hit: halted market or thin book), hit { loss|profit|trades: details },
+-- released { control: true } (staff release for a platform error, until 00:00 UTC). A personal hit never changes the account's status.
+-- Max Trades Per Day counts today's fills per account (personal.js countTrades)
+CREATE TABLE IF NOT EXISTS trade_personal (
+  acct_id BIGINT PRIMARY KEY REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  loss_limit NUMERIC,
+  profit_lock NUMERIC,
+  max_trades INTEGER,
+  pending JSONB NOT NULL DEFAULT '{}',
+  pending_at TIMESTAMPTZ,
+  day DATE,
+  day_base NUMERIC,
+  base_epoch INTEGER,
+  lock_until TIMESTAMPTZ,
+  lock_why TEXT,
+  out_until TIMESTAMPTZ,
+  out_close BOOLEAN NOT NULL DEFAULT false,
+  flat BOOLEAN NOT NULL DEFAULT false,
+  hit JSONB,
+  released JSONB NOT NULL DEFAULT '{}',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

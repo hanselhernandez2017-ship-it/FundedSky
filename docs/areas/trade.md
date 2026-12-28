@@ -17,6 +17,7 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
 | Tables `trade_accounts`, `trade_orders`, `trade_fills`, `trade_positions`, `trade_funding` | `server/trade/schema.sql` (loaded by `server/migrate.js`) |
 | The page | `web/trade/trade.js`, `web/trade/trade.css`; built to `web/dist/trade.html` by `scripts/build-web.js` |
 | Chart library (TradingView Lightweight Charts 5.3.0, Apache-2.0, vendored unchanged) | `web/vendor/lightweight-charts/` → `/static/lwc.js`, `/static/lwc-LICENSE.txt` |
+| Personal risk controls (Risk Settings): loss limit, profit lock, max trades, Lock Me Out; table `trade_personal`; trader API `/api/trade/personal*`; staff release `POST /api/admin/trade/personal/:id/release` | `server/trade/personal.js`, `server/trade/personalapi.js`, `web/trade2/src/accounts/risk.js`; tests `tools/qa/trade_personal.test.js` |
 | Tests and Hyperliquid fixtures | `tools/qa/trade_engine.test.js`, `tools/qa/fixtures/hl/` |
 
 ## How it fits
@@ -75,6 +76,13 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   built Trade 2, and all unless `trade.v2` is all. Streams never swap markets: an unlisted market is hello `{market: null, unavailable}`
   on both feeds (mids and account events keep flowing); Trade 2 served for an engine account is marked `data-fs-engine` so its
   start-up error offers Open Dashboard instead of the old platform; both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
+- **Personal risk controls** (owner, Dec 28 2026; design `docs/company/personal-risk.md`): our engine only (engine accounts show
+  "not available"). Stricter than the firm rules only; tighten at once, loosen at the next 00:00 UTC (pending, cancellable). A hit
+  cancels opening orders, (loss limit, profit lock) closes everything with a book walk within `maxSlipPct` like a stop, never at the
+  mark (fill kind `personal`), and locks new exposure until 00:00 UTC; never a breach, a status change or a trade_events row. Lock Me
+  Out (1 h, 4 h, until 00:00 UTC) can be extended, not shortened. Staff release (admin, risk; reason) only for a platform error.
+  Trade 2: Risk Settings in the account menu and the rule meter, lock banner, Close Only ticket; the old page shows a note.
+  Back Office › account: Personal Limits card and history; Account Tools › Release Personal Lock. Audit `trade.personal.*` on `T<id>`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

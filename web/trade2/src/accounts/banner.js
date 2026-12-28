@@ -9,6 +9,7 @@ import { navLinks } from '../shell/links.js';
 import { WARN_AT, DANGER_AT } from './parts.js';
 import { openAccountSheet } from './switcher.js';
 import { watchRules } from './rulewatch.js';
+import { openRiskSettings } from './risk.js';
 
 const KEY = 'fs.t2.dlwarn';
 const HOUR = 3600e3;
@@ -52,6 +53,9 @@ function model(a, now) {
     return { tone: 'wa', icon: ICON.warn, lead: 'Trading Halted.', body: a.statusReason || 'No new orders for now. You can still cancel orders.', actions: '' };
   }
   if (a.status === 'payout-review') return { tone: 'mu', icon: ICON.lock, lead: 'Payout Review: Close Only.', body: a.statusReason || 'You can reduce or close positions, but not open new ones.', actions: '' };
+  /* the trader's own lock (Risk Settings); never a breach */
+  const pl = a.status === 'close-only' && a.personal && a.personal.locked && a.personal.lock && a.statusReason === a.personal.lock.msg ? a.personal.lock : null;
+  if (pl) return { tone: 'wa', icon: ICON.lock, lead: (pl.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + pl.title) + '.', body: 'New trades are locked until ' + new Date(pl.until).toISOString().slice(11, 16) + ' UTC (in ' + countdown(pl.until - now) + '). You can still close positions, set take profit and stop loss, and cancel orders. This is your own setting and it does not fail the account.' + (a.personal.flatPending ? ' Some positions could not be closed yet; they close as soon as prices allow.' : ''), actions: '<button type="button" class="btn sm" data-act="risk">Risk Settings</button>' };
   if (a.status === 'close-only') return { tone: 'mu', icon: ICON.lock, lead: 'Close Only.', body: a.statusReason || 'You can reduce or close positions, but not open new ones.', actions: '' };
   if (!dl) return null;
   const used = dl.used / dl.limit;
@@ -83,7 +87,8 @@ export function mountBanner(el, ctx, opts) {
   const offs = [
     ctx.store.watch(['accounts', 'accountId', 'session'], paint),
     on(el, 'click', '[data-act="dismiss"]', () => { const a = ctx.account(); if (a && a.rules) { dismiss(a, ctx.now()); paint(); } }),
-    on(el, 'click', '[data-act="switch"]', () => openAccountSheet(ctx))
+    on(el, 'click', '[data-act="switch"]', () => openAccountSheet(ctx)),
+    on(el, 'click', '[data-act="risk"]', () => openRiskSettings(ctx))
   ];
   const t = setInterval(paint, 1000);
   return () => { clearInterval(t); offs.forEach((f) => f()); };

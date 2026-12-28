@@ -96,7 +96,7 @@ const num = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
 
 // A stable code on every refusal ({ error, code }), so a client never has to read the sentence. Derived in one place from the HTTP
 // status and the engine's / policy's own sentences (they throw util.bad, which carries no code). Codes: signed_out, forbidden,
-// not_found, rate_limited, not_supported, unavailable, server_error, halted, close_only, no_price, pay_lock, checks_wait,
+// not_found, rate_limited, not_supported, unavailable, server_error, halted, close_only, no_price, pay_lock, personal_lock, checks_wait,
 // liquidated, account_paused, account_locked, conflict, insufficient_margin, min_notional, too_many_orders, position_limit, invalid.
 function codeOf(st, msg) {
   const m = String(msg || '');
@@ -111,6 +111,7 @@ function codeOf(st, msg) {
   if (m === POL.MSG.halted || / is halted\b/.test(m)) return 'halted';
   if (m === POL.MSG.close_only) return 'close_only';
   if (/^Trading is paused while your payout/.test(m)) return 'pay_lock';
+  if (/^New trades are locked by /.test(m)) return 'personal_lock';
   if (/^Rule checks on this account are waiting/.test(m)) return 'checks_wait';
   if (/price feed is not live|no live price|no live order book|is not available right now/.test(m)) return 'no_price';
   if (/^This practice account was liquidated/.test(m)) return 'liquidated';
@@ -336,6 +337,9 @@ function mount(app, { h, limit }) {
   app.post('/api/trade/hotkeys', W(30, 'trade-keys'), h(async (req) => { signedIn(req); const k = keysIn((req.body || {}).keys); if (!k) bad('Those shortcuts could not be saved.');
     await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ t2Keys: k })]); return { ok: true, keys: k }; }));
   app.post('/api/trade/reset', limit(10, 3600e3, 'trade-reset'), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
+
+  // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
+  require('./personalapi').mount(app, { h, limit, acctOf, ENG, isPte, bodyOf });
 
   // ---------- the stream ----------
   // ?acct= is checked before the stream opens (404 for a bad, unknown or other trader's id); signed out (or not allowed to trade)
