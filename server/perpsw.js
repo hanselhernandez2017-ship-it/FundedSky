@@ -39,8 +39,10 @@ async function isPerps(a, cat, q) {
 async function refuseReset(a, cat, q) { if (await isPerps(a, cat, q)) bad(NO_RESET, 409); }
 // A perps account with no trade account yet cannot take a money change: refused, never written to accounts.balance
 // what: what cannot happen, in words (default: its balance cannot be changed)
-// Paper Trading Engine accounts (trade_accounts.engine 'pte') are changed only through server/pte (adjust.js, payouts.js, the Back
-// Office engine tools); nothing in this file writes them. The engine's own withFs refuses them too; this says why in plain words.
+// Paper Trading Engine accounts (trade_accounts.engine 'pte'): money changes go through server/pte (adjust.js, payouts.js); adjust,
+// advance, endReview and reinstate here refuse them in plain words. close, pause and unpause are sent to the engine through
+// server/pte/control.js (idempotent per key, audited, queued and retried until done, alerted on failure), so a refund, chargeback,
+// dispute, ban or inactivity never leaves an engine account trading.
 function notPte(ta) { if (ta && ta.engine === 'pte') bad(`${ta.fs_account || 'This account'} trades on the new trading engine; this change is made from its engine tools instead.`, 409); return ta; }
 async function needTrade(fsId, q, what) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky Trade account without its trading account yet, so ${what || 'its balance cannot be changed'}. Try again in a minute or contact a developer.`, 409); return t; }
 
@@ -56,7 +58,9 @@ async function adjust(fsId, o = {}) {
 }
 // Pause (dispute, review): only an active trade account can be paused; any other status is left as it is ({ skipped })
 async function pause(fsId, o = {}) {
-  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
+  const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  if (t0.engine === 'pte') return require('./pte/control').request(t0, 'pause', o);
+  const E = eng();
   return E.withFs(fsId, async (t, ta) => {
     if (ta.status !== 'active' && ta.status !== 'paused') return { skipped: ta.status, status: ta.status };
     return E.pauseIn(t, ta, { reason: o.reason, key: o.key, actor: o.actor });
@@ -64,7 +68,9 @@ async function pause(fsId, o = {}) {
 }
 // Unpause: only a paused trade account; others are left as they are
 async function unpause(fsId, o = {}) {
-  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
+  const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  if (t0.engine === 'pte') return require('./pte/control').request(t0, 'unpause', o);
+  const E = eng();
   if (t0.status !== 'paused') return { skipped: t0.status, status: t0.status };
   return E.unpause(t0.id, { reason: o.reason, key: o.key, actor: o.actor });
 }
@@ -72,7 +78,9 @@ async function unpause(fsId, o = {}) {
 // closed returns { already }; a breached account stays breached ({ skipped }: it is already stopped and keeps its breach reason).
 // Refused (409) while a market it holds has no live price.
 async function close(fsId, o = {}) {
-  const E = eng(); const t0 = notPte(await tradeOf(fsId)); if (!t0) return { skipped: 'no trade account' };
+  const t0 = await tradeOf(fsId); if (!t0) return { skipped: 'no trade account' };
+  if (t0.engine === 'pte') return require('./pte/control').request(t0, 'close', o);
+  const E = eng();
   return E.withFs(fsId, (t, ta) => (['breached', 'liquidated'].includes(ta.status) ? { skipped: ta.status, status: ta.status } : E.closeIn(t, ta, { reason: o.reason, key: o.key, actor: o.actor })));
 }
 async function reinstate(fsId, o = {}) { const t0 = notPte(await needTrade(fsId)); return eng().reinstate(t0.id, { reason: o.reason, key: o.key, actor: o.actor }); }
@@ -143,7 +151,7 @@ async function engineView(fsId, q) {
     if (st && st.sum && Number.isFinite(+st.sum.equity) && !stale) equity = +st.sum.equity;
   } catch (e) { equity = null; }
   const dse = ta.day_start_equity == null ? null : +ta.day_start_equity;
-  return { id: ta.id, tid: 'T' + ta.id, kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
+  return { id: ta.id, tid: 'T' + ta.id, engine: ta.engine === 'pte' ? 'pte' : 'fs', kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
     // lev: the leverage caps by market class from the rules snapshot (btc_eth, top10, ...; 0 = off); levChosen: the trader's own choice per market
     lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at };
 }

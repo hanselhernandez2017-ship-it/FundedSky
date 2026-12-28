@@ -228,8 +228,10 @@ T2('staff credit/debit: fs-adj-<audit id>, once per request key, refusals in wor
 T2('our engine and the mock writer never touch a PTE row', async () => {
   const A = await fundedPte();
   await refused(PW.adjust(A.id, { amount: 10, key: 'qa-x' }), /new trading engine/);
-  await refused(PW.pause(A.id, { reason: 'qa' }), /new trading engine/);
-  await refused(PW.close(A.id, { reason: 'qa' }), /new trading engine/);
+  // pause and close are sent to the engine (server/pte/control.js; tools/qa/pte_control.test.js), never run by our engine
+  assert.ok((await PW.pause(A.id, { reason: 'qa' })).pte, 'pause routed to the engine');
+  assert.ok((await PW.close(A.id, { reason: 'qa' })).pte, 'close routed to the engine');
+  await refused(PW.reinstate(A.id, { reason: 'qa' }), /new trading engine/);
   await refused(PW.advance(A.id, { reason: 'qa' }), /new trading engine/);
   const ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [A.tid]);
   await refused(db.tx((t) => PW.passIn(t, ta, null, {})), /new trading engine/);

@@ -50,6 +50,9 @@ const reasonOf = (b) => { const r = clean(b && b.reason, 300); if (r.length < 3)
 const confirmed = (b) => { if (!b || b.confirm !== true) bad('Confirm the change first.'); };
 const posId = (v) => { const s = String(v == null ? '' : v).trim(); return /^[1-9][0-9]{0,15}$/.test(s) && Number.isSafeInteger(Number(s)) ? Number(s) : null; };
 const engineReason = (u) => 'FundedSky staff action (' + ids.staff(u.id) + ')';
+// What the trader is told (bell, email, closed_reason) when staff change an account here: the words our own engine's staff tools use
+// (server/admin.js perpsAct). The reason staff typed stays in the audit log only (meta.reason); server/pte/ingest.js reads meta.public.
+const PUBLIC = { close: 'Closed by FundedSky after a risk review', OPEN: 'Resumed by FundedSky', CLOSE_ONLY: 'Paused by FundedSky', FLATTEN: 'Paused by FundedSky' };
 
 // The address the engine delivers to: the public site's /api/hooks/pte (server/index.js). Built here, never taken from a request.
 function hookUrl() {
@@ -266,7 +269,7 @@ module.exports = function mount(r, h, deps = {}) {
     const mode = String(b.mode || '').toUpperCase(); if (!TRADING.includes(mode)) bad('Pick Open, Close Only or Flatten.');
     const reason = reasonOf(b); const ta = await pteAccount(req.params.id);
     if (mode === 'OPEN' && ta.pay_lock) bad('A payout on this account is waiting to be paid, so it stays Close Only until the payout is paid, denied or cancelled.', 409);
-    const meta = { mode, reason, ext: ta.ext_id, user: ta.user_id, status: ta.status };
+    const meta = { mode, reason, public: PUBLIC[mode], ext: ta.ext_id, user: ta.user_id, status: ta.status };
     try {
       const out = await client().call('PUT', '/v1/accounts/' + ta.ext_id + '/trading', { as: PLATFORM, body: { mode, reason: engineReason(req.user) } });
       await core.audit(req.user.id, 'pte.account.trading', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));
@@ -279,7 +282,7 @@ module.exports = function mount(r, h, deps = {}) {
     need(req.user); const b = req.body || {}; confirmed(b);
     const reason = reasonOf(b); const ta = await pteAccount(req.params.id);
     if (ta.status === 'closed' || ta.ext_status === 'CLOSED') bad('This account is already closed.', 409);
-    const meta = { reason, ext: ta.ext_id, user: ta.user_id, status: ta.status };
+    const meta = { reason, public: PUBLIC.close, ext: ta.ext_id, user: ta.user_id, status: ta.status };
     try {
       const out = await client().call('POST', '/v1/accounts/' + ta.ext_id + '/close', { as: PLATFORM, body: { reason: engineReason(req.user) } });
       await core.audit(req.user.id, 'pte.account.close', ta.fs_account, Object.assign(meta, out.pending ? { pending: true, commandId: out.commandId } : {}));

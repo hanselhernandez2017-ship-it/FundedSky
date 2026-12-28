@@ -573,6 +573,8 @@ function start() {
   try { eng(); } catch (e) { console.error('[bridge] engine', e.message); }
   // Paper Trading Engine accounts queued by openFor (server/pte/provision.js): one indexed query every 5 s while the queue is empty
   try { require('../pte/provision').start(); } catch (e) { console.error('[bridge] pte provision', e.message); }
+  // Engine account controls (close / pause / unpause) that failed to send: retried every 5 s while due (server/pte/control.js)
+  try { require('../pte/control').start(); } catch (e) { console.error('[bridge] pte control', e.message); }
   const every = (ms, fn) => { const h = setInterval(() => job(fn).catch((e) => console.error('[bridge]', e.message)), ms); if (h.unref) h.unref(); timers.push(h); };
   every(5000, () => drain()); every(30 * 60000, () => nightly());
   const h = setTimeout(() => job(() => drain()).catch((e) => console.error('[bridge]', e.message)), 4000); if (h.unref) h.unref(); timers.push(h);
@@ -584,7 +586,7 @@ function start() {
   const h4 = setTimeout(() => job(() => payLockSweep({ why: 'sweep' })).catch((e) => console.error('[bridge] payout lock sweep', e.message)), 6000); if (h4.unref) h4.unref(); timers.push(h4);
 }
 // Shutdown: no new runs; returns the drain that is running (or a resolved promise) so the caller can await it before db.end()
-function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; try { require('../pte/provision').stop(); } catch (e) { /* not loaded */ } return (current || Promise.resolve(0)).catch(() => 0); }
+function stop() { stopped = true; for (const h of timers) { clearInterval(h); clearTimeout(h); } timers.length = 0; try { require('../pte/provision').stop(); } catch (e) { /* not loaded */ } try { require('../pte/control').stop(); } catch (e) { /* not loaded */ } return (current || Promise.resolve(0)).catch(() => 0); }
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 

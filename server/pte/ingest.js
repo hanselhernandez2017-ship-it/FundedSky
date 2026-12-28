@@ -356,12 +356,20 @@ function pass(st, ev, at) {
   st.outs.push({ kind: 'passed', key: 'passed:pte:' + st.ta.id + ':' + ev.sequence, seq: ev.sequence, at, final: true,
     data: { equity: num(d.balance) !== null ? num(d.balance) : num(st.ta.balance), target: L && L.target != null ? num(L.target) : null, tradingDays: num(d.tradingDays), was } });
 }
-// The reason staff typed in Back Office for this change (server/pte/adminapi.js audit), recent and for this account; else null.
-// The engine's own reason names the staff id and is never shown to the trader.
+// The trader-facing wording of the control we sent for this change (audit meta.public, written by server/pte/adminapi.js with the
+// same neutral words our own engine's staff tools use, by server/pte/control.js with the caller's reason such as 'Order refunded',
+// and by riskscan), recent and for this account; else null. Never meta.reason: that is what staff typed, kept in the audit log only.
+// The engine's own reason names the staff id and is never shown to the trader either. A control.js send is also found by its
+// pte_controls row, written before the send: the engine's event can be ingested before the audit row that follows the reply.
 async function staffReason(t, st, action, mode) {
   if (!st.ta.fs_account) return null;
-  const r = await t.one(`SELECT meta->>'reason' AS reason FROM audit WHERE action=$1 AND target=$2 AND ($3::text IS NULL OR meta->>'mode' = $3) AND created_at > now() - make_interval(secs => $4) ORDER BY id DESC LIMIT 1`,
-    [action, st.ta.fs_account, mode || null, opts.staffReasonSec]).catch(() => null);
+  const op = action === 'pte.account.close' ? 'close' : mode === 'OPEN' ? 'unpause' : mode ? 'pause' : null;
+  const r = await t.one(`SELECT reason FROM (
+      SELECT meta->>'public' AS reason, created_at AS at FROM audit WHERE action=$1 AND target=$2 AND meta ? 'public' AND ($3::text IS NULL OR meta->>'mode' = $3) AND created_at > now() - make_interval(secs => $4)
+      UNION ALL
+      SELECT reason, updated_at AS at FROM pte_controls WHERE acct_id=$5 AND op=$6 AND status IN ('queued', 'done') AND updated_at > now() - make_interval(secs => $4)
+    ) x ORDER BY at DESC LIMIT 1`,
+    [action, st.ta.fs_account, mode || null, opts.staffReasonSec, st.ta.id, op]).catch(() => null);
   return r && r.reason ? clip(r.reason, 300) : null;
 }
 

@@ -644,6 +644,7 @@ function router(h) {
   r.post('/accounts/:id/advance', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
     const cat = await core.catalog(); const no = advanceWhy(a, cat); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
+    if (((await PW.tradeOf(id)) || {}).engine === 'pte') { await dropStale(req, 'advance:' + id, PTE_NO.advance); bad(PTE_NO.advance, 409); }
     const w = await secondPerson(req, 'advance', id, { reason: why }, `Advance ${id} to Passed: ${why}`); if (w) return w;
     // FundedSky Trade (perps): the pass is made in the engine's transaction (perpsw.advance: trade account passed, outbox 'passed',
     // phase by the bridge's mirror); the outbox runs the after-pass steps once. Never a direct phase write here.
@@ -748,8 +749,12 @@ function router(h) {
     const st = await core.fundState(db, a); return { account: st.account, phase: st.phase, fee: st.fee, signed: st.signed, paid: st.paid, need: st.need, opens: st.opens }; }));
   // FundedSky Trade (perps) accounts: Close, Reinstate, Pause and Resume go through the engine (server/perpsw.js), which writes the
   // trade_events outbox; the bridge mirrors the status into accounts and tells the trader (email and bell) from there, once.
+  // Paper Trading Engine accounts (trade_accounts.engine 'pte'): Close, Pause and Resume go to the engine through PW (server/pte/control.js);
+  // Reinstate, End Review and Advance Phase have no engine command, so they are refused here before any approval is queued
+  const PTE_NO = { reinstate: 'Reinstate is not available for accounts on the Trading Engine: a closed engine account cannot be reopened.', endreview: 'End Review is not available for accounts on the Trading Engine. Use Trading Engine › Account Controls to set it to Open.', advance: 'Advance Phase is not available for accounts on the Trading Engine: the engine passes the phase when the target is reached.' };
   async function perpsAct(req, a, ta, act) {
     const id = a.id; const why = clean(req.body.reason, 200); let out = null;
+    if (ta.engine === 'pte' && PTE_NO[act]) { need(req.user, 'risk'); await dropStale(req, act + ':' + id, PTE_NO[act]); bad(PTE_NO[act], 409); }
     const fromApproval = () => { if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; };
     if (act === 'fastforward') bad('Fast Forward only works on simulated futures accounts. FundedSky Trade accounts trade on live prices.');
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(ta.status)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); }
