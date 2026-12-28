@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-28 18:28 UTC, commit 4eb8bd8 (Back Office › Trading Platforms › Trading Fees: crypto and stocks/indices/commodities pairs, admin-only, audited; stocks, indices and commodities now 2 / 0.5 bps by default on FundedSky Trade fills, crypto unchanged 4.5 / 1.5; engine (PTE) accounts still one crypto rate). Before: 12b73fd 17:07 UTC (coin logos).
+- Last deploy: 2026-12-28 21:30 UTC, commit a4e9feb (Phase 1 professional platform: SkyX name + Glass X icons, chart upgrade with 14 timeframes/15 indicators/drawings/1-2-4 layouts, Flatten All, hotkeys, CSV export, status bar, trailing stop, take profit levels with after-TP1 break-even/trailing, personal Risk Settings; boot migration migr.brandskyx.v1). Back Office › Trading Platforms › New Trading Platform set to Everyone at 21:3x UTC (owner): Trade 2 (SkyX) is now every trader's platform; the "Use the Old Platform" link (?v=1) still exists. Before: 4eb8bd8 18:28 UTC (trading fees).
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
