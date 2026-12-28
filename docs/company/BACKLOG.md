@@ -87,3 +87,5 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [FIN] Payout split in our ledger (profitShareRate 1); Balance Card mode. [RISK] Engine risk flags vs riskscan.
 - [ENG] Trading Engine page: Reconciliation panel (kv pte.reconcile.report) + Run Check Now admin route (reconcile.nightly()).
 - [RISK/ENG] Engine Risk Flag row: lock "What It Does" (server forces Alert Only); feed PTE positions to the leverage/OI detectors; decide what a pause rule does during a payout lock (today: skipped); test the uncertain-answer path of the PTE pause.
+- [FIN/RISK] Choose pte.cardMode (KEEP_LIMITS default / SCALE_LIMITS) and pte.staffAdjustMode (KEEP_LIMITS default / SCALE_LIMITS / COUNT_AS_PROFIT; our engine today effectively counts staff credit as profit).
+- [ENG] Non-PTE staff adjust sends two bells (admin.js + bridge 'adjusted'). Engine team: does a refused adjustmentId count as used?
