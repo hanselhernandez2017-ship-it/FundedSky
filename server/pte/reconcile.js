@@ -311,8 +311,9 @@ function run() { if (current || stopped) return current; current = db.job(tick).
 function start() {
   if (timers.length) return;
   stopped = false;
-  timers = [setTimeout(run, opts.firstMs), setInterval(run, opts.everyMs)];
-  timers.forEach((h) => h.unref && h.unref());
+  // The interval starts with the first run, not at boot: two runs closer than leaseStaleSec would have the second one refused.
+  const keep = (h) => { if (h.unref) h.unref(); timers.push(h); };
+  keep(setTimeout(() => { keep(setInterval(run, opts.everyMs)); run(); }, opts.firstMs));
 }
 function stop() {
   stopped = true; timers.forEach((h) => clearTimeout(h)); timers = [];

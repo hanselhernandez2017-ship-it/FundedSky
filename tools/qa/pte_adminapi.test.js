@@ -125,6 +125,10 @@ test('account trading: admin only, reason and confirm, neutral reason to the eng
   assert.equal((await api('admin', 'POST', `/pte/account/${FS_ID}/trading`, { mode: 'CLOSE_ONLY', confirm: true })).status, 400);
   assert.equal((await api('admin', 'POST', `/pte/account/${FS_ID}/trading`, { mode: 'HALT', reason: 'qa test', confirm: true })).status, 400);
   assert.equal((await api('admin', 'POST', '/pte/account/NOPE-1/trading', { mode: 'CLOSE_ONLY', reason: 'qa test', confirm: true })).status, 404);
+  // state for the drawer (mirror), by FundedSky id or engine id; admins only
+  for (const id of [FS_ID, extId]) { const g = await api('admin', 'GET', `/pte/account/${id}`); assert.equal(g.status, 200); assert.equal(g.body.account, FS_ID); assert.ok(g.body.status && g.body.mode); }
+  assert.equal((await api('risk', 'GET', `/pte/account/${FS_ID}`)).status, 403);
+  assert.equal((await api('admin', 'GET', '/pte/account/fs-NOPE-1')).status, 404);
   const r = await api('admin', 'POST', `/pte/account/${FS_ID}/trading`, { mode: 'CLOSE_ONLY', reason: 'qa test reason with a name', confirm: true });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   const a = await lastAudit('pte.account.trading'); assert.equal(a.target, FS_ID); assert.equal(a.meta.reason, 'qa test reason with a name'); assert.equal(a.meta.public, 'Paused by FundedSky', 'the trader is told the neutral wording, never the typed reason');

@@ -227,7 +227,7 @@ function startBoard(root) {
   function vAccounts() {
     if (!admin) return ph('Account Controls', 'Restrict or close one account that runs on the trading engine.') + `<div class="card m0">${cb('<div class="empty">Only admins can restrict or close an account.</div>')}</div>`;
     return `${ph('Account Controls', 'Restrict or close one account that runs on the trading engine. Each action asks for a reason.')}
-      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="The FundedSky account ID"></div><div class="edact" style="margin-top:14px">${Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('')}</div>`))}`;
+      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="FundedSky or engine account ID"></div><div class="edact" style="margin-top:14px">${Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('')}</div>`))}`;
   }
   const openFlags = () => (D.flags && D.flags.ok ? list(D.flags.data, 'flags') : []);
   const DET = { copy_trading: 'Copy Trading', cross_hedge: 'Cross Hedging', burst_scalping: 'Burst Scalping', martingale: 'Martingale' };
@@ -252,10 +252,34 @@ function startBoard(root) {
     const x = await call(d.path, Object.assign({ confirm: true }, d.body(d.reason)));
     d.busy = false;
     if (!x.ok) { if (x.uncertain) (d.reload || []).forEach((k) => load(k)); d.err = x.error; if (S.drawer === d) render(); else toast(x.error); return; }
-    if (S.drawer === d) S.drawer = null;
+    // an account action keeps the drawer open to show where the account is now
+    if (S.drawer === d && d.acct) { d.sent = x.data.pending ? 'Sent. The engine has not confirmed it yet.' : d.done + '.'; d.after = null; d.afterErr = ''; follow(d); }
+    else if (S.drawer === d) S.drawer = null;
     toast(x.data.pending ? 'Sent. The engine has not confirmed it yet.' : d.done);
     (d.reload || []).forEach((k) => load(k));
   }
+  // ---------- one account: status and trading mode (our mirror) ----------
+  const TMODE = { OPEN: 'Open', CLOSE_ONLY: 'Close Only', CLOSED: 'Closed', NOT_OPEN_YET: 'Not Open Yet' };
+  // redraw the drawer without losing the reason being typed
+  const redraw = (d) => { if (S.drawer !== d) return; const t = root.querySelector('#why'); const typed = t && document.activeElement === t; const at0 = typed ? t.selectionStart : 0; if (t) d.reason = t.value; render(); const n = root.querySelector('#why'); if (typed && n) { n.focus(); n.setSelectionRange(at0, at0); } };
+  const readAcct = (d) => call('/account/' + encodeURIComponent(d.acct));
+  async function lookUp(d) { const x = await readAcct(d); d.before = x.ok ? x.data : null; d.beforeErr = x.ok ? '' : x.error; redraw(d); }
+  // the engine reports a change back to us a moment later: ask a few times until the mirror shows it
+  async function follow(d) {
+    for (let i = 0; i < 6 && S.drawer === d; i++) {
+      if (i) await new Promise((res) => setTimeout(res, 1000));
+      const x = await readAcct(d); if (x.ok) { d.after = x.data; d.afterErr = ''; if (x.data.mode === d.want) break; } else d.afterErr = x.error;
+      redraw(d);
+    }
+    d.settled = true; redraw(d);
+  }
+  const acctRows = (d) => {
+    const now = d.sent ? d.after : d.before; const err = d.sent ? d.afterErr : d.beforeErr;
+    const val = (f) => (now ? f(now) : err ? '—' : 'Loading…');
+    const rows = [['Account', `<span class="mono">${esc((now || d.before || {}).account || d.acct)}</span>`], ['Status', val((s) => esc(word(s.status)))], ['Trading Mode', val((s) => esc(TMODE[s.mode] || word(s.mode)) + (s.payoutWaiting ? ' (Payout Waiting)' : ''))]];
+    if (d.sent && d.before) rows.push(['Before', esc(word(d.before.status) + ' · ' + (TMODE[d.before.mode] || word(d.before.mode)))]);
+    return kv(rows) + (err && !now ? `<p class="dn" role="alert">${esc(err)}</p>` : '') + (d.sent && d.settled && now && now.mode !== d.want ? '<p class="hint">The engine has not reported the change yet. Open this again in a moment to check.</p>' : '');
+  };
   const APP = { title: 'Trading Engine', stats: () => [['New Accounts', MODES[mode()] || '—'], ['Environment', esc(word(st().environment) || '—')], ['Webhook Secret', secretWord()]],
     areas: [{ h: 'Engine' }, { id: 'ov', n: 'Status', tabs: [['status', 'Status']] }, { id: 'md', n: 'Rollout', tabs: [['mode', 'Rollout']] }, { id: 'wh', n: 'Webhook', b: () => (hook() || {}).dead || null, bad: true, tabs: [['webhook', 'Webhook']] }, { h: 'Accounts' }, { id: 'ac', n: 'Account Controls', tabs: [['accounts', 'Account Controls']] }, { id: 'fl', n: 'Risk Flags', b: () => openFlags().length || null, tabs: [['flags', 'Risk Flags']] }, { id: 'us', n: 'Usage', tabs: [['usage', 'Usage']] }],
     views: { status: vStatus, mode: vMode, webhook: vWebhook, accounts: vAccounts, flags: vFlags, usage: vUsage },
@@ -269,11 +293,13 @@ function startBoard(root) {
       case 'askTest': return ask({ title: 'Send Test', text: 'Asks the engine to send one test message to our webhook.', ok: 'Send Test', path: '/test-webhook', body: () => ({}), done: 'Test sent', reload: ['status', 'deliveries'] });
       case 'askRedrive': return ask({ title: 'Redrive Delivery', text: 'The engine will try to send this one message again.', ok: 'Redrive', path: '/redrive', body: () => ({ id: Number(id) }), done: 'Queued to send again', reload: ['status', 'deliveries'] });
       case 'askAcct': { const acct = ((root.querySelector('#acct') || {}).value || '').trim(); S.acct = acct; if (!acct) { toast('Enter an account ID first.'); return 0; } const v = ACTS[k]; const enc = encodeURIComponent(acct);
-        return ask({ title: v[0], acct, text: v[1], ok: v[0], danger: k === 'FLATTEN' || k === 'CLOSE', need: true, path: `/account/${enc}/${k === 'CLOSE' ? 'close' : 'trading'}`, body: (reason) => (k === 'CLOSE' ? { reason } : { mode: k, reason }), done: k === 'CLOSE' ? 'Account closed' : k === 'FLATTEN' ? 'Flatten sent' : k === 'OPEN' ? 'Trading opened' : 'Set to close only' }); }
+        const want = k === 'CLOSE' ? 'CLOSED' : k === 'OPEN' ? 'OPEN' : 'CLOSE_ONLY';
+        ask({ title: v[0], acct, want, text: v[1], ok: v[0], danger: k === 'FLATTEN' || k === 'CLOSE', need: true, path: `/account/${enc}/${k === 'CLOSE' ? 'close' : 'trading'}`, body: (reason) => (k === 'CLOSE' ? { reason } : { mode: k, reason }), done: k === 'CLOSE' ? 'Account closed' : k === 'FLATTEN' ? 'Flatten sent' : k === 'OPEN' ? 'Trading opened' : 'Set to close only' });
+        lookUp(S.drawer); return 1; }
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
       case 'doAsk': submit(); return 0;
       default: return 0; } },
-    drawer: (d) => ({ title: d.title, body: `${d.acct ? kv([['Account', `<span class="mono">${esc(d.acct)}</span>`]]) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }) };
+    drawer: (d) => (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }) };
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);
