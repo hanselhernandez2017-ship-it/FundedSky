@@ -5,6 +5,10 @@ html.t2-locked,html.t2-locked body{overflow:hidden}
 .logo{display:inline-flex;flex:0 0 auto;align-items:center;line-height:0;text-decoration:none}
 .logo:hover{text-decoration:none}
 .logo .skx{width:32px;height:32px;border-radius:24%}
+/* a hairline after the tile sets the logo apart from the rest of the header (owner, Dec 28): 14px each side on the desktop bar */
+.t2-top>.logo::after,.t2-abar>.ac-bar2:not(.out)::before,.ac-bar2.out>.logo::after{content:"";flex:0 0 auto;width:1px;height:24px;background:var(--ln)}
+.t2-top>.logo{margin-right:calc(14px - var(--top-gap))}
+.t2-top>.logo::after{margin-left:14px}
 .t2-ib{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:6px;color:var(--t2);flex:0 0 auto}
 .t2-ib:hover{background:var(--p3);text-decoration:none}
 .t2-av{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--p3);color:var(--t2);font-size:11.5px;font-weight:650;flex:0 0 auto}
@@ -14,7 +18,7 @@ html[data-theme=light] body{background:var(--p1)}
 
 /* desktop: exactly 100dvh, panels scroll inside themselves */
 .t2[data-layout=desktop]{display:grid;grid-template-rows:var(--top-h) minmax(0,1fr) 28px;height:100vh;height:100dvh;overflow:hidden}
-.t2-top{grid-row:1;position:relative;z-index:8;display:flex;align-items:center;gap:32px;padding:0 20px;border-bottom:1px solid var(--ln2);min-width:0}
+.t2-top{grid-row:1;position:relative;z-index:8;display:flex;align-items:center;--top-gap:32px;gap:var(--top-gap);padding:0 20px;border-bottom:1px solid var(--ln2);min-width:0}
 .t2-nav{display:flex;gap:24px;min-width:0;overflow:hidden}
 .t2-nav a{display:inline-flex;align-items:center;height:32px;color:var(--mu);font-weight:500;font-size:13.5px;white-space:nowrap}
 .t2-nav a:hover{color:var(--tx);text-decoration:none}
@@ -54,12 +58,12 @@ html[data-theme=light] .t2-side{background:var(--bg)}
 .t2-conn[data-state=reconnecting] i{animation:t2pulse 1s ease-in-out infinite}
 .t2-conn[data-state=down] i{background:var(--no)}
 @keyframes t2pulse{50%{opacity:.3}}
-@media (max-width:1279px){.t2-main{--bookw:260px;--sidew:300px}.t2-main.has-wl{--wlw:180px}.t2-top{gap:20px}.t2-nav{gap:16px}}
+@media (max-width:1279px){.t2-main{--bookw:260px;--sidew:300px}.t2-main.has-wl{--wlw:180px}.t2-top{--top-gap:20px}.t2-nav{gap:16px}}
 @media (max-width:1180px){.t2-nav{display:none}}
 .t2-ib.pf-btn{display:none}
 .t2-ib.pf-btn[aria-current]{background:var(--skyt);color:var(--skytx)}
 @media (max-width:1180px){.t2-ib.pf-btn{display:inline-grid}}
-@media (max-width:1023px){.t2-top{gap:var(--sp-12);padding:0 var(--sp-16)}.t2-topr{gap:var(--sp-8)}.t2-topr>[data-mount=account-switcher]{flex:0 1 auto}}
+@media (max-width:1023px){.t2-top{--top-gap:var(--sp-12);padding:0 var(--sp-16)}.t2-topr{gap:var(--sp-8)}.t2-topr>[data-mount=account-switcher]{flex:0 1 auto}}
 /* A rule banner or the rule meter costs the ticket column its height. While one shows, they and the market header stop at the
    book, the ticket column starts under the top bar, and with a banner the ticket is drawn a little tighter, so it does not
    have to scroll. */
@@ -139,7 +143,10 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 .t2-abar::before{content:"";flex:0 0 auto;width:32px;height:32px;margin-left:var(--gutter);border-radius:24%;background:#14324F url(/static/x-word-72.png?v=2) center/100% 100% no-repeat;background-image:image-set(url(/static/x-word-72.png?v=2) 2x,url(/static/x-word-96.png?v=2) 3x)}
 .t2-abar:has(>.ac-bar2.out)::before{display:none}
 .t2-abar>*{flex:1 1 0;min-width:0}
-.t2-abar>.ac-bar2{padding-left:var(--sp-8)}
+/* phone: 10px each side of the hairline (the signed-in bar's own 8px gap plus 2px) */
+.t2-abar>.ac-bar2{padding-left:10px}
+.t2-abar>.ac-bar2:not(.out)::before{margin-right:2px}
+.ac-bar2.out>.logo::after{margin-left:10px}
 .t2-abar>.ac-bar2.out{padding-left:var(--gutter)}
 @media (max-width:359px){.t2-abar>.ac-bar2>.fs-szb{display:none!important}}
 .t2-mini{display:none;flex-direction:column;align-items:flex-end;line-height:1.25;white-space:nowrap;margin-right:4px}

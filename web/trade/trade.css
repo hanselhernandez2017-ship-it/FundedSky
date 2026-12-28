@@ -23,6 +23,11 @@ a{color:var(--skytx)}
 .top{display:flex;align-items:center;gap:20px;padding:0 16px;border-bottom:1px solid var(--ln);background:var(--p1);min-width:0}
 .logo{display:inline-flex;flex:0 0 auto;align-items:center;line-height:0;font-size:20px;text-decoration:none}
 .logo .skx{width:32px;height:32px;border-radius:24%}
+/* a hairline after the tile, 14px each side (10px on a phone, where the header gap is 8px) */
+.logo::after{content:"";width:1px;height:24px;margin-left:14px;background:var(--ln)}
+.top>.logo{margin-right:-6px}
+@media (max-width:860px){.top>.logo{margin-right:6px}}
+@media (max-width:767px){.logo::after{margin-left:10px}.top>.logo{margin-right:2px}}
 @media (max-width:767px){.logo .skx{width:1em;height:1em;border-radius:0}}
 .mpick{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ln);border-radius:8px;background:var(--p2);font-weight:600;font-size:15px;white-space:nowrap}
 .mpick:hover{border-color:var(--mu)}

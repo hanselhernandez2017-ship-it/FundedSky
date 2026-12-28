@@ -54,6 +54,8 @@ Rules:
 - **Logo:** the **Glass X tile** alone (never a typed or blue letter X). No "sky" or other wordmark text in the app chrome
   (header, loading screen, chart watermark, Coming Soon), in either theme: `<img class="skx">` with `x-word-48/72/96.png` at
   1x/2x/3x. On desktop it is 32×32 with a 24% corner (the same as the account-size tile), vertically centred in the header.
+- **Header divider:** a 1×24px `--ln` line follows the tile ("logo | rest of the page"), centred, 14px each side on desktop
+  and 10px on phone, signed in and out.
 - **Phones (767px and narrower):** the tile alone; in the platform's account bar it is 32px with a 24% corner, signed in and out.
   Alt text / `aria-label` "SkyX". Name in text: "SkyX" (not Sky X, SKYX, Skyx, FundedSky X or FundedSky Trade).
 - **Where the company must be named:** loading screen and Coming Soon show the tile, a 14px gap, a 1px `--ln` divider, 14px,
