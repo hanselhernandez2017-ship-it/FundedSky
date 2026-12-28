@@ -52,8 +52,8 @@ module.exports = function rest(route, state) {
   });
 
   route('GET', '/v1/instruments', ALL, () => ok(state.instruments.map((i) => ({
-    instrumentId: i.instrumentId, base: i.base, quote: 'USDT', kind: 'PERPETUAL_LINEAR', tickSize: i.tickSize, stepSize: i.stepSize,
-    minQty: i.minQty, maxLeverage: i.maxLeverage, maintenanceMarginTiers: [{ upTo: null, rate: '0.005' }], status: i.status, markPrice: dec(i.price),
+    instrumentId: i.instrumentId, base: i.base, quote: i.quote || 'USDT', kind: i.kind || 'PERPETUAL_LINEAR', tickSize: i.tickSize, stepSize: i.stepSize,
+    minQty: i.minQty, maxLeverage: i.maxLeverage, maintenanceMarginTiers: [{ upTo: null, rate: '0.005' }], status: i.listStatus || i.status, markPrice: dec(i.price),
   }))));
 
   route('POST', '/v1/accounts', PLATFORM, (c) => state.createAccount(c.body));
@@ -135,6 +135,11 @@ module.exports = function rest(route, state) {
   const targets = (body) => (body.accountId ? [state.requireAccount(body.accountId)] : [...state.accounts.values()].filter((a) => a.status === 'ACTIVE'));
   const fake = (path, fn) => route('POST', '/_fake/' + path, null, (c) => ok(fn(c.body || {}) || { ok: true }));
   fake('reset', () => state.reset());
+  // { refuse: ['source', ...] } answers 400 when a candle request carries any of those params; { status: 500 } fails every candle
+  // read; {} puts both back. state.candleReads counts candle requests.
+  fake('candles', (b) => { state.candleRefuse = Array.isArray(b.refuse) ? b.refuse.map(String) : null; state.candleStatus = Number(b.status) || 0; state.candleReads = 0; });
+  // { instrumentId, base, quote?, kind?, listStatus?, tickSize?, stepSize?, minQty?, maxLeverage?, price? }: add an instrument as listed
+  fake('instrument', (b) => { const p = Number(b.price) || 100; state.instruments.push({ instrumentId: String(b.instrumentId), base: b.base, quote: b.quote, kind: b.kind, listStatus: b.listStatus, tickSize: b.tickSize || '0.01', stepSize: b.stepSize || '0.01', minQty: b.minQty || '0.01', maxLeverage: b.maxLeverage || 20, price: p, open: p, high: p, low: p, depth: null, feed: 'LIVE', status: 'TRADING' }); });
   fake('mark', (b) => ({ instrumentId: b.instrumentId, mark: dec(state.setMark(b.instrumentId, Number(b.price))) }));
   fake('walk', (b) => state.walk(Math.min(Number(b.steps) || 1, 10000)));
   fake('depth', (b) => { state.instrument(b.instrumentId).depth = b.qty === null || b.qty === undefined ? null : Number(b.qty); });

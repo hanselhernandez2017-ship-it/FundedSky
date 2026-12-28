@@ -69,6 +69,52 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
     offs[0](); await sleep(120); assert.strictEqual(open.book, 1, 'the second viewer keeps it');
     offs[1](); await sleep(120); assert.deepStrictEqual(open, { ticker: 3, book: 0, trades: 0, candles: 0 });
 
+    // other engine shapes, the reason each instrument is left out, and the diagnostics probe
+    const add = (x) => { const p = 10; F.state.instruments.push(Object.assign({ tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 20, price: p, open: p, high: p, low: p, depth: null, feed: 'LIVE', status: 'TRADING' }, x)); };
+    add({ instrumentId: 'DOGE-USDT-PERP', base: 'DOGE', kind: 'PERPETUAL', listStatus: 'ACTIVE' });
+    add({ instrumentId: 'AVAX_USDT_PERP', base: 'AVAX', kind: 'perp', listStatus: 'open' });
+    add({ instrumentId: 'LINKUSDT', base: 'LINK', kind: 'LINEAR_PERPETUAL' });
+    add({ instrumentId: 'ETHUSDC-PERP', base: 'ETH', quote: 'USDC' });
+    add({ instrumentId: 'ESZ6', base: 'ES', quote: 'USD', kind: 'FUTURE' });
+    add({ instrumentId: 'OLDUSDT-PERP', base: 'OLD', listStatus: 'DELISTED' });
+    const D = market.create({ createStream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({}), ours: null, log: (x) => logs.push(x), failMs: 3000 });
+    const logs = [];
+    try {
+      const inv = await D.inventory();
+      assert.strictEqual(inv.error, null); assert.strictEqual(inv.engineCount, 9);
+      assert.deepStrictEqual(inv.mapped.map((x) => x.id).sort(), ['AVAX-PERP', 'BTC-PERP', 'DOGE-PERP', 'ETH-PERP', 'LINK-PERP', 'SOL-PERP']);
+      assert.strictEqual(inv.mappedCount, 6); assert.strictEqual(D.instrument('DOGE-PERP').status, 'TRADING'); assert.strictEqual(D.instrument('AVAX-PERP').status, 'TRADING');
+      const why = Object.fromEntries(inv.unmapped.map((x) => [x.pteId, x.reason]));
+      assert.deepStrictEqual(Object.keys(why).sort(), ['ESZ6', 'ETHUSDC-PERP', 'OLDUSDT-PERP']);
+      assert.match(why['ETHUSDC-PERP'], /duplicate/); assert.match(why.ESZ6, /FUTURE/); assert.strictEqual(why['OLDUSDT-PERP'], 'status DELISTED');
+      assert.ok(inv.kinds.PERPETUAL_LINEAR >= 3 && inv.kinds.FUTURE === 1 && inv.quotes.USDC === 1 && inv.statuses.DELISTED === 1);
+      assert.strictEqual(inv.sample.length, 3); assert.strictEqual(inv.sample[0].instrumentId, 'BTCUSDT-PERP'); assert.strictEqual(inv.sample[0].maintenanceMarginTiers, '[1 items]');
+      const pr = await D.probe('DOGE-PERP', '1h');
+      assert.ok(pr.ticker.ok && pr.ticker.mid > 0 && pr.book.ok && pr.book.rows > 0 && pr.trades.ok && pr.candles.ok && pr.candles.usable > 0, JSON.stringify(pr));
+      assert.deepStrictEqual(pr.candles.query, { source: 'last', interval: '1h', limit: 500 });
+      assert.ok((await D.candles('AVAX-PERP', '1h', 50)).candles.length === 50, 'an underscore id reads candles');
+
+      // the engine refuses our candle params: one log line, the spec's from/to form is tried and works
+      await fetch(F.url + '/_fake/candles', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ refuse: ['source', 'limit'] }) });
+      const pr2 = await D.probe('SOL-PERP', '4h');
+      assert.ok(!pr2.candles.ok && pr2.candles.status === 400 && /unsupported query parameter/.test(pr2.candles.detail) && pr2.candlesAlt.ok && pr2.candlesAlt.usable > 0, JSON.stringify(pr2.candles));
+      const C4 = await Promise.all(['BTC-PERP', 'ETH-PERP', 'SOL-PERP'].map((id) => D.candles(id, '4h', 100)));
+      assert.ok(C4.every((c) => c.candles.length === 100));
+      assert.strictEqual(logs.filter((x) => /refused candle params/.test(x)).length, 1, 'one log line, not one per market: ' + logs.join(' | '));
+
+      // the engine fails candles: a 502 with a code, remembered so 40 sparklines do not each hit the engine
+      await fetch(F.url + '/_fake/candles', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status: 500 }) });
+      const ids6 = ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'DOGE-PERP', 'AVAX-PERP', 'LINK-PERP'];
+      const burst = await Promise.allSettled([].concat(...Array.from({ length: 7 }, () => ids6)).map((id) => D.candles(id, '15m', 50)));
+      assert.ok(burst.every((r) => r.status === 'rejected' && r.reason.status === 502 && r.reason.apiCode === 'candles_unavailable' && r.reason.engineCode === 'INTERNAL'), JSON.stringify(burst[0]));
+      const reads = F.state.candleReads; assert.ok(reads <= ids6.length * 3, '42 requests, at most one read (with its retries) per market: ' + reads);
+      await assert.rejects(D.candles('BTC-PERP', '15m', 50), (e) => e.status === 502);
+      assert.strictEqual(F.state.candleReads, reads, 'a failure is cached');
+      await fetch(F.url + '/_fake/candles', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      await sleep(3100);
+      assert.strictEqual((await D.candles('BTC-PERP', '15m', 50)).candles.length, 50, 'after the cache time it reads again');
+    } finally { D.stop(); }
+
     // not connected: a clear refusal and no stream
     client.setCredentials(async () => null);
     const N = market.create({ log: () => {} });

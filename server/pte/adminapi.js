@@ -5,7 +5,7 @@
 //
 // Who (admins always):
 //   reads      status, deliveries, usage, mode: the Trading Platforms board (boroles 'platforms': risk, finance)
-//              flags: risk
+//              flags: risk          diagnostics: admins only
 //   changes    test-webhook, redrive: risk          flags review: risk
 //              register-webhook, mode, account trading, account close: admins only
 // Every change needs confirm: true; mode, trading and close also need a reason (3+ characters). Each change, and each change the
@@ -141,6 +141,28 @@ module.exports = function mount(r, h, deps = {}) {
       hookUrl: hookUrl(), mode, engine,
       local: { accounts: by(accounts), provision: by(provision), provisionOldest: (provision.find((x) => ['queued', 'pending'].includes(x.status)) || {}).oldest || null, inbox, flagsOpen: flags.n }
     };
+  }));
+
+  // GET /pte/diagnostics (admins): what the engine lists, what became a market of ours and why each other instrument did not, and
+  // one raw read of ticker, book, trades and candles for BTC and three other markets with the exact params Trade sends. Read only:
+  // no audit row. Never a key, token or header; the engine's own error text (detail) is shown to the admin only.
+  let diagRun = null;
+  r.get('/pte/diagnostics', h(async (req) => {
+    need(req.user);
+    const s = await saved();
+    if (!s.connected) return { connected: false };
+    if (!diagRun) {
+      diagRun = (async () => {
+        const M = require('./market'); const t0 = Date.now();
+        const inv = await M.inventory();
+        const ids2 = inv.mapped.map((x) => x.id);
+        const pick = ['BTC-PERP'].concat(ids2.filter((x) => x !== 'BTC-PERP').slice(0, 3));
+        const probes = [];
+        for (const id of pick) probes.push(await M.probe(id, '1h').catch((e) => ({ id, error: isEng(e) ? e.code + ': ' + e.message : 'Could not probe this market.' })));
+        return Object.assign({ connected: true, ranAt: Date.now(), ms: 0 }, inv, { probes, ms: Date.now() - t0 });
+      })().finally(() => { diagRun = null; });
+    }
+    return diagRun;
   }));
 
   // GET /pte/deliveries?status=dead&beforeId=&limit=: the engine's webhook delivery log, newest first

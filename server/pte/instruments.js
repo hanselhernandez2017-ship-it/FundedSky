@@ -29,26 +29,46 @@ function parseOurs(id) {
   const s = up(id); if (!ID_RE.test(s)) return null; const p = s.split('-'); if (p[p.length - 1] !== 'PERP') return null; p.pop();
   if (p.length === 1) return { dex: '', sym: p[0] }; if (p.length === 2) return { dex: p[0], sym: p[1] }; return null;
 }
-// An engine instrument (object) or id (string) -> { base, quote, kind } or null. A bare id is read as <BASE><QUOTE>-PERP.
+// Kinds the engine might use for a linear perp (the spec says PERPETUAL_LINEAR; others are read the same, case-insensitive)
+const PERP_KINDS = ['PERPETUAL_LINEAR', 'PERPETUAL', 'PERP', 'LINEAR_PERPETUAL'];
+const kindOf = (k) => { const s = up(k).replace(/[\s-]+/g, '_'); return !s || PERP_KINDS.includes(s) ? 'PERPETUAL_LINEAR' : s; };
+// Instrument statuses that mean "open for trading" (the spec says TRADING); anything else is shown as that status (halted)
+const OPEN_STATUS = ['TRADING', 'OPEN', 'ACTIVE'];
+const statusOf = (v) => { const s = up(v); return !s || OPEN_STATUS.includes(s) ? 'TRADING' : s; };
+// An engine instrument (object) or id (string) -> { base, quote, kind } or null. An object with base and quote is read from those
+// (its id can be any shape: BTCUSDT-PERP, BTC-USDT-PERP, BTC_USDT_PERP, BTCUSDT). A bare id is read as <BASE><QUOTE>-PERP,
+// <BASE>-<QUOTE>-PERP or <BASE>_<QUOTE>_PERP.
 function parsePte(x) {
   if (isObj(x)) {
-    const kind = up(x.kind) || 'PERPETUAL_LINEAR'; const base = up(x.base); const quote = up(x.quote);
+    const kind = kindOf(x.kind); const base = up(x.base); const quote = up(x.quote);
     if (base && quote) return { base, quote, kind, id: String(x.instrumentId || '') };
     x = x.instrumentId;
   }
-  const s = up(x); if (!s || !PTE_ID_RE.test(s) || !s.endsWith('-PERP')) return null;
-  const pair = s.slice(0, -5); const q = QUOTES.find((qq) => pair.endsWith(qq) && pair.length > qq.length);
+  const s = up(x); if (!s || !PTE_ID_RE.test(s)) return null;
+  const m = /^(.+)[-_]PERP$/.exec(s); if (!m) return null;
+  const parts = m[1].split(/[-_]/);
+  if (parts.length === 2) return parts[0] && QUOTES.includes(parts[1]) ? { base: parts[0], quote: parts[1], kind: 'PERPETUAL_LINEAR', id: String(x) } : null;
+  if (parts.length !== 1) return null;
+  const pair = parts[0]; const q = QUOTES.find((qq) => pair.endsWith(qq) && pair.length > qq.length);
   return q ? { base: pair.slice(0, -q.length), quote: q, kind: 'PERPETUAL_LINEAR', id: String(x) } : null;
+}
+
+// Why an engine instrument does not map to one of our perps, or { ours } when it does. For the diagnostics page and map().
+function explain(x, overrides) {
+  const pid = isObj(x) ? String(x.instrumentId || '') : String(x == null ? '' : x);
+  if (!pid) return { reason: 'no instrumentId' };
+  const ov = isObj(overrides) ? overrides : {};
+  if (ov[pid]) return parseOurs(ov[pid]) ? { ours: up(ov[pid]) } : { reason: 'override ' + String(ov[pid]).slice(0, 40) + ' is not an id of ours' };
+  const p = parsePte(x);
+  if (!p) return { reason: isObj(x) ? 'cannot read base/quote (base ' + JSON.stringify(x.base == null ? null : String(x.base).slice(0, 20)) + ', quote ' + JSON.stringify(x.quote == null ? null : String(x.quote).slice(0, 20)) + ', id not <BASE><QUOTE>-PERP)' : 'id is not <BASE><QUOTE>-PERP' };
+  if (p.kind !== 'PERPETUAL_LINEAR') return { reason: 'kind ' + p.kind.slice(0, 30) + ' is not a linear perpetual' };
+  const id = symFromBase(p.base) + '-PERP';
+  return ID_RE.test(id) ? { ours: id } : { reason: 'base ' + p.base.slice(0, 30) + ' is not a valid symbol of ours' };
 }
 
 // Our id for an engine instrument (object or id), or null when it is not one of our perps (FUTURE, unknown shape, or a base that
 // is not a valid symbol of ours). overrides: { 'NVDAUSD-PERP': 'XYZ-NVDA-PERP' } wins first (engine id -> our id).
-function fromPte(x, overrides) {
-  const pid = isObj(x) ? String(x.instrumentId || '') : String(x == null ? '' : x);
-  const ov = isObj(overrides) ? overrides : {}; if (pid && ov[pid]) return parseOurs(ov[pid]) ? up(ov[pid]) : null;
-  const p = parsePte(x); if (!p || p.kind !== 'PERPETUAL_LINEAR') return null;
-  const id = symFromBase(p.base) + '-PERP'; return ID_RE.test(id) ? id : null;
-}
+function fromPte(x, overrides) { return explain(x, overrides).ours || null; }
 
 // The engine id for one of our ids, or null. list: the engine's instruments (GET /v1/instruments); with it, only an instrument
 // that exists and is a perp. Without it: <BASE>USDT-PERP for main-dex crypto only. overrides: { 'XYZ-NVDA-PERP': 'NVDAUSD-PERP' }.
@@ -61,19 +81,21 @@ function toPte(ours, list, overrides) {
   return baseFromSym(o.sym) + 'USDT-PERP';
 }
 
-// Both directions from the engine's list: { toPte: { 'BTC-PERP': 'BTCUSDT-PERP' }, fromPte: { ... }, unmapped: [engine ids] }.
-// When two engine instruments land on the same id of ours (BTCUSDT-PERP and BTCUSDC-PERP), USDT wins, then USDC, then USD; the
-// other is listed in unmapped. overrides as in fromPte (engine id -> our id).
+// Both directions from the engine's list: { toPte: { 'BTC-PERP': 'BTCUSDT-PERP' }, fromPte: { ... }, unmapped: [engine ids],
+// skipped: [{ pteId, reason }] }. When two engine instruments land on the same id of ours (BTCUSDT-PERP and BTCUSDC-PERP), USDT
+// wins, then USDC, then USD; the other is listed in unmapped. overrides as in fromPte (engine id -> our id).
 function map(list, overrides) {
-  const out = { toPte: {}, fromPte: {}, unmapped: [] }; const rank = {};
+  const out = { toPte: {}, fromPte: {}, unmapped: [], skipped: [] }; const rank = {};
+  const skip = (pteId, reason) => { out.unmapped.push(pteId); out.skipped.push({ pteId, reason }); };
   for (const ins of Array.isArray(list) ? list : []) {
-    const pid = isObj(ins) ? String(ins.instrumentId || '') : String(ins || ''); if (!pid) continue;
-    const ours = fromPte(ins, overrides); const p = parsePte(ins);
-    if (!ours) { out.unmapped.push(pid); continue; }
+    const pid = isObj(ins) ? String(ins.instrumentId || '') : String(ins || '');
+    const ex = explain(ins, overrides); if (!pid) { out.skipped.push({ pteId: '', reason: ex.reason }); continue; }
+    const ours = ex.ours; const p = parsePte(ins);
+    if (!ours) { skip(pid, ex.reason); continue; }
     const r = p ? QUOTES.indexOf(p.quote) : -1; const rr = r < 0 ? 99 : r;
     const prev = out.toPte[ours];
-    if (prev && rank[ours] <= rr) { out.unmapped.push(pid); continue; }
-    if (prev) { delete out.fromPte[prev]; out.unmapped.push(prev); }
+    if (prev && rank[ours] <= rr) { skip(pid, 'duplicate of ' + ours + ': ' + prev + ' kept (USDT, then USDC, then USD)'); continue; }
+    if (prev) { delete out.fromPte[prev]; skip(prev, 'duplicate of ' + ours + ': ' + pid + ' kept (USDT, then USDC, then USD)'); }
     out.toPte[ours] = pid; out.fromPte[pid] = ours; rank[ours] = rr;
   }
   return out;
@@ -90,4 +112,4 @@ function levCap(S, x, overrides) {
   return rules.levCap(S, Object.assign({ sym: o.sym, dex: o.dex }, o.dex ? {} : { cat: 'crypto' }, Number.isFinite(mx) && mx > 0 ? { maxLev: mx } : {}));
 }
 
-module.exports = { QUOTES, parseOurs, parsePte, fromPte, toPte, map, levClass, levCap, symFromBase, baseFromSym };
+module.exports = { QUOTES, PERP_KINDS, kindOf, statusOf, parseOurs, parsePte, explain, fromPte, toPte, map, levClass, levCap, symFromBase, baseFromSym };

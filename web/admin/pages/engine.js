@@ -161,7 +161,35 @@ function startBoard(root) {
       <div class="two">${card('Connection', '', cb(kv([['Environment', esc(word(s.environment) || '—')], ['Engine Health', partB(eng('health'), 'Healthy', 'Failing')], ['Engine Ready', partB(eng('ready'), 'Ready', 'Not Ready')], ['Tenant ID', s.tenantSet ? 'Saved' : 'Not set'], ['Webhook Secret', secretWord()]])))}
       ${card('Accounts on the Engine', '', cb(counts(L.accounts, 'No accounts on the engine yet.')))}</div>
       ${card('Account Opening Queue', L.provisionOldest ? 'Oldest waiting: ' + esc(F.ago(L.provisionOldest)) : '', cb(counts(L.provision, 'Nothing in the queue.')))}
+      ${vDiag()}
       ${card('Trading Restrictions', 'Set by us or by the engine operator', ctl.length ? table(['Mode', 'Market', 'Set By', 'Reason', 'Since'], ctl.map((c) => [b(word(c.mode), c.mode === 'CLOSE_ONLY' ? 'draft' : 'err'), esc(c.instrumentId || 'All Markets'), esc(c.setBy === 'OPERATOR' ? 'Engine Operator' : 'FundedSky') + (c.allPlatforms ? ' · all platforms' : ''), esc(c.reason || ''), c.tsUs ? at(c.tsUs / 1000) : '—']), { cls: 'wrapm' }) : cb(`<div class="empty">${rs && rs.ok ? 'No restrictions. All markets are open.' : 'Not reported.'}</div>`))}`;
+  }
+  // ---------- diagnostics (admins): what the engine lists, what Trade shows, and one raw read per market endpoint ----------
+  const DG = { x: null, busy: false };
+  async function runDiag() { if (DG.busy) return; DG.busy = true; render(); DG.x = await call('/diagnostics'); DG.busy = false; render(); }
+  const countLine = (o) => { const e = Object.entries(o || {}); return e.length ? e.map(([k, n]) => `${esc(k)} <span class="hint">${num2(n)}</span>`).join(' · ') : '—'; };
+  const probeCell = (p, candles) => (!p ? '—' : p.ok ? `${b('OK', 'live')} <span class="hint">${num2(p.rows)} ${p.rows === 1 ? 'row' : 'rows'}${candles ? ', ' + num2(p.usable) + ' usable' : ''}${p.feedState ? ', feed ' + esc(p.feedState) : ''} · ${num2(p.ms)} ms</span>` : `${b(esc((p.status || 'No Answer') + ' ' + (p.code || '')), 'err')}<div class="hint" style="word-break:break-word">${esc(p.detail || p.message || '')}</div>`);
+  const pre = (v) => `<pre class="mono" style="white-space:pre-wrap;word-break:break-all;font-size:12px;margin:8px 0 0;max-height:320px;overflow:auto">${esc(JSON.stringify(v, null, 2))}</pre>`;
+  function vDiag() {
+    if (!admin || st().connected === false) return '';
+    const btn = `<button class="pill sm" data-act="runDiag" ${DG.busy ? 'disabled' : ''}>${DG.busy ? 'Running…' : 'Run Diagnostics'}</button>`;
+    const x = DG.x; let body;
+    if (DG.busy && !x) body = cb('<div class="empty">Reading the engine… This takes a few seconds.</div>');
+    else if (!x) body = cb('<p class="hint">Reads the engine\'s instrument list, shows which markets Trade offers and why the others are left out, and reads the ticker, book, trades and candles of Bitcoin and three other markets exactly as Trade does. Nothing is changed.</p>');
+    else if (!x.ok) body = cb(`<p class="dn" role="alert">${esc(x.error)}</p>`);
+    else if (x.data.connected === false) body = cb('<div class="empty">Connect the trading engine first.</div>');
+    else {
+      const d = x.data; const groups = {};
+      (d.unmapped || []).forEach((u) => { const g = groups[u.reason] = groups[u.reason] || []; g.push(u.pteId); });
+      const gRows = Object.entries(groups).sort((a, c) => c[1].length - a[1].length).map(([r, idsL]) => [esc(r), num2(idsL.length), `<span class="mono hint" style="word-break:break-all">${esc(idsL.slice(0, 6).join(', '))}${idsL.length > 6 ? ' …' : ''}</span>`]);
+      const probes = (d.probes || []).map((p) => [`<b>${esc(p.id)}</b><div class="mono hint">${esc(p.pteId || '')}${p.status && p.status !== 'TRADING' ? ' · ' + esc(p.status) : ''}</div>`].concat(p.error ? [`<span class="dn">${esc(p.error)}</span>`, '', '', ''] : [probeCell(p.ticker), probeCell(p.book), probeCell(p.trades), probeCell(p.candles, true) + (p.candlesAlt ? `<div class="hint">From/to form: ${probeCell(p.candlesAlt, true)}</div>` : '')]));
+      body = `${d.error ? `<div class="stbar bad"><i></i><b>Instrument List Failed</b><span class="hint">${esc((d.error.status || '') + ' ' + (d.error.code || '') + ' ' + (d.error.detail || d.error.message || ''))}</span></div>` : ''}
+        ${cb(kv([['Instruments Listed', num2(d.engineCount)], ['Markets in Trade', num2(d.mappedCount), d.mappedCount ? '' : 'bad'], ['Left Out', num2((d.unmapped || []).length), (d.unmapped || []).length ? 'bad' : ''], ['Kinds', countLine(d.kinds)], ['Quotes', countLine(d.quotes)], ['Statuses', countLine(d.statuses)], ['Ran', at(d.ranAt) + ' · ' + num2(d.ms) + ' ms']]))}
+        <div class="ch"><h3>Market Reads</h3><span class="lab">Same requests Trade sends</span></div>${table(['Market', 'Ticker', 'Book', 'Trades', 'Candles (1h)'], probes, { cls: 'wrapm', empty: 'No market to read.' })}
+        <div class="ch"><h3>Left Out of Trade</h3><span class="lab">Grouped by reason</span></div>${table(['Reason', ['Count', 'num'], 'Engine IDs'], gRows, { cls: 'wrapm', empty: 'Every listed instrument is in Trade.' })}
+        ${cb(`<details><summary>First 3 Instruments as Listed</summary>${pre(d.sample || [])}</details><details style="margin-top:8px"><summary>Markets in Trade (${num2((d.mapped || []).length)})</summary>${pre((d.mapped || []).map((m) => m.id + ' -> ' + m.pteId + (m.status !== 'TRADING' ? ' (' + m.status + ')' : '')))}</details><details style="margin-top:8px"><summary>Market Reads in Full</summary>${pre(d.probes || [])}</details>`)}`;
+    }
+    return card('Diagnostics', 'Admins only', body, `<span style="margin-left:auto">${btn}</span>`);
   }
   function vMode() {
     const m = mode(); const v = st().mode || {};
@@ -214,6 +242,7 @@ function startBoard(root) {
     route: (hv, P) => { if (hv === 'accounts' && P.acct) S.acct = P.acct.slice(0, 64); },
     click: (a, el, id, k) => { switch (a) {
       case 'refresh': loadAll(); return 0;
+      case 'runDiag': runDiag(); return 0;
       case 'reload': D[k] = null; if (k === 'status') loadAll(); else load(k); return 1;
       case 'askMode': { const v = el.dataset.v; if (v === mode()) return 0; return ask({ title: 'Set Rollout to ' + MODES[v], text: v === 'all' ? 'Every new prop account, for every trader, will be opened on the trading engine. Accounts opened there stay there, even if you change this back.' : v === 'staff' ? 'Only new accounts opened for staff will use the trading engine.' : 'No new account will be opened on the trading engine. Accounts already on it keep trading there.', ok: v === 'all' ? 'Turn On for Everyone' : 'Save', danger: v === 'all', need: true, path: '/mode', body: (reason) => ({ mode: v, reason }), done: 'Rollout set to ' + MODES[v], reload: ['status'] }); }
       case 'askRegister': return ask({ title: 'Register Webhook', text: 'Tells the engine where to send its messages and saves the new Webhook Secret on the server. The secret is never shown.', ok: 'Register Webhook', path: '/register-webhook', body: () => ({}), done: 'Webhook registered', reload: ['status', 'deliveries'] });

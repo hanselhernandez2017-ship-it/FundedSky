@@ -16,14 +16,18 @@
 //   watch(id, { iv, onQuote, onBook, onTrades, onCandle, onStatus }) -> off()
 //                                     live fan-out for one viewer; one engine subscription per market however many watch.
 //                                     onStatus gets { id, halted, why, status }; call check(id) after a control board change.
+//   await inventory()                 Back Office diagnostics: what the engine listed, what mapped, and why each other one did not
+//   await probe(id, iv)               one raw read of ticker, book, trades and candles with the exact params sent here
 //   stop()
+// Candles: a refused query (400/422) is retried once in the spec's from/to form; an engine failure becomes our 502
+// { code: 'candles_unavailable' } and is remembered for 30 s per market and interval; at most 4 candle reads run at once.
 // An unknown market id rejects with util.bad 404; an engine that is not connected rejects with the client's HttpError.
 
 const HL = require('../trade/hl');
 const INS = require('../trade/instruments');
 const PI = require('./instruments');
 const ids = require('./ids');
-const { bad } = require('../util');
+const { bad, HttpError } = require('../util');
 
 const BARS = 500;
 const DEPTH = 20;
@@ -43,7 +47,7 @@ function defaults() {
     config: () => engine().config(),
     // our own lower ceiling for a market we also price ourselves (thin markets), shown next to the engine's own maximum
     ours: (id) => { const F = require('../trade/feed').get(); const i = F.instrument(id); return i ? { maxLev: engine().marketMaxLev(i), thin: !!engine().thinOf(i) } : null; },
-    listMs: 60000, tickerMs: 10000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000,
+    listMs: 60000, tickerMs: 10000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
     log: (s) => console.error(s)
   };
 }
@@ -52,7 +56,7 @@ function create(deps) {
   const o = Object.assign(defaults(), deps || {});
   let list = new Map(); // our id -> instrument
   let byPid = new Map(); // engine id -> our id
-  let listAt = 0; let loading = null;
+  let listAt = 0; let loading = null; let lastLoad = null;
   let stream = null; let own = false; let url = ''; let timer = null; let generation = 0;
   const M = new Map(); // our id -> live data
   const bars = new Map(); // id|iv -> { bars, at, live, p }
@@ -70,18 +74,21 @@ function create(deps) {
     return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name: INS.NAMES[p.sym] || p.sym, cat,
       szDec: decimals(x.stepSize), pxDec: decimals(x.tickSize), tick: num(x.tickSize), step: num(x.stepSize), minQty: num(x.minQty),
       maxLev: Math.max(1, Math.min(Math.floor(num(x.maxLeverage) || 1), INS.levCeiling())), mmr: tiers.length ? num(tiers[0].rate) : null,
-      status: String(x.status || 'TRADING'), markPrice: num(x.markPrice) };
+      status: PI.statusOf(x.status), markPrice: num(x.markPrice) };
   }
   async function load() {
     const gen = generation;
     const rows = await get('/v1/instruments');
     if (gen !== generation) return;
     if (!Array.isArray(rows)) throw new Error('PTE market: the instrument list is not a list');
-    const map = PI.map(rows, o.overrides); const next = new Map(); const rev = new Map();
+    const map = PI.map(rows, o.overrides); const next = new Map(); const rev = new Map(); const skipped = map.skipped.slice();
     for (const x of rows) {
-      const id = x && map.fromPte[x.instrumentId]; if (!id || x.status === 'DELISTED') continue;
-      const ins = toIns(x, id); if (!ins) continue; next.set(id, ins); rev.set(ins.pteId, id);
+      const id = x && map.fromPte[x.instrumentId]; if (!id) continue;
+      if (PI.statusOf(x.status) === 'DELISTED') { skipped.push({ pteId: String(x.instrumentId), reason: 'status DELISTED' }); continue; }
+      const ins = toIns(x, id); if (!ins) { skipped.push({ pteId: String(x.instrumentId), reason: 'no market class for ' + id + ' (catOf null)' }); continue; }
+      next.set(id, ins); rev.set(ins.pteId, id);
     }
+    lastLoad = { at: Date.now(), rows, skipped };
     for (const [id, d] of M) if (d.tkOff && (!next.has(id) || next.get(id).pteId !== list.get(id).pteId)) { d.tkOff(); d.tkOff = null; }
     list = next; byPid = rev; listAt = Date.now();
     await openStream(gen);
@@ -270,16 +277,45 @@ function create(deps) {
     }
     for (const w of data(id).watchers) if (w.iv === iv) call(w.onCandle, b);
   }
+  // The query we send (OpenAPI: source last|mark, interval 1m..1d, limit 1..1500). When the engine refuses it (400/422), the
+  // spec's other form is tried once: no source (its default is last) and a from/to window in Unix ms instead of limit.
+  const candleQuery = (iv) => ({ source: 'last', interval: iv, limit: BARS });
+  const candleQueryAlt = (iv) => { const ms = HL.IV_MS[iv]; const to = Math.floor(Date.now() / ms) * ms + ms; return { interval: iv, from: to - BARS * ms, to }; };
+  const refused = (e) => !!e && (e.status === 400 || e.status === 422);
+  const said = new Set(); // engine refusals already logged (one line each, not one per market)
+  const fails = new Map(); // id|iv -> { at, err }: a failed read is not repeated for FAIL_MS (40 sparklines, one engine call each)
+  // candle reads at once (the engine allows 20 requests a second per subject, shared with tickers)
+  let candleRunning = 0; const candleQueue = [];
+  const slot = () => new Promise((res) => { if (candleRunning < o.candleConcurrency) { candleRunning++; res(); } else candleQueue.push(res); });
+  const free = () => { const n = candleQueue.shift(); if (n) n(); else candleRunning--; };
+  async function readCandles(ins, iv) {
+    await slot();
+    try {
+      try { return await get(ipath(ins, 'candles'), candleQuery(iv)); } catch (e) {
+        if (!refused(e)) throw e;
+        const line = 'candles ' + e.status + ' ' + (e.code || '') + ' ' + String(e.detail || '').slice(0, 160);
+        if (!said.has(line) && said.size < 50) { said.add(line); o.log('[pte] engine refused candle params ' + JSON.stringify(candleQuery(iv)) + ' for ' + ins.pteId + ': ' + line + '; trying from/to'); }
+        return await get(ipath(ins, 'candles'), candleQueryAlt(iv));
+      }
+    } finally { free(); }
+  }
+  // An engine failure as our own 502 with a code (the trade API sends { error, code: 'candles_unavailable' }), not a bare 503
+  function candleFail(err) {
+    const HE = o.client.HttpError; if (!err || !(typeof HE === 'function' ? err instanceof HE : err.name === 'HttpError')) return err;
+    const out = new HttpError(502, 'The chart for this market is not available from the trading engine right now.');
+    out.apiCode = 'candles_unavailable'; out.engineCode = err.code; return out;
+  }
   // always the last 500 bars per market and interval; callers slice. Same freshness rule as feed.candles.
   async function history(ins, iv) {
     const k = ins.id + '|' + iv; const now = Date.now(); const ttl = iv === '1m' ? 20000 : iv === '5m' ? 60000 : 120000;
     let e = bars.get(k);
     if (e && e.bars && (now - e.at < ttl || now - e.live < 15000)) return e.bars;
     if (e && e.p) return e.p;
+    const f = fails.get(k); if (f && now - f.at < o.failMs) { if (e && e.bars) return e.bars; throw f.err; }
     if (!e) { if (bars.size > 2000) bars.clear(); bars.set(k, e = { bars: null, at: 0, live: 0, p: null }); }
-    e.p = get(ipath(ins, 'candles'), { source: 'last', interval: iv, limit: BARS }).then((rows) => {
-      e.bars = (Array.isArray(rows) ? rows : []).map((x) => toBar(ins, iv, x)).filter(Boolean).sort((a, b) => a.t - b.t).slice(-BARS); e.at = Date.now(); return e.bars;
-    }).finally(() => { e.p = null; });
+    e.p = readCandles(ins, iv).then((rows) => {
+      e.bars = (Array.isArray(rows) ? rows : []).map((x) => toBar(ins, iv, x)).filter(Boolean).sort((a, b) => a.t - b.t).slice(-BARS); e.at = Date.now(); fails.delete(k); return e.bars;
+    }, (err) => { const out = candleFail(err); if (out !== err) { if (fails.size > 2000) fails.clear(); fails.set(k, { at: Date.now(), err: out }); } throw out; }).finally(() => { e.p = null; });
     try { return await e.p; } catch (err) { if (e.bars) return e.bars; bars.delete(k); throw err; }
   }
   async function candles(id, iv, n = BARS, before) {
@@ -347,15 +383,52 @@ function create(deps) {
     }
   }
 
+  // ---------- diagnostics (Back Office › Trading Engine › Run Diagnostics) ----------
+  // What the engine listed and what became a market of ours, with the reason for each instrument that did not. Public market data
+  // only: no key, token or header is read here.
+  const count = (rows, f) => { const out = {}; for (const x of rows) { const k = String(f(x) == null ? '(none)' : f(x)).slice(0, 40) || '(empty)'; out[k] = (out[k] || 0) + 1; } return out; };
+  const fieldsOf = (x) => { if (!x || typeof x !== 'object') return { value: String(x).slice(0, 80) }; const out = {}; for (const [k, v] of Object.entries(x).slice(0, 30)) out[k.slice(0, 40)] = v == null || typeof v !== 'object' ? (typeof v === 'string' ? v.slice(0, 80) : v) : Array.isArray(v) ? '[' + v.length + ' items]' : '{' + Object.keys(v).slice(0, 8).join(', ') + '}'; return out; };
+  async function inventory() {
+    // a fresh read of the list, so the page shows what the engine says now
+    listAt = 0; let error = null;
+    try { await ready(); } catch (e) { error = e; }
+    const L = lastLoad; const rows = L ? L.rows.filter((x) => x && typeof x === 'object') : [];
+    return {
+      error: error ? { status: error.status, code: error.code, message: error.message, detail: error.detail ? String(error.detail).slice(0, 200) : undefined } : null,
+      listedAt: L ? L.at : null, engineCount: L ? L.rows.length : 0,
+      kinds: count(rows, (x) => x.kind), quotes: count(rows, (x) => x.quote), statuses: count(rows, (x) => x.status),
+      sample: rows.slice(0, 3).map(fieldsOf),
+      mappedCount: list.size, mapped: [...list.values()].slice(0, 200).map((i) => ({ id: i.id, pteId: i.pteId, status: i.status })),
+      unmapped: L ? L.skipped.slice(0, 500) : []
+    };
+  }
+  // One raw read of each REST market endpoint for a market of ours, with exactly the params this file sends
+  async function probe(id, iv = '1h') {
+    await ready(); const ins = list.get(id); if (!ins) return { id, error: 'not a market of ours' };
+    const one = async (what, query, rowsOf) => {
+      const t0 = Date.now();
+      try { const d = await get(ipath(ins, what), query); return Object.assign({ ok: true, ms: Date.now() - t0, query: query || null }, rowsOf(d)); } catch (e) {
+        return { ok: false, ms: Date.now() - t0, query: query || null, status: e.status || 0, code: e.code || 'ERROR', message: e.message, detail: e.detail ? String(e.detail).slice(0, 300) : undefined };
+      }
+    };
+    const t = await one('ticker', null, (d) => ({ rows: d ? 1 : 0, keys: d && typeof d === 'object' ? Object.keys(d).slice(0, 30) : [], mid: d ? midOf(d) : null, mark: d ? num(d.mark) : null, feedState: d && d.feedState != null ? String(d.feedState).slice(0, 30) : null }));
+    const b = await one('book', { depth: DEPTH }, (d) => ({ rows: d ? levels(d.bids).length + levels(d.asks).length : 0, synced: d ? d.synced !== false : null }));
+    const r = await one('trades', { limit: 50 }, (d) => ({ rows: Array.isArray(d) ? d.length : 0, list: Array.isArray(d) }));
+    const c = await one('candles', candleQuery(iv), (d) => ({ rows: Array.isArray(d) ? d.length : 0, usable: Array.isArray(d) ? d.map((x) => toBar(ins, iv, x)).filter(Boolean).length : 0, list: Array.isArray(d), first: Array.isArray(d) && d.length ? fieldsOf(d[0]) : null }));
+    const out = { id, pteId: ins.pteId, status: ins.status, ticker: t, book: b, trades: r, candles: c };
+    if (!c.ok && refused(c)) out.candlesAlt = await one('candles', candleQueryAlt(iv), (d) => ({ rows: Array.isArray(d) ? d.length : 0, usable: Array.isArray(d) ? d.map((x) => toBar(ins, iv, x)).filter(Boolean).length : 0 }));
+    return out;
+  }
+
   function stop() {
     generation++;
     clearInterval(timer); timer = null;
     closeStream();
     for (const d of M.values()) d.watchers.clear();
-    M.clear(); bars.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null;
+    M.clear(); bars.clear(); fails.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null; lastLoad = null;
   }
 
-  return { ready, has, instrument, markets, ticker, quote, mids, book, trades, candles, watch, check, stop };
+  return { ready, has, instrument, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe };
 }
 
 module.exports = Object.assign(create(), { create });

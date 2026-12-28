@@ -119,6 +119,10 @@ function createMarket(state) {
       const limit = num('limit', what === 'trades' ? 50 : 500);
       if (!(limit >= 1)) return fail(400, 'BAD_REQUEST', 'bad limit');
       if (what === 'trades') return send(200, m.trades(id, limit));
+      state.candleReads = (state.candleReads || 0) + 1;
+      if (state.candleStatus) return fail(state.candleStatus, state.candleStatus >= 500 ? 'INTERNAL' : 'BAD_REQUEST', 'candles failing (fake control)');
+      const extra = (state.candleRefuse || []).find((k) => g(k) != null);
+      if (extra) return fail(400, 'BAD_REQUEST', 'unsupported query parameter: ' + extra);
       const o = { source: g('source') || 'last', interval: g('interval') || '1m', from: num('from'), to: num('to'), limit };
       if (m.check({ channel: 'candle', instrumentId: id, ...o })) return fail(400, 'BAD_REQUEST', 'bad interval or source');
       return send(200, m.candles(id, o));

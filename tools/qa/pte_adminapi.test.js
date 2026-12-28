@@ -70,6 +70,21 @@ test('reads: platforms board roles get status; support and traders are refused',
   assert.equal((await api('risk', 'GET', '/pte/usage')).status, 200);
 });
 
+test('diagnostics: admins only; the list, mapping, reasons and probes; never a key', async () => {
+  for (const who of ['risk', 'finance', 'support']) assert.equal((await api(who, 'GET', '/pte/diagnostics')).status, 403, who);
+  assert.ok([401, 403].includes((await api('trader', 'GET', '/pte/diagnostics')).status));
+  const r = await api('admin', 'GET', '/pte/diagnostics');
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.cc, 'no-store');
+  const d = r.body;
+  assert.equal(d.connected, true); assert.equal(d.error, null); assert.ok(d.engineCount >= 3 && d.mappedCount >= 3);
+  assert.ok(d.mapped.some((m) => m.id === 'BTC-PERP' && m.pteId === 'BTCUSDT-PERP'));
+  assert.ok(d.kinds.PERPETUAL_LINEAR >= 3 && Array.isArray(d.unmapped) && d.sample.length === 3);
+  assert.equal(d.probes[0].id, 'BTC-PERP'); assert.equal(d.probes.length, 3);
+  for (const p of d.probes) for (const k of ['ticker', 'book', 'trades', 'candles']) assert.ok(p[k].ok, p.id + ' ' + k + ' ' + JSON.stringify(p[k]));
+  assert.deepEqual(d.probes[0].candles.query, { source: 'last', interval: '1h', limit: 500 });
+  const txt = JSON.stringify(d); assert.ok(!/pte_test_key|pte_test_secret|Bearer|authorization/i.test(txt), 'no credential in the answer');
+});
+
 test('mode cannot be switched on before the webhook is registered; admins only', async () => {
   const r = await api('admin', 'POST', '/pte/mode', { mode: 'staff', reason: 'qa test', confirm: true });
   assert.equal(r.status, 400); assert.match(r.body.error, /Register the webhook/);

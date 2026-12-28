@@ -154,6 +154,34 @@ test('instrument ids: ours <-> engine', () => {
   assert.equal(I.toPte('SOL-PERP', list), 'SOLUSDT-PERP');
 });
 
+test('engine shapes: other perp kinds, separators, statuses, and the reason each instrument is skipped', () => {
+  for (const kind of ['PERPETUAL', 'perp', 'PERPETUAL_LINEAR', 'linear_perpetual', 'Linear-Perpetual']) assert.equal(I.fromPte({ instrumentId: 'X', base: 'ETH', quote: 'USDT', kind }), 'ETH-PERP', kind);
+  assert.equal(I.fromPte({ instrumentId: 'X', base: 'ETH', quote: 'USDT', kind: 'PERPETUAL_INVERSE' }), null);
+  assert.equal(I.fromPte('BTC-USDT-PERP'), 'BTC-PERP');
+  assert.equal(I.fromPte('BTC_USDT_PERP'), 'BTC-PERP');
+  assert.equal(I.fromPte('1000PEPE-USDT-PERP'), 'KPEPE-PERP');
+  assert.equal(I.fromPte('BTC-EUR-PERP'), null, 'unknown quote');
+  assert.equal(I.fromPte({ instrumentId: 'BTCUSDT', base: 'BTC', quote: 'USDT' }), 'BTC-PERP', 'a bare id is fine when base and quote are given');
+  assert.equal(I.fromPte({ instrumentId: 'BTCUSDT' }), null);
+  assert.equal(I.statusOf('trading'), 'TRADING'); assert.equal(I.statusOf('OPEN'), 'TRADING'); assert.equal(I.statusOf('active'), 'TRADING'); assert.equal(I.statusOf(undefined), 'TRADING'); assert.equal(I.statusOf('halted'), 'HALTED');
+  const m = I.map([
+    { instrumentId: 'BTCUSDC-PERP', base: 'BTC', quote: 'USDC', kind: 'PERPETUAL' },
+    { instrumentId: 'BTC-USDT-PERP', base: 'BTC', quote: 'USDT', kind: 'PERP' },
+    { instrumentId: 'ESZ6', base: 'ES', quote: 'USD', kind: 'FUTURE' },
+    { instrumentId: 'WEIRD', base: '', quote: '' },
+    { instrumentId: 'A.B-PERP', base: 'A.B', quote: 'USDT' },
+    { base: 'X', quote: 'USDT' }
+  ]);
+  assert.deepEqual(m.toPte, { 'BTC-PERP': 'BTC-USDT-PERP' });
+  const why = Object.fromEntries(m.skipped.map((x) => [x.pteId, x.reason]));
+  assert.match(why['BTCUSDC-PERP'], /^duplicate of BTC-PERP: BTC-USDT-PERP kept/);
+  assert.match(why.ESZ6, /^kind FUTURE is not a linear perpetual/);
+  assert.match(why.WEIRD, /^cannot read base\/quote/);
+  assert.match(why['A.B-PERP'], /^base A\.B is not a valid symbol of ours/);
+  assert.equal(why[''], 'no instrumentId');
+  assert.deepEqual(m.unmapped.sort(), ['A.B-PERP', 'BTCUSDC-PERP', 'ESZ6', 'WEIRD']);
+});
+
 test('leverage class and cap per engine instrument', () => {
   const S = snap('classic', 50000, 'evaluation');
   assert.equal(I.levClass('BTCUSDT-PERP', S), 'btc_eth');
