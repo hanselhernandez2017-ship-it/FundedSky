@@ -2,7 +2,7 @@
    trader's (hotkeys.js); by default:
      Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize; its TP / SL only for the side they are for)
      Shift+C             close this market's position
-     Shift+X             cancel all orders on this market
+     Shift+X             cancel this market's orders (Take Profit, Stop Loss and take profit levels stay: cancel-run.js)
      Shift+Alt+X         close all positions (always asks)
      Shift+Alt+A         Flatten All (flatten.js)
      (not set)           reverse, stop to break-even (tables/quickrun.js)
@@ -15,6 +15,7 @@ import { landState } from './land.js';
 import { confirmOrder, oneClickOn, ticketPreset, pendingToast } from '../ticket/confirm.js';
 import { reverse, breakEven } from '../tables/quickrun.js';
 import { flattenAll } from './flatten.js';
+import { hotCancellable, runCancel } from './cancel-run.js';
 
 export const hotRows = (list) => list.map(([k, v]) => '<div class="t2-hk"><span>' + k + '</span><b class="num">' + v + '</b></div>').join('');
 
@@ -69,16 +70,19 @@ export function initTradeKeys(ctx) {
     }
 
     if (what === 'cancel') {
-      const n = orders.filter((o) => o.market === m.id && !o.wholePosition).length;
+      const list = hotCancellable(orders, m.id);
+      const n = list.length;
       if (a.status === 'breached' || a.status === 'passed') { blocked(landState(ctx, tick, pos), 'buy'); return; }
       if (!n) { say('No Open Orders', 'Nothing to cancel on ' + pairName(m.id) + '.', ''); return; }
       const go = sender(async () => {
-        const r = await ctx.engine.cancelAll({ accountId: a.id, market: m.id });
-        if (r.ok) say(n === 1 ? 'Order Cancelled' : 'Orders Cancelled', pairName(m.id), '');
-        return r;
+        const r = await runCancel(ctx.engine, a.id, list);
+        if (r.cancelled) say(r.cancelled === 1 ? 'Order Cancelled' : 'Orders Cancelled', (r.cancelled < n ? r.cancelled + ' of ' + n + ' on ' : '') + pairName(m.id), '');
+        if (r.pending) pendingToast(ctx);
+        /* sender shows one Order Rejected toast for each failure; pending is already said above */
+        return { ok: true, results: r.results };
       });
       if (oneClickOn(ctx)) go();
-      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(pairName(m.id)) + '? Take Profit and Stop Loss on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
+      else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(pairName(m.id)) + '? Take Profit, Stop Loss and take profit levels on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
       return;
     }
 
