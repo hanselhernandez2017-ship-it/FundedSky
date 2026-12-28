@@ -5,6 +5,8 @@ html.t2-locked,html.t2-locked body{overflow:hidden}
 .logo{display:inline-flex;align-items:baseline;line-height:1;font-size:20px;font-weight:700;letter-spacing:-.045em;color:var(--tx);text-decoration:none;white-space:nowrap}
 .logo:hover{text-decoration:none}
 .logo .skx{flex:0 0 auto;width:1em;height:1em;margin-left:.165em}
+/* phones: the Glass X alone, no "sky" (owner, Dec 28) */
+@media (max-width:767px){.logo>span{display:none}.logo .skx{margin-left:0}}
 .t2-ib{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:6px;color:var(--t2);flex:0 0 auto}
 .t2-ib:hover{background:var(--p3);text-decoration:none}
 .t2-av{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--p3);color:var(--t2);font-size:11.5px;font-weight:650;flex:0 0 auto}
@@ -133,12 +135,16 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 /* phone: the account bar is the header's first line; a phone turned sideways keeps the one-line header with the chip */
 .t2-abar{flex:0 0 auto;width:calc(100% + 20px + var(--sal) + var(--sar));margin:0 calc(-4px - var(--sar)) 0 calc(-16px - var(--sal));padding:0 var(--sar) 0 var(--sal);border-bottom:1px solid var(--ln2)}
 @media (max-width:359px){.t2-abar{width:calc(100% + 16px + var(--sal) + var(--sar));margin-left:calc(-12px - var(--sal))}}
-/* signed in, the bar starts with the 28px SkyX Glass X wordmark tile (tools/brand/skyxmark.py); signed out it shows the wordmark instead */
+/* the bar starts with the Glass X tile alone (tools/brand/skyxmark.py), the size and corner of the 32px account-size tile beside it
+   (sizeart.js: 32px, rx 24%): ::before signed in, the logo without "sky" signed out */
 .t2-abar{display:flex;align-items:center}
-.t2-abar::before{content:"";flex:0 0 auto;width:28px;height:28px;margin-left:var(--gutter);border-radius:22.5%;background:#14324F url(/static/x-word-72.png?v=1) center/100% 100% no-repeat;background-image:image-set(url(/static/x-word-72.png?v=1) 2x,url(/static/x-word-96.png?v=1) 3x)}
+.t2-abar::before{content:"";flex:0 0 auto;width:32px;height:32px;margin-left:var(--gutter);border-radius:24%;background:#14324F url(/static/x-word-72.png?v=2) center/100% 100% no-repeat;background-image:image-set(url(/static/x-word-72.png?v=2) 2x,url(/static/x-word-96.png?v=2) 3x)}
 .t2-abar:has(>.ac-bar2.out)::before{display:none}
+.t2-abar .ac-bar2.out>.logo>span{display:none}
+.t2-abar .ac-bar2.out>.logo>.skx{width:32px;height:32px;margin:0;border-radius:24%}
 .t2-abar>*{flex:1 1 0;min-width:0}
 .t2-abar>.ac-bar2{padding-left:var(--sp-8)}
+.t2-abar>.ac-bar2.out{padding-left:var(--gutter)}
 @media (max-width:359px){.t2-abar>.ac-bar2>.fs-szb{display:none!important}}
 .t2-mini{display:none;flex-direction:column;align-items:flex-end;line-height:1.25;white-space:nowrap;margin-right:4px}
 .t2-mini b{font-size:14px;font-weight:600}

@@ -125,7 +125,7 @@ if (LIVE) {
   /* script and styles as files (cached for good: the ?v= is their content), the chart library from build-web.js */
   const hash = (s) => require('crypto').createHash('sha1').update(s).digest('hex').slice(0, 10);
   /* SkyX's own Glass X tab and app icons (tools/brand/skyxmark.py); the apple-touch link stops server/seo.js adding the FS one */
-  const icons = [192, 48, 32, 16].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/x-' + (n === 192 ? 'icon-' : 'favicon-') + n + '.png?v=2">').join('') + '<link rel="apple-touch-icon" href="/static/x-apple-touch-icon.png?v=2">';
+  const icons = [192, 48, 32, 16].map((n) => '<link rel="icon" type="image/png" sizes="' + n + 'x' + n + '" href="/static/x-' + (n === 192 ? 'icon-' : 'favicon-') + n + '.png?v=3">').join('') + '<link rel="apple-touch-icon" href="/static/x-apple-touch-icon.png?v=3">';
   const page = fill(tpl.replace('<title>SkyX (Preview)</title>', '<title>SkyX</title>' + icons), {
     CSS: '<link rel="stylesheet" href="/static/trade2.css?v=' + hash(css) + '">',
     SIZE: '<script src="/static/sizeart.js?v=' + hash(size) + '"></script>',
