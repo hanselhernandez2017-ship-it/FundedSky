@@ -354,22 +354,23 @@ function mount(app, { h, limit }) {
     const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(1)[0] || 'BTC-PERP');
     const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : '15m';
     const ip = String(req.ip || ''); const n = PER_IP.get(ip) || 0;
-    if (!ins && want && F.list().length) return res.status(404).json({ error: 'That market is not available.' });
-    if (!ins) return res.status(503).json({ error: 'Prices are not available yet. Try again in a moment.' });
+    // a market not (or no longer) listed: the stream still opens with hello { market: null, unavailable } and carries mids and the
+    // account, like the engine stream (server/pte/tradeapi.js); before the list has loaded it is a 503 and the browser retries
+    if (!ins && !(want && F.list().length)) return res.status(503).json({ error: 'Prices are not available yet. Try again in a moment.' });
     if (n >= MAX_PER_IP || STREAMS.size >= MAX_ALL) return res.status(429).json({ error: 'Too many live connections. Close a tab and try again.' });
     PER_IP.set(ip, n + 1);
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     const send = (ev, d) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); } catch (e) { /* closed */ } };
     res.write('retry: 3000\n\n');
-    const m = ins.id; const S = { m, user: acctId ? req.user.id : null, sess: req.sess, res, acct: acctId || null, dirty: { q: true, book: true, candle: null }, trades: [], timers: [] };
+    const m = ins ? ins.id : null; const S = { m, user: acctId ? req.user.id : null, sess: req.sess, res, acct: acctId || null, dirty: { q: true, book: true, candle: null }, trades: [], timers: [] };
     STREAMS.add(S);
-    F.watch(m, 'book'); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv);
-    send('hello', { feed: F.name, market: m, iv, signedIn: !!S.user, status: E.statusNow(m) });
+    if (m) { F.watch(m, 'book'); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv); }
+    send('hello', Object.assign({ feed: F.name, market: m, iv, signedIn: !!S.user, status: m ? E.statusNow(m) : 'open' }, m ? {} : { unavailable: want }));
     const onTick = (id) => { if (id === m) S.dirty.q = true; };
     const onBook = (id) => { if (id === m) { S.dirty.book = true; S.dirty.q = true; } };
     const onTrades = (id, L) => { if (id === m) { S.trades.push(...L); if (S.trades.length > 50) S.trades.splice(0, S.trades.length - 50); } };
     const onCandle = (id, civ, bar) => { if (id === m && civ === iv) S.dirty.candle = bar; };
-    const onStatus = (id) => { if (id === m) { const q = F.quote(m) || {}; const st = E.statusNow(m); send('status', { id, halted: !!q.halted || st === 'halted', why: q.halted ? q.haltWhy || '' : st === 'halted' ? 'halted by FundedSky' : '', status: st }); } };
+    const onStatus = (id) => { if (m && id === m) { const q = F.quote(m) || {}; const st = E.statusNow(m); send('status', { id, halted: !!q.halted || st === 'halted', why: q.halted ? q.haltWhy || '' : st === 'halted' ? 'halted by FundedSky' : '', status: st }); } };
     // the control board changed a market's status: the focused market's status again, and the account (its positions' statuses)
     const onControls = () => { onStatus(m); pushAcct(); };
     F.on('tick', onTick); F.on('book', onBook); F.on('ctx', onTick); F.on('trades', onTrades); F.on('candle', onCandle); F.on('halt', onStatus); F.on('resume', onStatus);
@@ -378,9 +379,9 @@ function mount(app, { h, limit }) {
     const pushAcct = () => { if (!S.acct || acctTimer) return; acctTimer = setTimeout(async () => { acctTimer = null; try { const st = await stateOf(S.acct); if (st) { hasLive = !!(st.sum.positions.length || st.orders.length); send('acct', st); } } catch (e) { /* next time */ } }, 120); };
     const onAcct = (id) => { if (id === S.acct) pushAcct(); };
     if (S.acct) pushAcct();
-    E.on('acct', onAcct); E.on('liquidated', onAcct); E.on('controls', onControls); if (E.statusNow(m) !== 'open') onStatus(m);
+    E.on('acct', onAcct); E.on('liquidated', onAcct); E.on('controls', onControls); if (m && E.statusNow(m) !== 'open') onStatus(m);
     const tick = () => {
-      const D = S.dirty;
+      if (!m) return; const D = S.dirty;
       if (D.q) { D.q = false; const q = F.quote(m); if (q) send('q', quoteOut(m, q)); }
       if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { m, bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t }); }
       if (S.trades.length) { send('trades', S.trades.splice(0)); }
@@ -396,7 +397,7 @@ function mount(app, { h, limit }) {
       for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer);
       F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
       E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls);
-      F.unwatch(m, 'book'); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv);
+      if (m) { F.unwatch(m, 'book'); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv); }
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
   }

@@ -160,8 +160,13 @@ function create(deps) {
   }
 
   // ---------- ticker and quote ----------
+  // the engine's time of a ticker (ts in ms, or tsUs), null when it has none
+  const tkTime = (t) => (t && num(t.ts) ? num(t.ts) : t && num(t.tsUs) ? Math.floor(num(t.tsUs) / 1000) : null);
+  // an answer older than the one held (a slow REST read landing after a newer stream frame or read) is ignored
   function takeTicker(id, t) {
-    const d = data(id); d.tk = t; d.tkAt = Date.now();
+    const d = data(id); const at = tkTime(t); const held = tkTime(d.tk);
+    if (at != null && held != null && at < held) return;
+    d.tk = t; d.tkAt = Date.now();
     check(id);
     const q = quote(id); for (const w of d.watchers) call(w.onQuote, q);
   }

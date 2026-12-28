@@ -19,7 +19,12 @@ test('ticker(id, account) does not join an in-flight bulk read; same or lower pr
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
   const calls = [];
   const slow = Object.assign({}, client, {
-    call: async (m, p, o) => { const tk = /\/ticker$/.test(p); if (tk) calls.push(o.prio); if (tk && o.prio === 'bulk') await sleep(3000); return client.call(m, p, o); }
+    // a bulk ticker answer is held 3 s and comes back stamped a minute old with a price of 1 (a slow, stale read)
+    call: async (m, p, o) => {
+      const tk = /\/ticker$/.test(p); if (tk) calls.push(o.prio); if (tk && o.prio === 'bulk') await sleep(3000);
+      const r = await client.call(m, p, o);
+      return tk && o.prio === 'bulk' && r && r.data ? Object.assign({}, r, { data: Object.assign({}, r.data, { ts: Date.now() - 60000, bid: '1', ask: '1', last: '1', mark: '1' }) }) : r;
+    }
   });
   const M = market.create({ client: slow, createStream: deadStream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10 }), ours: null, tickerMs: 10, fillWaitMs: 50, log: () => {} });
   t.after(async () => { M.stop && M.stop(); await F.stop(); });
@@ -39,4 +44,9 @@ test('ticker(id, account) does not join an in-flight bulk read; same or lower pr
   assert.ok(Date.now() - t0 < 1500, 'market read did not wait for the bulk one either');
   assert.deepEqual(calls.filter((x) => x === 'market').length, 1);
   await D;
+  // the first refill's bulk reads (held 3 s from the start) land now
+  await sleep(3500);
+  // the stale bulk answers landed after the fresh reads and were ignored (takeTicker keeps the newer ticker)
+  assert.ok(M.quote('BTC-PERP').mid > 1000, 'BTC kept the fresh price: ' + M.quote('BTC-PERP').mid);
+  assert.ok(M.quote('ETH-PERP').mid > 100, 'ETH kept the fresh price: ' + M.quote('ETH-PERP').mid);
 });

@@ -132,6 +132,6 @@ export function boot(setup, errorHtml = 'FundedSky Trade could not start. <a hre
   start(setup).catch((e) => {
     console.error(e);
     const l = document.getElementById('t2load');
-    if (l) l.innerHTML = '<div role="alert">' + errorHtml + '</div>';
+    if (l) l.innerHTML = '<div role="alert">' + (typeof errorHtml === 'function' ? errorHtml() : errorHtml) + '</div>';
   });
 }

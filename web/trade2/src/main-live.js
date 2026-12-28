@@ -38,4 +38,7 @@ boot((q) => {
       }
     }
   };
-}, 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>');
+}, () => (document.documentElement.dataset.fsEngine === '1'
+  /* served for an engine account (server/index.js marks the page): the old platform would only send it back here */
+  ? 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="' + location.protocol + '//' + location.host.replace(/^trade\./, 'app.') + '/">Open Dashboard</a>'
+  : 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>'));

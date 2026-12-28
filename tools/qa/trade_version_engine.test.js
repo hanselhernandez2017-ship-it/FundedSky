@@ -100,6 +100,9 @@ test('HTTP: page pick and no fallback market (skipped without FS_PORT, FS_TRADER
   assert.equal(await page('/?v=1&acct=T' + ACCT, ck), 'v2');
   assert.equal(await page('/BTC-PERP?acct=' + ACCT, ck + '; fs_tv=1'), 'v2');
   assert.equal(await page('/?acct=T' + ACCT), 'v1', 'signed out');
+  // Trade 2 served for an engine account is marked (its start-up error then offers the dashboard, not the old platform)
+  const marked = async (p, c) => { const res = await req2(p, c); let t = ''; for await (const ch of res) t += ch; return t.includes('data-fs-engine="1"'); };
+  assert.equal(await marked('/?acct=T' + ACCT, ck), true);
   // engine stream: a market the engine does not list is refused by name, never swapped for BTC-PERP
   const a = await events(`/api/trade/stream?m=ZZZQ-PERP&iv=15m&acct=${ACCT}`, ck, 7000);
   const hello = a.out.find((x) => x.ev === 'hello');
@@ -108,6 +111,16 @@ test('HTTP: page pick and no fallback market (skipped without FS_PORT, FS_TRADER
   const b = await events(`/api/trade/stream?m=BTC-PERP&iv=15m&acct=${ACCT}`, ck, 7000);
   assert.equal(b.out.find((x) => x.ev === 'hello').data.market, 'BTC-PERP');
   for (const x of b.out) { if (x.ev === 'q') assert.equal(x.data.id, 'BTC-PERP'); if (x.ev === 'book') assert.equal(x.data.m, 'BTC-PERP'); }
-  // our own feed: an unknown market is a 404, not the top trending market
-  assert.equal((await events('/api/trade/stream?m=ZZZQ-PERP&iv=15m', null, 3000)).status, 404);
+  // our own feed: an unknown market is refused by name too, and the stream keeps carrying mids and the account
+  const ar = await req2('/api/trade/accounts', ck); let aj = ''; for await (const ch of ar) aj += ch; const prac = JSON.parse(aj).practice;
+  const c = await events(`/api/trade/stream?m=ZZZQ-PERP&iv=15m&acct=${prac}`, ck, 4000);
+  assert.equal(c.status, 200);
+  const h2 = c.out.find((x) => x.ev === 'hello'); assert.equal(h2.data.market, null); assert.equal(h2.data.unavailable, 'ZZZQ-PERP');
+  assert.ok(c.out.filter((x) => x.ev === 'mids').length >= 2, 'mids keep flowing');
+  assert.ok(c.out.some((x) => x.ev === 'acct' && String(x.data.acct.id) === String(prac)), 'account events keep flowing');
+  assert.ok(!c.out.some((x) => ['q', 'book', 'trades', 'candle'].includes(x.ev)), 'no market data');
+  // and a listed market on our feed is still that market
+  const e = await events('/api/trade/stream?m=ETH-PERP&iv=15m', null, 2500);
+  assert.equal(e.out.find((x) => x.ev === 'hello').data.market, 'ETH-PERP');
+  for (const x of e.out) { if (x.ev === 'q') assert.equal(x.data.id, 'ETH-PERP'); if (x.ev === 'book') assert.equal(x.data.m, 'ETH-PERP'); }
 });

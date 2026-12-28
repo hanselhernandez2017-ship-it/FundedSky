@@ -73,7 +73,8 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   The old page sends an engine account chosen there (or remembered) to `?acct=T<id>` once a minute at most, else opens the newest other
   account with a note; Trade 2 hides Use The Old Platform for engine accounts. `POST /api/admin/pte/mode` refuses staff/all without a
   built Trade 2, and all unless `trade.v2` is all. Streams never swap markets: an unlisted market is hello `{market: null, unavailable}`
-  (engine) or 404 (our feed); both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
+  on both feeds (mids and account events keep flowing); Trade 2 served for an engine account is marked `data-fs-engine` so its
+  start-up error offers Open Dashboard instead of the old platform; both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 
