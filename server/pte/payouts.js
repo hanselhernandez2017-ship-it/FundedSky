@@ -135,10 +135,14 @@ async function lockSync(t, ta, o = {}) {
 }
 
 // ---------- before money leaves ----------
+// The engine refused our review call (review(): 409 ACCOUNT_LOCKED, ...) and that is still the row's last answer: x = pte_payouts, p = payouts.
+// The worker keeps trying with a backoff (sweep); staff see "Engine Refused Approval" in Finance (admin.js: payouts[].eng).
+const REVIEW_REFUSED = `(x.status='review' AND x.last_error IS NOT NULL AND EXISTS (SELECT 1 FROM audit ra WHERE ra.target=p.code AND ra.action='pte.payout.review_refused' AND x.last_error LIKE (ra.meta->>'code') || ':%'))`;
 // '' when the payout may be sent; otherwise a staff sentence. Only PTE payouts are gated: the engine must have confirmed the approval.
+// core.reviewPayout uses it for Mark Sent, Mark Failed and Retry alike (the trader is told nothing about sending before "Approved").
 async function sendGate(c, p) {
   const q = c || db;
-  const x = await q.one('SELECT status, last_error FROM pte_payouts WHERE payout_id=$1', [p.id]);
+  const x = await q.one(`SELECT x.status, x.last_error, ${REVIEW_REFUSED} AS refused FROM pte_payouts x JOIN payouts p ON p.id=x.payout_id WHERE x.payout_id=$1`, [p.id]);
   if (!x) {
     const ta = await q.one('SELECT engine FROM trade_accounts WHERE fs_account=$1', [String(p.account_id || '')]);
     return isPte(ta) ? 'This payout was never placed on the trading engine, so it cannot be sent. Deny it instead.' : '';
@@ -146,7 +150,22 @@ async function sendGate(c, p) {
   if (x.status === 'approved') return '';
   if (x.status === 'rejected') return 'The trading engine rejected this payout, so it cannot be sent. Deny it instead.';
   if (x.status === 'failed') return `The trading engine refused this payout${x.last_error ? ` (${x.last_error})` : ''}, so it cannot be sent. Deny it instead.`;
+  if (x.refused) return `The trading engine refused the approval (${x.last_error}). We try again every few minutes; it cannot be sent until the engine confirms it. Fix the account on the trading engine, or deny the payout.`;
   return 'The trading engine has not confirmed the approval yet. Wait a few seconds, then try again.';
+}
+// Back Office (admin.js Finance lists): per payout id, where the engine has it, for payouts on engine accounts only.
+// -> { [payoutId]: { ok, st: 'approved'|'waiting'|'refused'|'rejected'|'failed'|'none', err } }
+async function gateStates(ids) {
+  const list = (ids || []).map(Number).filter((n) => Number.isSafeInteger(n) && n > 0);
+  if (!list.length) return {};
+  const rows = await db.all(`SELECT p.id, x.status, x.last_error, ${REVIEW_REFUSED} AS refused, t.engine
+    FROM payouts p LEFT JOIN pte_payouts x ON x.payout_id=p.id LEFT JOIN trade_accounts t ON t.fs_account=p.account_id WHERE p.id = ANY($1::int[]) AND (x.id IS NOT NULL OR t.engine='pte')`, [list]);
+  const out = {};
+  for (const r of rows) {
+    const st = !r.status ? 'none' : r.status === 'approved' ? 'approved' : r.status === 'rejected' ? 'rejected' : r.status === 'failed' ? 'failed' : r.refused ? 'refused' : 'waiting';
+    out[r.id] = { ok: st === 'approved', st, err: st === 'approved' || st === 'waiting' ? null : (r.last_error || null) };
+  }
+  return out;
 }
 
 // The settlement key per tenant, account and payout id (engine guide section 7). One payouts row per engine payoutId, so this and the
@@ -294,7 +313,13 @@ async function review(x, approve) {
     }
     if (retryable(e) || e.code === 'UNKNOWN_PAYOUT') throw e;
     await note(x.id, why(e));
-    alert(`:warning: Payout ${x.code}: the trading engine refused the ${approve ? 'approval' : 'rejection'} (${e.code}: ${e.message}). It will not be sent until the engine confirms it.`, { payout: x.code, engine: 'pte', code: e.code });
+    // one audit row per refusal code (REVIEW_REFUSED reads it) and one staff alert per payout; sweep backs off before the next try
+    const first = await db.tx(async (c) => {
+      const had = await c.all("SELECT meta->>'code' AS code FROM audit WHERE target=$1 AND action='pte.payout.review_refused'", [x.code]);
+      if (!had.some((h) => h.code === String(e.code))) await audit(c, null, 'pte.payout.review_refused', x.code, { engine: 'pte', account: x.ext_acct, code: String(e.code), approve, detail: String(e.message || '').slice(0, 200) });
+      return !had.length;
+    });
+    if (first) alert(`:warning: Payout ${x.code}: the trading engine refused the ${approve ? 'approval' : 'rejection'} (${e.code}: ${e.message}). It will not be sent until the engine confirms it; FundedSky tries again every few minutes.`, { payout: x.code, engine: 'pte', code: e.code });
     return { step: 'review_refused', code: e.code };
   }
   if (r.pending) { await note(x.id, 'The engine recorded the decision; waiting for its outcome'); return { step: 'pending' }; }
@@ -469,7 +494,8 @@ async function sweep() {
       if (b && b.at > now) continue;
       let res;
       try { res = await syncOne(r.id); } catch (e) { console.error(`[pte] payout row ${r.id}: ${(e && e.message) || e}`); res = { step: 'error' }; }
-      if (res && (res.step === 'retry' || res.step === 'error')) { const n = b ? b.n + 1 : 0; backoff.set(r.id, { n, at: now + Math.min(300000, 2000 * 2 ** n) }); } else backoff.delete(r.id);
+      // backoff (2 s doubling, at most 5 min) for anything that did not move: a retryable error, or an engine refusal of our review
+      if (res && (res.step === 'retry' || res.step === 'error' || res.step === 'review_refused')) { const n = b ? b.n + 1 : 0; backoff.set(r.id, { n, at: now + Math.min(300000, 2000 * 2 ** n) }); } else backoff.delete(r.id);
       out.results.push(Object.assign({ id: r.id }, res)); out.done++;
     }
   } finally { if (L) await L.release(); }
@@ -498,4 +524,4 @@ function start(o = {}) {
 }
 function stop() { stopped = true; if (iv) clearInterval(iv); iv = null; if (timer) clearTimeout(timer); timer = null; return (running || Promise.resolve()).catch(() => {}); }
 
-module.exports = { openPositions, isPte, withFs, hold, release, lockSync, sendGate, settleKey, onEvent, syncOne, sweep, kick, start, stop, _opts: opts, _backoff: backoff };
+module.exports = { openPositions, isPte, withFs, hold, release, lockSync, sendGate, gateStates, settleKey, onEvent, syncOne, sweep, kick, start, stop, _opts: opts, _backoff: backoff };
