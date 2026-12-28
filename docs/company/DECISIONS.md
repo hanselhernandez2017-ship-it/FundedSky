@@ -51,3 +51,6 @@ The 10 standing rules in `CLAUDE.md` always apply.
 ## 2026-12-26: Trade 2 asset logos and graphics
 - Coin logos: the free cryptocurrency-icons set (CC0-1.0), bundled in the app (nothing loaded from outside sites). Owner approved this exception to the Unsplash-only image rule for coin logos. Stocks, indices and commodities get drawn FundedSky glyphs (no company logos).
 - Extra graphics: trades on the chart (entry/exit markers, liquidation line, P&L shading), Portfolio visuals (equity curve, win rate, P&L calendar, best/worst trades, asset mix), shareable P&L card.
+
+## 2026-12-27: External trading engine (PTE): payout "Approved"
+- On engine accounts, the trader is told a payout is "Approved" (email, bell, dashboard) only after the engine has also approved and deducted it, not at the moment staff click Approve. Money can't be sent before that either.
