@@ -137,7 +137,7 @@ test('recap: a session not final or stale leaves the market out; negative change
   P.setFeed(g); await P.clock(C, at('2026-12-01', '00:20')); assert.match(to(CH.market)[0].body.embeds[0].description, /Close 89,980\.00 \(-15\.00, -0\.02%\)/);
 });
 
-test('the FundedSky Trade feed adapter is off without a live Hyperliquid feed; unset market channel is skipped quietly; plugin is registered', async () => {
+test('the FundedSky X feed adapter is off without a live Hyperliquid feed; unset market channel is skipped quietly; plugin is registered', async () => {
   assert.equal(T.tradeFeed(), null, 'local runs use the replay feed: no made-up prices');
   reset(); P.setFeed(fake('2026-12-01', '08:10')); assert.equal(await P.clock({ ...C, ch_market: '' }, at('2026-12-01', '08:10')), 0); assert.equal(sent.length, 0);
   assert.ok(DC.MODS.includes('dc_market'));

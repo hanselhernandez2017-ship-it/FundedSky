@@ -55,8 +55,8 @@ test('plan: untouched defaults are replaced, edited entries kept and listed, new
   // the edited one has the same title as its perps counterpart: staff's version stays alone and the perps one is listed
   assert.equal(titles.filter((t) => t === SEED.articles[1][1]).length, 1); assert.ok(p.report.articles.skipped.includes(`${SEED.articles[1][0]}: ${SEED.articles[1][1]}`));
   assert.equal(new Set(titles).size, titles.length, 'no duplicate titles');
-  // topics: Platform and Login -> FundedSky Trade, staff topic kept
-  assert.ok(p.writes.topics.includes('FundedSky Trade') && !p.writes.topics.includes('Platform and Login') && p.writes.topics.includes('Staff Topic'));
+  // topics: Platform and Login -> FundedSky X, staff topic kept
+  assert.ok(p.writes.topics.includes('FundedSky X') && !p.writes.topics.includes('Platform and Login') && p.writes.topics.includes('Staff Topic'));
   // news: the old CME early close is removed, the staff event stays
   assert.ok(!p.writes.news.some((n) => n[2] === 'CME Early Close') && p.writes.news.some((n) => n[2] === 'Staff Event'));
   assert.ok(p.report.news.removed.some((x) => /CME Early Close/.test(x)));

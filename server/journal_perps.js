@@ -1,4 +1,4 @@
-// Journal for FundedSky Trade (perps) accounts: closed round trips built from trade_fills, in UTC.
+// Journal for FundedSky X (perps) accounts: closed round trips built from trade_fills, in UTC.
 // A round trip starts when a market goes from flat to a position and ends when it is flat again (or flips sides).
 // P&L of a round trip = the realized P&L of its fills minus their fees. Funding is not split across trips; it is in the day's total.
 'use strict';

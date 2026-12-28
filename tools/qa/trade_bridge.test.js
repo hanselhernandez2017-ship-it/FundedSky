@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for the FundedSky Trade bridge (server/trade/bridge.js; docs/plans/perps-conversion.md "Bridge"): a purchase opens its trade
+// Tests for the FundedSky X bridge (server/trade/bridge.js; docs/plans/perps-conversion.md "Bridge"): a purchase opens its trade
 // account in the same transaction, old platform values are ignored, the accounts/days mirror on fills, breaches, passes and the day
 // roll, the outbox delivers once, payout holds and releases are idempotent, quoteFor matches computeQuote and fails closed, resets
 // are refused and the nightly reconcile reports drift.
@@ -253,12 +253,12 @@ T2('sim: trade-linked accounts are skipped by the feed and the rollover', async 
   await sim.rollover(); assert.equal(R.dayOf((await fsRow(A.id)).today_date), '2000-01-01', 'rollover leaves it to the bridge');
   const out = await db.tx(async (c) => sim.ingestTrade(c, await fsRow(A.id), { ts: new Date(), instrument: 'NQ', side: 'Long', qty: 1, pnl: 100, hold_min: 1, tag: '' }, R.utcDay()));
   assert.equal(+out.balance, 50000); assert.equal((await db.one('SELECT count(*)::int n FROM trades WHERE account_id=$1', [A.id])).n, 0);
-  await assert.rejects(sim.fastForward(A.id, 2), /FundedSky Trade/);
+  await assert.rejects(sim.fastForward(A.id, 2), /FundedSky X/);
 });
 
-test('fills.loginVars: FundedSky Trade gives trade_url, trade_cta and no login', async () => {
+test('fills.loginVars: FundedSky X gives trade_url, trade_cta and no login', async () => {
   if (!DB_OK) return;
   const v = await require('../../server/fills').loginVars('FundedSky Trade');
-  assert.equal(v.trade_cta, 'Open FundedSky Trade'); assert.match(v.trade_url, /^https?:\/\/trade\./); assert.equal(v.trade_acct, ''); assert.equal(v.login, ''); assert.equal(v.platform_live, true);
+  assert.equal(v.trade_cta, 'Open FundedSky X'); assert.match(v.trade_url, /^https?:\/\/trade\./); assert.equal(v.trade_acct, ''); assert.equal(v.login, ''); assert.equal(v.platform_live, true);
   const A = await buy(); const w = await require('../../server/fills').loginVars('FundedSky Trade', A.id); assert.equal(w.trade_acct, 'T' + A.ta.id);
 });

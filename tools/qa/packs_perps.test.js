@@ -2,7 +2,7 @@
 // Packs after the perps conversion (server/packs.js; owner decision Dec 2026): futures-only cards retired (reset, reset discount,
 // fewer trading days, rule removals, news pass) and free-account cards for plans no longer on sale; the split card is 90% and
 // no split goes above 90%; pack odds still add up and every rarity a pack can draw has a card; the one-time config update
-// (migratePerps) replaces untouched defaults and keeps staff edits; owned retired cards are refused on FundedSky Trade accounts.
+// (migratePerps) replaces untouched defaults and keeps staff edits; owned retired cards are refused on FundedSky X accounts.
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/packs_perps.test.js
 //
@@ -136,7 +136,7 @@ T2('grant: staff cannot grant a retired card or a free account for a retired pla
   await assert.rejects(PK.grant(staff, u.id, { type: 'card', card: 'm150', reason: 'qa' }), /not on sale/);
 });
 
-T2('useCard: owned retired cards are refused on FundedSky Trade accounts and stay unused; split cards cap at 90%', async () => {
+T2('useCard: owned retired cards are refused on FundedSky X accounts and stay unused; split cards cap at 90%', async () => {
   const u = await mkUser(); const ev = await acct(u.id, { plan: 'classic' }); const fu = await acct(u.id, { plan: 'classic', kind: 'funded' });
   const tries = [['cday', 'eval', { t: 'minDays', n: 1 }, ev, /minimum trading days/], ['ucons', 'eval', { t: 'evalCons' }, ev, /rules cannot be removed/], ['rcons', 'funded', { t: 'payCons' }, fu, /rules cannot be removed/], ['cnews', 'funded', { t: 'news', days: 1 }, fu, /no news rule/]];
   for (const [id, on, fx, a, re] of tries) { const c = await card(u.id, { id, name: id, on, fx }); await assert.rejects(PK.useCard(u, c, { account: a }), (e) => re.test(e.message) && /stays in your collection/.test(e.message), id); assert.equal(await status(c), 'ready', id); }
@@ -173,5 +173,5 @@ T2('useCard: an old futures account keeps its cards working (only perps refuses)
   if (require('../../server/perpsw').isPerps && await require('../../server/perpsw').isPerps(await db.one('SELECT * FROM accounts WHERE id=$1', [fut]), futCat)) return;
   const c = await card(u.id, { id: 'esplit', name: 'Split Boost', on: 'funded', fx: { t: 'split', add: 5 } });
   const r = await PK.useCard(u, c, { account: fut }).catch((e) => e);
-  assert.ok(!(r instanceof Error) || !/retired|FundedSky Trade/.test(r.message), 'not refused for perps reasons: ' + (r && r.message));
+  assert.ok(!(r instanceof Error) || !/retired|FundedSky X/.test(r.message), 'not refused for perps reasons: ' + (r && r.message));
 });

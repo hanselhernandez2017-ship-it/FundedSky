@@ -27,7 +27,7 @@ const HIST_PATH = { orders: 'orders', fills: 'fills', funding: 'funding' };
 const newCid = (src) => src + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 const cidOf = (req, src) => (req && CID.test(String(req.clientId || '')) ? String(req.clientId) : newCid(src));
 const quiet = (e) => console.warn('[live]', e && e.message);
-const unsupported = (what) => refuse(ERR.NOT_SUPPORTED, what + ' is not available on FundedSky Trade yet.');
+const unsupported = (what) => refuse(ERR.NOT_SUPPORTED, what + ' is not available on FundedSky X yet.');
 /* a 501 from a route whose engine part is missing: a refusal, not a broken connection */
 async function call(path, body) {
   try {

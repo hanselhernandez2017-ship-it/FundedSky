@@ -106,8 +106,8 @@ function cleanTiers(v, size, n) {
 function tiersOf(c) { let T = null; try { T = cleanTiers(c.tiers, sizeOf(c)); } catch (e) { T = null; } return (T || defTiers(sizeOf(c))).map((x, i) => ({ key: TIER_KEYS[i], name: TIER_NAMES[i], need: x.need, bonus: x.bonus })); }
 const tierIdx = (T, pnl) => { let k = 0; T.forEach((x, i) => { if (pnl >= x.need) k = i; }); return k; };
 
-// How ranking works, in the words traders read on the Competitions page (perps: FundedSky Trade, Classic rules)
-const RULES_TEXT = ['Every entrant trades a free competition account on FundedSky Trade with Classic plan rules: a daily loss limit and a static max loss, no profit target.',
+// How ranking works, in the words traders read on the Competitions page (perps: FundedSky X, Classic rules)
+const RULES_TEXT = ['Every entrant trades a free competition account on FundedSky X with Classic plan rules: a daily loss limit and a static max loss, no profit target.',
   'Traders are ranked by closed profit on their competition account, highest first. Open positions do not count until they are closed.',
   'When the competition ends, any open positions are closed at the mark price and that result counts in the final ranking.',
   'Hitting the daily loss limit or the max loss closes the account and ends the entry: the trader leaves the ranking.',
@@ -117,7 +117,7 @@ const RULES_TEXT = ['Every entrant trades a free competition account on FundedSk
 // The same, with the Classic limits of the competition's account size read from the catalog ("a 3% daily loss limit and a 6% static max loss")
 function rulesText(cat, c) {
   try { const p = planFor(cat, sizeOf(c), c && c.plan); const r = ((cat.planRules || {})[p.plan] || {})[p.size]; const e = r && r.eval; if (!e || !(e.dllPct > 0) || !(e.maxLossPct > 0)) return RULES_TEXT;
-    return [`Every entrant trades a free ${K(p.size)} competition account on FundedSky Trade with ${planWord(p.plan)} plan rules: a ${e.dllPct}% daily loss limit (${money0(e.dll)}) and a ${e.maxLossPct}% static max loss (${money0(e.maxLoss)}), no profit target.`].concat(RULES_TEXT.slice(1));
+    return [`Every entrant trades a free ${K(p.size)} competition account on FundedSky X with ${planWord(p.plan)} plan rules: a ${e.dllPct}% daily loss limit (${money0(e.dll)}) and a ${e.maxLossPct}% static max loss (${money0(e.maxLoss)}), no profit target.`].concat(RULES_TEXT.slice(1));
   } catch (e) { return RULES_TEXT; }
 }
 const money0 = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 0 });
@@ -134,7 +134,7 @@ const shapeAll = (v, C) => (Array.isArray(v) ? v : []).filter((c) => c && typeof
 async function list() { const C = await content.all(); return shapeAll(C.competitions, C); }
 
 // Check a list sent from the Back Office before it is saved: real names, dates, sizes and prizes, no duplicate ids.
-// A competition that has not ended must use a size the Classic plan sells on FundedSky Trade (5K to 200K today), and each account
+// A competition that has not ended must use a size the Classic plan sells on FundedSky X (5K to 200K today), and each account
 // prize must be a plan and size on sale: a retired size such as $150K is refused, never moved to another size. Ended competitions
 // are history and keep what they were saved with.
 // only (a Set of ids, optional): the competitions being created or edited. Another competition that no longer passes (an old one
@@ -157,7 +157,7 @@ async function validate(value, only) {
     if (prizes.length > 50) bad(`${n}: at most 50 prizes.`);
     const st = isLive(c) ? 'live' : isOver(c) ? 'ended' : 'upcoming'; const tiers = cleanTiers(c.tiers, sizeOf(c), n);
     if (st !== 'ended') {
-      const sizes = compSizes(cat, c.plan); if (!sizes.includes(sizeOf(c))) bad(`${n}: there is no ${K(sizeOf(c))} ${planWord(c.plan)} account on FundedSky Trade. Pick one of ${sizes.map(K).join(', ')}.`);
+      const sizes = compSizes(cat, c.plan); if (!sizes.includes(sizeOf(c))) bad(`${n}: there is no ${K(sizeOf(c))} ${planWord(c.plan)} account on FundedSky X. Pick one of ${sizes.map(K).join(', ')}.`);
       prizes.forEach((p, k) => { if (p.type !== 'funded' && p.type !== 'eval') return; const zs = compSizes(cat, p.plan); if (!zs.includes(p.size)) bad(`${n}, prize ${k + 1}: there is no ${K(p.size)} ${planWord(p.plan)} account on sale. Pick one of ${zs.map(K).join(', ') || 'the sizes on sale'}.`); });
     }
     const plan = c.plan && compSizes(cat, c.plan).length ? { plan: String(c.plan) } : {};
@@ -165,21 +165,21 @@ async function validate(value, only) {
   return value.map((c, i) => { try { return one(c, i); } catch (e) { if (only && c && typeof c === 'object' && !Array.isArray(c) && !only.has(String(c.id)) && e instanceof HttpError) return c; throw e; } });
 }
 
-// The plan a competition account or account prize is made on: an active, for-sale evaluation plan that trades on FundedSky Trade
+// The plan a competition account or account prize is made on: an active, for-sale evaluation plan that trades on FundedSky X
 // (the plan named, else Classic), at exactly the size asked for. A size that plan does not sell is refused: never moved to the
 // nearest size or to another plan (a $150K prize must not quietly become a $100K or a Pro account).
 const COMP_PLATFORM = 'FundedSky Trade';
-// A futures-era competition account replaced by a FundedSky Trade one (server/compsperps.js movePerps): kept for the record, never
+// A futures-era competition account replaced by a FundedSky X one (server/compsperps.js movePerps): kept for the record, never
 // ranked, never counted as the trader's entry
-const MOVED = 'Moved to FundedSky Trade';
+const MOVED = 'Moved to FundedSky X';
 const LIVE_ACCT = "NOT (a.phase='closed' AND a.breach_reason IS NOT DISTINCT FROM '" + MOVED + "')";
 // 1-Step plans only: competition accounts never pass, so a 2-Step plan is never a competition or prize plan (owner, Dec 21 2026)
 const compPlans = (cat) => cat.plans.filter((p) => p.kind !== 'funded' && p.id !== 'instant' && p.active !== false && p.forSale !== false && (p.platforms || []).includes(COMP_PLATFORM) && require('./catalog').stepsOf(p.id, cat) !== 2);
 const compPlan = (cat, planId) => { const E = compPlans(cat); return E.find((p) => p.id === (planId || COMP_PLAN)) || null; };
 const compSizes = (cat, planId) => { const p = compPlan(cat, planId); return p ? p.sizes.map((z) => z.size).sort((a, b) => a - b) : []; };
 function planFor(cat, size, planId) {
-  const p = compPlan(cat, planId); if (!p) bad(`The ${planWord(planId)} plan is not on sale on FundedSky Trade, so there is no account to open for this competition.`);
-  if (!p.sizes.some((z) => z.size === size)) bad(`There is no ${K(size)} ${planWord(p.id)} account on FundedSky Trade.`);
+  const p = compPlan(cat, planId); if (!p) bad(`The ${planWord(planId)} plan is not on sale on FundedSky X, so there is no account to open for this competition.`);
+  if (!p.sizes.some((z) => z.size === size)) bad(`There is no ${K(size)} ${planWord(p.id)} account on FundedSky X.`);
   return { plan: p.id, size, platform: COMP_PLATFORM };
 }
 
@@ -219,7 +219,7 @@ async function announceNew(C) {
   }
   return fresh.length;
 }
-// FundedSky Trade (perps) competition accounts follow their competition through the engine (server/perpsw.js), never by a write to
+// FundedSky X (perps) competition accounts follow their competition through the engine (server/perpsw.js), never by a write to
 // accounts: closed while the competition is not live or the trader is disqualified, open again (reinstated) when it is live and the
 // closure was ours. Runs after each change here and on every sync (automations), so a close refused for a stale price is tried again.
 // A competition being ended (end() below, ENDING) or past its end date is never opened again here, so a sync running while end()
@@ -247,7 +247,7 @@ async function openFor(c, userId, cat) {
     // comp: the account is a competition account from the start, so its trade account opens as kind 'comp' (bridge.openFor)
     const id = await core.createAccount(t, { userId, plan: p.plan, size: p.size, platform: p.platform, addons: [], comp: c.id });
     await t.q('UPDATE accounts SET comp=$2 WHERE id=$1', [id, c.id]);
-    await core.notify(t, userId, `${c.n} has started`, `Your free ${K(p.size)} ${planWord(p.plan)} competition account ${id} is ready on FundedSky Trade. Trade it to climb the leaderboard.`, 'competitions');
+    await core.notify(t, userId, `${c.n} has started`, `Your free ${K(p.size)} ${planWord(p.plan)} competition account ${id} is ready on FundedSky X. Trade it to climb the leaderboard.`, 'competitions');
     return id;
   });
 }
@@ -265,7 +265,7 @@ const settings = async (q) => Object.assign({ pubLb: true, showCtry: true, hideN
 //   1. ranked: traded and still in. Profit, highest first; the same profit shares a rank (1, 2, 2, 4). Inside a tie the trader
 //      who got there first (earlier last trade) comes first, then the earlier registration: that order decides prize places.
 //   2. unranked: entered but no trades yet (no rank).
-//      Trades: futures accounts count their trades rows; FundedSky Trade (perps) accounts count their fills from the trader's own
+//      Trades: futures accounts count their trades rows; FundedSky X (perps) accounts count their fills from the trader's own
 //      orders (trade_fills with an order: market, limit, TP/SL), never the closing fills of a breach or a staff close. The last trade
 //      time is the latest such fill. Profit is balance minus start: on perps the cash balance the bridge mirrors (realized P&L, fees
 //      and funding); end() closes every open perps position at its mark first, so the final ranking includes it.
@@ -370,7 +370,7 @@ async function start(id, actor) {
   return { started: made };
 }
 
-// FundedSky Trade competition accounts still open close at their marks through the engine (orders cancelled, positions closed,
+// FundedSky X competition accounts still open close at their marks through the engine (orders cancelled, positions closed,
 // reason 'Competition ended'), so their balance holds every gain and loss before the final ranking is taken. -> [{ account, error }]
 // for the ones that could not close (a market without a live price, a halted market).
 async function closeTrades(compId) {
@@ -380,7 +380,7 @@ async function closeTrades(compId) {
   return failed;
 }
 // End a competition in one step: accounts close, the ranking is taken once, winners are stored, and everyone is told.
-// FundedSky Trade accounts close at their marks first (closeTrades). If any cannot close yet, nothing ends: staff get the reason
+// FundedSky X accounts close at their marks first (closeTrades). If any cannot close yet, nothing ends: staff get the reason
 // (409), the schedule logs it, alerts the team and tries again on its next run, so prizes are never decided on a partial balance.
 async function end(id, actor) {
   { const c0 = (await list()).find((x) => x.id === id); const W0 = (await kvGet('store.competitions.winners')) || {};
@@ -389,7 +389,7 @@ async function end(id, actor) {
       try { failed = await closeTrades(id); } catch (e) { ENDING.delete(id); throw e; }
       if (failed.length) ENDING.delete(id);
       if (failed.length) {
-        const msg = `${failed.length === 1 ? 'A FundedSky Trade account' : failed.length + ' FundedSky Trade accounts'} in this competition could not be closed yet (${failed.slice(0, 3).map((x) => `${x.account}: ${x.error}`).join('; ')}), so the competition has not ended. Try again when prices are live.`;
+        const msg = `${failed.length === 1 ? 'A FundedSky X account' : failed.length + ' FundedSky X accounts'} in this competition could not be closed yet (${failed.slice(0, 3).map((x) => `${x.account}: ${x.error}`).join('; ')}), so the competition has not ended. Try again when prices are live.`;
         await core.audit(actor || null, 'competition.end_wait', id, { auto: !actor, failed });
         if (actor) bad(msg, 409);
         console.error('[comps] end ' + id + ': ' + msg);
@@ -400,7 +400,7 @@ async function end(id, actor) {
   const r = await locked(id, async (t) => { const L = await stored(t); const c = L.find((x) => x.id === id); if (!c) bad('Competition not found', 404);
     const W = (await kvGet('store.competitions.winners', t)) || {};
     if (isOver(c) && W[id]) return null;
-    // futures accounts close here; FundedSky Trade accounts were closed through the engine above (the bridge mirrors their phase)
+    // futures accounts close here; FundedSky X accounts were closed through the engine above (the bridge mirrors their phase)
     await t.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason='Competition ended' WHERE comp=$1 AND phase IN ('active','review') AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=accounts.id)", [id]);
     const B = await board(id, t); const winners = pickWinners(c, B); W[id] = winners; await kvPut('store.competitions.winners', W, t);
     const bonus = await payTiers(c, B, t); const TR = (await kvGet('store.competitions.tiers', t)) || {}; TR[id] = await tierResults(c, B, t); await kvPut('store.competitions.tiers', TR, t);
@@ -558,7 +558,7 @@ async function sendPrize(id, pos, actor) {
       await require('./payments').checkCaps(u.id, [{ plan: p.plan, size: p.size, qty: 1, kind: 'funded' }], cat, { staff: true, q: t });
       const acct = await core.createAccount(t, { userId: u.id, plan: p.plan, size: p.size, platform: p.platform, addons: [], fees: { price: 0, activation: 0, reset: 0 } });
       await t.q("UPDATE accounts SET phase='passed', steps=$2 WHERE id=$1", [acct, { passed: new Date().toISOString(), prize: id }]);
-      // FundedSky Trade (perps): the trade account opened with it (in this transaction) is passed too, so it never trades as an evaluation
+      // FundedSky X (perps): the trade account opened with it (in this transaction) is passed too, so it never trades as an evaluation
       { const ta = await PW.tradeOf(acct, t); if (ta) await PW.passIn(t, ta, null, { reason: 'Competition prize', prize: id, actor: actor || null }); }
       await core.notify(t, u.id, `Your ${x.prize} is ready`, `Your prize from ${c.n} is here. Sign the funded agreement on ${acct} and your funded account opens right away. There is no fee.`, 'account?acct=' + acct);
       sent.account = acct; agreeFor = acct;

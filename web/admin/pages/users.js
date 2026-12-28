@@ -519,7 +519,7 @@ function startUsers(root) {
     if (f.disputePause) badges.push('<span class="b err">Paused for a Payment Dispute</span>');
     if (f.staffClosed && ['breached', 'closed'].includes(a.phase)) badges.push('<span class="b err">Closed by Staff</span>');
     if (f.halted && v.status !== 'Paused Today') badges.push('<span class="b err">Daily Limit Hit Today</span>');
-    const meta = [`<span>${esc(a.planName || v.plan)} · ${F.K(a.size)}</span>`, `<span>${onPte(d) ? 'Trading Engine' : 'FundedSky Trade'}${tradeId(d) ? ' · <span class="mono">' + esc(tradeId(d)) + '</span>' : ''}</span>`, `<span>Owner <button class="lnk" data-act="acv" data-k="owner">${esc(o.name)}</button> <span class="mono">${esc(o.tid || '')}</span></span>`,
+    const meta = [`<span>${esc(a.planName || v.plan)} · ${F.K(a.size)}</span>`, `<span>${onPte(d) ? 'Trading Engine' : 'FundedSky X'}${tradeId(d) ? ' · <span class="mono">' + esc(tradeId(d)) + '</span>' : ''}</span>`, `<span>Owner <button class="lnk" data-act="acv" data-k="owner">${esc(o.name)}</button> <span class="mono">${esc(o.tid || '')}</span></span>`,
       `<span>Started ${dLab(F.isoET(d.at.created))}</span>`, d.attempt > 1 ? `<span>Attempt ${d.attempt}</span>` : '', v.order ? `<span>Order <span class="mono">${esc(v.order)}</span></span>` : '',
       ].filter(Boolean);
     const wait = d.waiting.map((p) => `<div class="ubn warn"><span><b>Waiting for a Second Person:</b> ${esc(p.desc)}. Asked by ${esc(p.by)}, ${esc(F.when(p.at))}.</span>${p.canApprove ? `<button class="pill sm" data-act="acv" data-k="approve" data-id="${esc(p.key)}">Approve</button>` : ''}${p.mine || F.can() ? `<button class="pill sm" data-act="acv" data-k="withdraw" data-id="${esc(p.key)}">${p.mine ? 'Withdraw' : 'Decline'}</button>` : ''}</div>`).join('');
@@ -534,8 +534,8 @@ function startUsers(root) {
       ${body(d)}`;
   }
 
-  // FundedSky Trade account: id (T<id>), status, equity, day start, leverage caps. Fields come from d.engine when the server sends it (see report); else derived from the account view or shown as Not Reported Yet.
-  // trades.hold_min and the FundedSky Trade round trips are whole minutes
+  // FundedSky X account: id (T<id>), status, equity, day start, leverage caps. Fields come from d.engine when the server sends it (see report); else derived from the account view or shown as Not Reported Yet.
+  // trades.hold_min and the FundedSky X round trips are whole minutes
   const holdTxt = (m) => (m >= 120 ? Math.round(m / 60) + ' Hr' : m + ' Min');
   const tradeId = (d) => (d.engine && d.engine.id != null ? 'T' + String(d.engine.id).replace(/^T/, '') : '');
   // On the Paper Trading Engine (server/perpsw.js engineView engine 'pte'): Close, Pause and Resume here go to the engine; its own controls are on the Trading Engine page
@@ -556,7 +556,7 @@ function startUsers(root) {
     // payout lock (trade_accounts.pay_lock): an open payout on this account; no new orders or leverage changes until it is final
     const lock = E.payLock && st === 'active' ? `<span class="b draft" title="Trading is paused while payout ${esc(E.payLock)} is open. It resumes when the payout is paid, denied or cancelled.">Payout Review</span>` : '';
     const pte = onPte(d);
-    return `<div class="card" id="avtrade"><div class="ch"><h3>${pte ? 'Trading Engine Account' : 'FundedSky Trade Account'}</h3><span class="b ${stc}">${st.charAt(0).toUpperCase() + st.slice(1)}</span>${lock}<div class="r">${pte ? `<a class="pill sm" href="${pteHref(d)}">Open in Trading Engine</a>` : `<a class="pill sm" href="${href}">Open in Trading Platform Board</a>`}</div></div>
+    return `<div class="card" id="avtrade"><div class="ch"><h3>${pte ? 'Trading Engine Account' : 'FundedSky X Account'}</h3><span class="b ${stc}">${st.charAt(0).toUpperCase() + st.slice(1)}</span>${lock}<div class="r">${pte ? `<a class="pill sm" href="${pteHref(d)}">Open in Trading Engine</a>` : `<a class="pill sm" href="${href}">Open in Trading Platform Board</a>`}</div></div>
       <div class="cb"><div class="kv"><div><span>Trade Account ID</span><b>${tradeId(d) ? `<span class="mono">${esc(tradeId(d))}</span>` : NR}</b></div><div><span>Status</span><b>${st.charAt(0).toUpperCase() + st.slice(1)}${reason ? ` <small class="hint">${esc(reason)}</small>` : ''}${E.payLock ? ` <small class="hint" style="display:block">Trading paused for payout <span class="mono">${esc(E.payLock)}</span>: cancels and closing only until it is paid, denied or cancelled</small>` : ''}</b></div><div><span>Equity</span><b>${num(E.equity)}</b></div><div><span>Day Start Equity</span><b>${num(E.dayStartEquity)}</b>${E.dayStartEquity == null ? '' : '<small class="hint" style="display:block">Higher of balance and equity at 00:00 UTC</small>'}</div></div>
       <div class="sec"><h4>Leverage Caps</h4><div class="tiles t6 avlev" style="margin:0">${caps.map(([k, x]) => `<div class="tile"><span>${esc(k)}</span><b style="font-size:20px">${esc(x)}</b></div>`).join('')}</div></div></div></div>`;
   }
@@ -567,12 +567,12 @@ function startUsers(root) {
   const acvOvSub = (d, k) => (d.rules && d.rules.ovr && d.rules.ovr[k] != null ? ` · plan ${esc(ruleTxt(k, d.rules.plan[k]))}` : '');
   function acvOverview(d) {
     const v = d.view, a = d.row; const q = v.quote || null; const ev = a.kind === 'evaluation'; const open = !['breached', 'closed'].includes(a.phase);
-    // FundedSky Trade: room and loss left from equity (open positions count), the trader's own numbers (trader.js perpsOverlay); unk: an
+    // FundedSky X: room and loss left from equity (open positions count), the trader's own numbers (trader.js perpsOverlay); unk: an
     // engine account whose positions could not be read, so no room or loss left is shown (the balance would overstate them)
     const PV = v.perps || null; const unk = !!(PV && PV.unknown); const NL = 'Not Live';
     const room = PV && PV.left && PV.left.max != null ? PV.left.max + (v.held || 0) : v.bal + (v.held || 0) - v.floor; const profit = v.bal - v.start; const goal = v.target - v.start;
     const roomPct = v.ddAmt ? room / v.ddAmt * 100 : 0; const roomCls = roomPct < 35 ? 'no' : roomPct < 80 ? 'wa' : 'ok';
-    // FundedSky Trade: equity on live prices from the engine (open positions), else the balance is the equity
+    // FundedSky X: equity on live prices from the engine (open positions), else the balance is the equity
     const EN = d.engine; const eqSub = unk || (EN && EN.stale && EN.positions == null) ? 'Equity not live right now: the trading platform could not be read' : EN && EN.positions ? (EN.equity == null ? `${pl(EN.positions, 'open position')}, equity not live right now` : `Equity ${usd(EN.equity)} with ${pl(EN.positions, 'open position')}`) : 'Equity the same: no open positions';
     const tiles = [['Balance', usd(v.bal), v.held ? `Plus ${usd(v.held)} held for a payout` : eqSub, ''],
       ["Today's P&L", sgn(v.today), `${pl(d.tradesToday, 'trade')} today`, pnlc(v.today)],
@@ -660,7 +660,7 @@ function startUsers(root) {
   }
   function acvHistory(d) {
     const v = d.view, a = d.row; const staff = d.log.filter((l) => l.by !== 'System' && l.role !== 'trader');
-    const ev = [['Account Opened', `${esc(v.plan)} ${F.K(a.size)} on ${onPte(d) ? 'the Trading Engine' : 'FundedSky Trade'}${v.order ? ' · order ' + esc(v.order) : ''}`, d.at.created]];
+    const ev = [['Account Opened', `${esc(v.plan)} ${F.K(a.size)} on ${onPte(d) ? 'the Trading Engine' : 'FundedSky X'}${v.order ? ' · order ' + esc(v.order) : ''}`, d.at.created]];
     if (d.at.passed) ev.push(['Passed', 'Met every evaluation rule', d.at.passed]); if (d.at.funded) ev.push(['Funded', '', d.at.funded]);
     if (d.at.reset) ev.push([`Reset, Attempt ${d.attempt} Started`, '', d.at.reset]); if (d.at.breached) ev.push(['Breached', esc(v.breach || ''), d.at.breached]); if (d.at.closed) ev.push(['Closed', '', d.at.closed]);
     d.told.forEach((n) => ev.push(['Trader Told: ' + esc(n.title), esc(n.body), n.at, 'tell']));
@@ -684,7 +684,7 @@ function startUsers(root) {
     { k: 'add', n: 'Add Balance', d: 'Credit money to the balance, for example after an error on our side.', role: ['risk'], who: 'risk staff', verb: 'add balance', kind: 'adjust', off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is closed. Reinstate it first.' : '') },
     { k: 'remove', n: 'Remove Balance', d: 'Take money off the balance, for example to undo a mistaken credit.', role: ['risk'], who: 'risk staff', verb: 'remove balance', kind: 'adjust', dng: true, off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is closed. Reinstate it first.' : '') },
     { k: 'close', n: 'Close Account (Breach)', d: 'Stop the account for good, for a rule break found in review.', role: ['risk'], who: 'risk staff', verb: 'close accounts', kind: 'close', dng: true, off: (d) => (['breached', 'closed'].includes(d.row.phase) ? 'The account is already closed.' : '') },
-    { k: 'reinstate', n: 'Reinstate', d: 'Reopen a breached account at its balance from the start of the day it closed.', role: ['risk'], who: 'risk staff', verb: 'reinstate accounts', kind: 'reinstate', off: (d) => (onPte(d) ? PTE_OFF.reinstate : tradeId(d) ? (['breached', 'closed'].includes((d.engine || {}).status) ? '' : 'Only a closed or breached FundedSky Trade account can be reinstated.') : d.row.phase !== 'breached' ? (d.row.phase === 'closed' ? 'Closed accounts (passed to funded, or closed with a ban) cannot be reinstated here.' : 'Only a breached account can be reinstated.') : '') },
+    { k: 'reinstate', n: 'Reinstate', d: 'Reopen a breached account at its balance from the start of the day it closed.', role: ['risk'], who: 'risk staff', verb: 'reinstate accounts', kind: 'reinstate', off: (d) => (onPte(d) ? PTE_OFF.reinstate : tradeId(d) ? (['breached', 'closed'].includes((d.engine || {}).status) ? '' : 'Only a closed or breached FundedSky X account can be reinstated.') : d.row.phase !== 'breached' ? (d.row.phase === 'closed' ? 'Closed accounts (passed to funded, or closed with a ban) cannot be reinstated here.' : 'Only a breached account can be reinstated.') : '') },
     // The same checks as the server (open phases only); payouts are only mentioned on funded accounts
     { k: 'pause', n: 'Pause New Trades', d: (d) => (d.row.kind === 'evaluation' ? 'The trader cannot open new trades on this account.' : 'The trader cannot open new trades on this account; payouts on it pause too.'), role: ['risk'], who: 'risk staff', verb: 'pause accounts', off: (d) => (d.flags.paused ? '' : !['active', 'review', 'passed'].includes(d.row.phase) ? 'Only an open account can be paused.' : ''), swap: (d) => d.flags.paused },
     { k: 'resume', n: 'Resume Trading', d: (d) => (d.row.kind === 'evaluation' ? 'New trades are allowed again.' : 'New trades and payouts are allowed again.'), role: ['risk'], who: 'risk staff', verb: 'resume accounts', hidden: (d) => !d.flags.paused, off: (d) => (!['active', 'review', 'passed'].includes(d.row.phase) ? 'Only an open account can be resumed.' : '') },
@@ -694,7 +694,7 @@ function startUsers(root) {
     { k: 'advance', n: 'Advance Phase', d: 'Pass this evaluation now, as if it had met every rule at the end of a day. The funded account follows the usual agreement. On Phase 1 of a 2-Step plan, passing opens Phase 2 automatically instead.', role: ['risk'], who: 'risk staff', verb: 'advance accounts', kind: 'advance',
       off: (d) => { const a = d.row; if (onPte(d)) return PTE_OFF.advance; if (a.comp) return 'Competition accounts are ranked on their leaderboard and never pass.'; if (a.kind !== 'evaluation') return 'Funded accounts have no next phase.'; if (a.twoStep && a.stage === 'Phase 1' && (a.phase === 'passed' || (a.steps && a.steps.passed))) return 'This Phase 1 has already passed. Phase 2 opens on its own; there is nothing to advance.'; if (a.phase === 'passed') return 'Already passed. The funded account is created when the trader signs the agreement (and pays the activation fee, if the plan has one).'; if (a.phase === 'breached') return 'The account is breached. Reinstate it first if the breach was a mistake.'; if (a.phase !== 'active') return 'The account is closed.'; if (d.flags.paused) return 'Resume the account before advancing it.'; if (d.flags.disputePause) return 'A payment dispute on this trader\'s order is open. Wait for it to close before advancing the account.'; return ''; } },
     { k: 'rules', n: 'Per-Account Rules', d: 'Change this account\'s own limits (daily loss, max loss, target and more) without changing its plan.', role: ['risk'], who: 'risk staff', verb: 'change account rules', kind: 'rules',
-      off: (d) => (tradeId(d) ? 'Not available for FundedSky Trade accounts yet: the trading engine applies their rules. Adjust the balance, or pause or close the account instead.' : !['active', 'review'].includes(d.row.phase) ? (d.row.phase === 'passed' ? 'This evaluation has passed: its rules no longer apply.' : 'The account is closed. Reinstate it first.') : '') },
+      off: (d) => (tradeId(d) ? 'Not available for FundedSky X accounts yet: the trading engine applies their rules. Adjust the balance, or pause or close the account instead.' : !['active', 'review'].includes(d.row.phase) ? (d.row.phase === 'passed' ? 'This evaluation has passed: its rules no longer apply.' : 'The account is closed. Reinstate it first.') : '') },
     { k: 'clear', n: 'Clear Overrides', d: 'Put every rule back to the plan\'s value.', role: ['risk'], who: 'risk staff', verb: 'change account rules', kind: 'rules', dng: true, hidden: (d) => !(d.rules && d.rules.ovr),
       off: (d) => (!['active', 'review'].includes(d.row.phase) ? 'The account is closed. Its overrides no longer matter.' : '') }
   ];

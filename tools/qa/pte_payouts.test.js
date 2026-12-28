@@ -381,7 +381,7 @@ T2('engine fs accounts: unchanged path (no pte_payouts row, sendGate empty)', as
   const r = await core.requestPayout(A.uid, A.id, 100, A.method);
   assert.equal(await ppOf(r.code), null);
   assert.equal(await PP.sendGate(null, await payOf(r.code)), '');
-  const ta = await taRow(A.tid); assert.equal(ta.pay_lock, r.code); assert.ok(Number(ta.balance) < 50900, 'the FundedSky Trade hold took the gross');
+  const ta = await taRow(A.tid); assert.equal(ta.pay_lock, r.code); assert.ok(Number(ta.balance) < 50900, 'the FundedSky X hold took the gross');
 });
 
 // ---------- Max Loss Room while an engine payout is open (trader.acctView held / onHold, bridge.heldOf) ----------

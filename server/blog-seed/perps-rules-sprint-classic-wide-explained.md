@@ -3,13 +3,13 @@ title: "Starter, Classic or Pro: The FundedSky Perps Rules Explained"
 slug: perps-rules-sprint-classic-wide-explained
 era: perps
 category: Prop Firm Basics
-summary: "The Starter, Classic and Pro evaluations on FundedSky Trade: profit target, daily loss limit and max loss. Here is what each plan allows and how to pick one."
+summary: "The Starter, Classic and Pro evaluations on FundedSky X: profit target, daily loss limit and max loss. Here is what each plan allows and how to pick one."
 featured: false
 seo_title: "FundedSky Perps Rules: Starter, Classic and Pro"
-seo_description: "The profit target, daily loss and max loss of the Starter, Classic and Pro evaluations on FundedSky Trade, plus what is not in the rules."
+seo_description: "The profit target, daily loss and max loss of the Starter, Classic and Pro evaluations on FundedSky X, plus what is not in the rules."
 ---
 
-FundedSky evaluations are simulated perpetual futures accounts on FundedSky Trade, priced from Hyperliquid market data. There are three plans, each sold as a 1-Step or 2-Step evaluation. The numbers below are the 1-Step numbers. Every plan has the same shape: a profit target, a daily loss limit and a max loss limit, all set as a percentage of the starting balance. Your own dashboard always shows the exact numbers for your account.
+FundedSky evaluations are simulated perpetual futures accounts on FundedSky X, priced from Hyperliquid market data. There are three plans, each sold as a 1-Step or 2-Step evaluation. The numbers below are the 1-Step numbers. Every plan has the same shape: a profit target, a daily loss limit and a max loss limit, all set as a percentage of the starting balance. Your own dashboard always shows the exact numbers for your account.
 
 ## The Three Plans
 
@@ -28,7 +28,7 @@ Example, a 50K account: Starter targets $4,500 with a $1,500 daily loss and a $2
 - **There is no minimum number of trading days.**
 - **There is no activation fee** when you pass, and there are no resets to buy.
 - **You pass when you are flat and at the target.** If you are at the target with a position still open, close it first.
-- **Weekends are trading days.** Crypto markets do not close, and neither does FundedSky Trade.
+- **Weekends are trading days.** Crypto markets do not close, and neither does FundedSky X.
 
 ## Choosing a Plan
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Payout lock (owner, Dec 22 2026): "When a trader requests a payout, the account is blocked: no more trading until the review is
-// completed." A request on a funded FundedSky Trade account needs no open positions (payquote), cancels its waiting orders and sets
+// completed." A request on a funded FundedSky X account needs no open positions (payquote), cancels its waiting orders and sets
 // trade_accounts.pay_lock (bridge.payLockSync, inside core.payRun). While it is set: new orders and leverage changes are refused
 // (engine.gateIn, api.gate), cancels work, rule checks and the day roll never breach the flat account. It clears when the payout is
 // paid, denied or cancelled; approved, failed and a Rise send that is held (core.RISE_HELD) keep it.

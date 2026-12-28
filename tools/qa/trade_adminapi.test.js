@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for the FundedSky Trade back-office controls (server/trade/adminapi.js): who may read and change them, the kv shapes the
+// Tests for the FundedSky X back-office controls (server/trade/adminapi.js): who may read and change them, the kv shapes the
 // engine reads (trade.markets fractions and statuses, trade.halt), the audit rows, and the account tools' engine checks.
 // The routes run in this process on a small express app with a fake feed and engine; kv, audit and trade_accounts are the local
 // database's. kv trade.markets and trade.halt are saved first and put back at the end; the users, accounts and audit rows the

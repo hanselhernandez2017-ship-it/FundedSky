@@ -1,4 +1,4 @@
-/* FundedSky Trade v2: the shared boot. Builds the store, theme and router around the engine it is given, merges every area's
+/* FundedSky X v2: the shared boot. Builds the store, theme and router around the engine it is given, merges every area's
    MOUNTS and mounts the shell. Used by main.js (preview: mock engine and demo states) and main-live.js (the live platform).
    Nothing here may import the mock or the demo states: the live build (scripts/build-trade2.js) refuses them. */
 
@@ -19,6 +19,24 @@ import { MOUNTS as tablesMounts } from './tables/index.js';
 import { MOUNTS as marketsMounts } from './markets/index.js';
 import * as marketsArea from './markets/index.js';
 import { MOUNTS as accountsMounts } from './accounts/index.js';
+
+/* the browser tab: "BTC-USD 92,430 · FundedSky X", following the chosen market's last price */
+function tabTitle(ctx) {
+  let unsub = () => {};
+  const watch = () => {
+    unsub();
+    const m = ctx.market();
+    if (!m) return;
+    unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
+      if (!t || !Number.isFinite(t.last)) return;
+      const shown = t.last >= 1000 ? fmt.num(t.last, 0) : fmt.price(t.last, m);
+      const title = fmt.pairName(m.id) + ' ' + shown + ' \u00b7 FundedSky X';
+      if (document.title !== title) document.title = title;
+    });
+  };
+  watch();
+  ctx.store.watch(['market', 'feed'], watch);
+}
 
 async function start(setup) {
   const q = new URLSearchParams(location.search);
@@ -121,6 +139,7 @@ async function start(setup) {
   engine.subscribe('status', {}, (st) => store.set({ conn: st }));
 
   await engine.connect();
+  tabTitle(ctx);
   const layout = q.get('layout');
   if (document.fonts && document.fonts.ready) await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 1500))]);
   mountShell(document.getElementById('t2'), ctx, { forceLayout: layout === 'phone' || layout === 'desktop' ? layout : null, demo });
@@ -128,7 +147,7 @@ async function start(setup) {
   if (l) l.remove();
 }
 
-export function boot(setup, errorHtml = 'FundedSky Trade could not start. <a href="">Try Again</a>') {
+export function boot(setup, errorHtml = 'FundedSky X could not start. <a href="">Try Again</a>') {
   start(setup).catch((e) => {
     console.error(e);
     const l = document.getElementById('t2load');

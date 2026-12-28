@@ -3,7 +3,7 @@ html.t2-locked,html.t2-locked body{overflow:hidden}
 #t2{min-height:100%}
 .logo{display:inline-flex;align-items:center;line-height:1;gap:6px;font-size:19px;font-weight:700;letter-spacing:-.045em;color:var(--tx);text-decoration:none;white-space:nowrap}
 .logo:hover{text-decoration:none}
-.logo i{font-style:normal;font-size:1em;font-weight:650;letter-spacing:-.03em;padding:.02em .31em .34em .25em;border-radius:.26em;background:#7CC4FF;color:#08080A;line-height:.86;margin-left:-.07em;position:relative;top:.09em}
+.logo i{font-style:normal;font-size:1em;font-weight:650;letter-spacing:0;padding:.25em .3em .11em;border-radius:.26em;background:#7CC4FF;color:#08080A;line-height:.86;margin-left:-.07em;position:relative;top:.042em}
 .t2-ib{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:6px;color:var(--t2);flex:0 0 auto}
 .t2-ib:hover{background:var(--p3);text-decoration:none}
 .t2-av{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:var(--p3);color:var(--t2);font-size:11.5px;font-weight:650;flex:0 0 auto}
@@ -132,6 +132,12 @@ html[data-theme=light] .t2-phd,html[data-theme=light] .t2-phead{background:var(-
 /* phone: the account bar is the header's first line; a phone turned sideways keeps the one-line header with the chip */
 .t2-abar{flex:0 0 auto;width:calc(100% + 20px + var(--sal) + var(--sar));margin:0 calc(-4px - var(--sar)) 0 calc(-16px - var(--sal));padding:0 var(--sar) 0 var(--sal);border-bottom:1px solid var(--ln2)}
 @media (max-width:359px){.t2-abar{width:calc(100% + 16px + var(--sal) + var(--sar));margin-left:calc(-12px - var(--sal))}}
+/* the bar starts with the 28px FundedSky X icon */
+.t2-abar{display:flex;align-items:center}
+.t2-abar::before{content:"X";content:"X" / "";flex:0 0 auto;display:grid;place-items:center;width:28px;height:28px;margin-left:var(--gutter);border-radius:22.5%;background:#7CC4FF;color:#08080A;font-size:17px;font-weight:700;line-height:1}
+.t2-abar>*{flex:1 1 0;min-width:0}
+.t2-abar>.ac-bar2{padding-left:var(--sp-8)}
+@media (max-width:359px){.t2-abar>.ac-bar2>.fs-szb{display:none!important}}
 .t2-mini{display:none;flex-direction:column;align-items:flex-end;line-height:1.25;white-space:nowrap;margin-right:4px}
 .t2-mini b{font-size:14px;font-weight:600}
 .t2-mini i{font-style:normal;font-size:11px}

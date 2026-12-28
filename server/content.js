@@ -75,7 +75,7 @@ async function checkRewards(list) {
       const ps = pd.sizes.map((s) => Number(s.size)).sort((a, b) => a - b); if (!ps.includes(v)) bad(`${at}: pick an account size the ${pd.short || pid} plan sells (${ps.map((z) => '$' + z / 1000 + 'K').join(', ')}).`); }
     // perps (Dec 2026): funded accounts pay 80% or 90%, so a split reward never goes above 90%, and there are no resets to give
     if (type === 'split' && !(Number.isInteger(v) && v >= 50 && v <= SPLIT_MAX)) bad(`${at}: the payout split must be a whole number from 50 to ${SPLIT_MAX} percent.`);
-    if (type === 'free_reset' && perpsCat) bad(`${at}: FundedSky Trade accounts cannot be reset. Pick another kind of reward.`);
+    if (type === 'free_reset' && perpsCat) bad(`${at}: FundedSky X accounts cannot be reset. Pick another kind of reward.`);
     // a discount needs its dollar cap and a split boost its credits per account size, each above the floors (server/rewardprice.js)
     if (type === 'split' && (!r.bySize || typeof r.bySize !== 'object' || Array.isArray(r.bySize))) bad(`${at}: set the credits for each funded account size.`);
     return { r, at, type, v };

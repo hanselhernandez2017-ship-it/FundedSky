@@ -35,7 +35,7 @@ const dayOpen = async (c, cat, a, day) => {
   return { floor: round2(Number(a.start_bal) - R.rulesFor(cat, a).maxLoss), peak: Number(a.start_bal), from: 'start' };
 };
 const voidTxt = (n) => (n ? ` The ${n === 1 ? 'trade' : n + ' trades'} from that day no longer ${n === 1 ? 'counts' : 'count'} toward your balance or stats.` : '');
-// FundedSky Trade (perps) accounts are reinstated by the engine instead (it refuses when the account would break a rule again at
+// FundedSky X (perps) accounts are reinstated by the engine instead (it refuses when the account would break a rule again at
 // once; staff adjust the balance first), never by writing the balance here.
 // A perps account without its trading account is refused (PW.needTrade), never reinstated by the futures writer.
 const reinstate = async (id, actor) => (await PW.tradeOf(id) ? PW.reinstate(id, { actor, reason: 'Reinstated after review' }).then((r) => ({ voided: 0, day: null, restored: 0, status: r.status, perps: true }))
@@ -302,8 +302,8 @@ function router(h) {
     if (req.query.stage === 'p1' || req.query.stage === 'p2') { const c2 = await core.catalog(); const two = (c2.plans || []).filter((x) => x && catalogMod.stepsOf(x.id, c2) === 2).map((x) => x.id);
       if (req.query.stage === 'p2') w.push("a.kind='evaluation' AND a.stage=2"); else { p.push(two); w.push(`a.kind='evaluation' AND COALESCE(a.stage,1)=1 AND a.plan = ANY($${p.length}::text[])`); } }
     if (req.query.comp === 'no') w.push('a.comp IS NULL');
-    // era=futures (Trading Platforms > Futures Platforms, Read Only): accounts sold before FundedSky Trade only, with no trade account
-    // and another platform; era=trade: the FundedSky Trade ones
+    // era=futures (Trading Platforms > Futures Platforms, Read Only): accounts sold before FundedSky X only, with no trade account
+    // and another platform; era=trade: the FundedSky X ones
     const TA = `EXISTS (SELECT 1 FROM trade_accounts t WHERE t.fs_account=a.id)`;
     if (req.query.era === 'futures') { p.push(require('./trade/bridge').PLATFORM); w.push(`NOT ${TA} AND a.platform IS DISTINCT FROM $${p.length}`); }
     else if (req.query.era === 'trade') { p.push(require('./trade/bridge').PLATFORM); w.push(`(${TA} OR a.platform = $${p.length})`); }
@@ -533,7 +533,7 @@ function router(h) {
     // Trades that do not count (undone by a reinstatement, or arrived after the account stopped trading): kept for audit only
     const voided = await db.all('SELECT reason, phase, count(*)::int n, COALESCE(sum(pnl),0)::float pnl, min(day)::text first, max(day)::text last FROM trades_void WHERE account_id=$1 GROUP BY reason, phase ORDER BY reason, phase', [id]);
     const ordById = Object.fromEntries(orders.map((o) => [o.id, o])); await require('./trade/bridge').preload(a);
-    // FundedSky Trade: the trade account, our engine's positions and an engine (PTE) account's live equity, so the perps overlay gives
+    // FundedSky X: the trade account, our engine's positions and an engine (PTE) account's live equity, so the perps overlay gives
     // staff the same equity, loss used today and room as the trader's dashboard
     const tas = {}; const tpos = {}; const ta0 = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
     if (ta0) { tas[id] = ta0; tpos[ta0.id] = await db.all('SELECT * FROM trade_positions WHERE acct_id=$1', [ta0.id]); }
@@ -551,7 +551,7 @@ function router(h) {
     const rules = { keys: ruleKeys(rPlan), plan: ruleVals(rPlan), now: ruleVals(rNow), ovr: (rNow.ovr && a.ovr && a.ovr.v) || null, dllMode: rNow.dllMode, ddType: rNow.ddType, scaling: !!rNow.scaling, idle: rNow.inactivity || 0, idlePlan: R.rulesFor(cat, Object.assign({}, a, { perks: {}, ovr: null })).inactivity || 0, ext: { used: staffExt(a), cap: EXT_CAP, left: Math.max(0, EXT_CAP - staffExt(a)) } };
     const att = {}; oldDays.forEach((d) => { (att[d.attempt] = att[d.attempt] || { attempt: d.attempt, days: [] }).days.push({ day: d.day, pnl: d.pnl, n: d.n_trades, eod: d.eod_balance, floor: d.floor }); });
     oldTr.forEach((t) => { Object.assign(att[t.attempt] = att[t.attempt] || { attempt: t.attempt, days: [] }, { trades: t.n, tradePnl: t.pnl, first: t.first, last: t.last }); });
-    // FundedSky Trade (perps): the trade account as the engine holds it (null for a futures account)
+    // FundedSky X (perps): the trade account as the engine holds it (null for a futures account)
     const engine = await PW.engineView(id);
     // its trades are fills on the trade account (UTC days), not trades rows: trades today, days with a trade (Days Traded) and the
     // trades of each day for the Days list
@@ -575,7 +575,7 @@ function router(h) {
   // from / to: trade dates (YYYY-MM-DD, Eastern), sym: one market.
   r.get('/accounts/:id/trades', h(async (req) => { need(req.user, 'support', 'risk', 'finance'); const { per, page, off } = pageOf(req);
     const id = clean(req.params.id, 40); const a = await db.one('SELECT reset_count FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
-    // FundedSky Trade (perps): its fills from trade_fills, in the same row shape (day and from/to are UTC dates; P&L is the fill's
+    // FundedSky X (perps): its fills from trade_fills, in the same row shape (day and from/to are UTC dates; P&L is the fill's
     // realized P&L less its fee; hold and tag do not apply)
     { const ta = await PW.tradeOf(id); if (ta) return perpsFills(ta, req, per, page, off); }
     const cur = (a.reset_count || 0) + 1; const want = parseInt(req.query.attempt, 10); const old = Number.isInteger(want) && want >= 1 && want < cur; const T = old ? 'trades_reset' : 'trades';
@@ -610,7 +610,7 @@ function router(h) {
     const p = (await pendingAll())['adjust:' + id]; if (p && p.by !== req.user.id && Number(p.payload.amount) !== amt) bad(`Another adjustment of $${p.payload.amount} is waiting for this account. Approve or decline it first.`);
     const w = await secondPerson(req, 'adjust', id, { amount: amt, reason: why }, `Adjust ${id} by ${amt < 0 ? '-' : ''}$${Math.abs(amt).toLocaleString('en-US')}: ${why}`); if (w) return w;
     const by = req.approvedFrom ? req.approvedFrom.payload : { reason: why };
-    // FundedSky Trade (perps): through the engine, once per request (key), and the day's starting equity moves with it, so a staff
+    // FundedSky X (perps): through the engine, once per request (key), and the day's starting equity moves with it, so a staff
     // correction is not counted as a day's trading gain or loss. Futures accounts: as before.
     let nb, eng = null;
     // Paper Trading Engine account: a balance adjustment on the engine (server/pte/adjust.js, id fs-adj-<audit id>, sent once,
@@ -655,7 +655,7 @@ function router(h) {
     const cat = await core.catalog(); const no = advanceWhy(a, cat); if (no) { await dropStale(req, 'advance:' + id, no); bad(no); }
     if (((await PW.tradeOf(id)) || {}).engine === 'pte') { await dropStale(req, 'advance:' + id, PTE_NO.advance); bad(PTE_NO.advance, 409); }
     const w = await secondPerson(req, 'advance', id, { reason: why }, `Advance ${id} to Passed: ${why}`); if (w) return w;
-    // FundedSky Trade (perps): the pass is made in the engine's transaction (perpsw.advance: trade account passed, outbox 'passed',
+    // FundedSky X (perps): the pass is made in the engine's transaction (perpsw.advance: trade account passed, outbox 'passed',
     // phase by the bridge's mirror); the outbox runs the after-pass steps once. Never a direct phase write here.
     { const ta = await PW.tradeOf(id); if (!ta && await PW.isPerps(a, cat)) await PW.needTrade(id, null, 'it cannot be advanced');
       if (ta) { const out = await PW.advance(id, { reason: 'Passed by FundedSky', actor: req.user.id });
@@ -734,9 +734,9 @@ function router(h) {
   r.post('/accounts/:id/rules', h(async (req) => { need(req.user, 'risk'); const id = clean(req.params.id, 40); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!a) bad('Account not found', 404);
     const why = clean(req.body.reason, 200); if (!why) bad('Add a reason.');
     const cat = await core.catalog();
-    // FundedSky Trade (perps): the engine judges its own rules snapshot (trade_accounts.rules), which accounts.ovr never reaches, so a
+    // FundedSky X (perps): the engine judges its own rules snapshot (trade_accounts.rules), which accounts.ovr never reaches, so a
     // change saved here would show the trader rules the engine does not apply. Refused until the board edits the snapshot (engine.setRules).
-    if (await PW.isPerps(a, cat)) { const m = 'Per-Account Rules are not available for FundedSky Trade accounts yet: their rules are applied by the trading engine. Adjust the balance or close the account instead.'; await dropStale(req, 'rules:' + id, m); bad(m, 409); }
+    if (await PW.isPerps(a, cat)) { const m = 'Per-Account Rules are not available for FundedSky X accounts yet: their rules are applied by the trading engine. Adjust the balance or close the account instead.'; await dropStale(req, 'rules:' + id, m); bad(m, 409); }
     const pl = rulesPlan(cat, a, req.body || {}); const pv = ruleVals(pl.plain);
     const clear = !pl.next && (req.body.clear === true || req.body.clear === 'true');
     const p = (await pendingAll())['rules:' + id];
@@ -756,7 +756,7 @@ function router(h) {
   r.get('/accounts/:id/fund', h(async (req) => { need(req.user, 'risk'); const a = await db.one('SELECT * FROM accounts WHERE id=$1', [clean(req.params.id, 40)]); if (!a) bad('Account not found', 404);
     if (core.isPhase1(await core.catalog(), a)) return { refused: 'This is Phase 1 of a 2-Step evaluation. It cannot be funded: passing it opens Phase 2 automatically, and the funded account comes after Phase 2 passes.', account: a.id };
     const st = await core.fundState(db, a); return { account: st.account, phase: st.phase, fee: st.fee, signed: st.signed, paid: st.paid, need: st.need, opens: st.opens }; }));
-  // FundedSky Trade (perps) accounts: Close, Reinstate, Pause and Resume go through the engine (server/perpsw.js), which writes the
+  // FundedSky X (perps) accounts: Close, Reinstate, Pause and Resume go through the engine (server/perpsw.js), which writes the
   // trade_events outbox; the bridge mirrors the status into accounts and tells the trader (email and bell) from there, once.
   // Paper Trading Engine accounts (trade_accounts.engine 'pte'): Close, Pause and Resume go to the engine through PW (server/pte/control.js);
   // Reinstate, End Review and Advance Phase have no engine command, so they are refused here before any approval is queued
@@ -765,7 +765,7 @@ function router(h) {
     const id = a.id; const why = clean(req.body.reason, 200); let out = null;
     if (ta.engine === 'pte' && PTE_NO[act]) { need(req.user, 'risk'); await dropStale(req, act + ':' + id, PTE_NO[act]); bad(PTE_NO[act], 409); }
     const fromApproval = () => { if (req.approvedFrom && req.approvedFrom.payload && req.approvedFrom.payload.reason && !req.body.reason) req.body.reason = req.approvedFrom.payload.reason; };
-    if (act === 'fastforward') bad('Fast Forward only works on simulated futures accounts. FundedSky Trade accounts trade on live prices.');
+    if (act === 'fastforward') bad('Fast Forward only works on simulated futures accounts. FundedSky X accounts trade on live prices.');
     if (act === 'breach') { need(req.user, 'risk'); if (['breached', 'closed'].includes(ta.status)) { await dropStale(req, 'close:' + id, 'The account was already closed.'); bad('This account is already closed.'); }
       const w = await secondPerson(req, 'close', id, { reason: why }, `Close ${id}`); if (w) return w; fromApproval();
       // the trader is told the engine's reason (bell and acctclosed email from the outbox): never the staff reason, which stays in the audit log
@@ -1049,7 +1049,7 @@ function router(h) {
   // Trading Engine (PTE) page and per-account engine tools: /api/admin/pte/* (roles and audit in server/pte/adminapi.js)
   require('./pte/adminapi')(r, h, { need, needBoard });
   r.post('/risk/scan', h(async (req) => { need(req.user, 'risk'); const out = await db.job(() => require('./riskscan').scan()); await core.audit(req.user.id, 'risk.scan', '', {}); return out; }));
-  // Risk Trade Search / Today's Trades. FundedSky Trade fills (trade_fills, UTC days) for perps accounts, plus futures `trades` rows only for
+  // Risk Trade Search / Today's Trades. FundedSky X fills (trade_fills, UTC days) for perps accounts, plus futures `trades` rows only for
   // accounts without a trade account. Filters: days (default 1 = since 00:00 UTC today), from/to (UTC dates), account, user, instrument (BTC, TSLA or the
   // full id), size (account size), minQty/maxQty. Paginated: limit (default and max 3000), offset. Newest first.
   r.get('/risk/trades', h(async (req) => { needBoard(req.user, 'risk'); const Q = req.query; const num = (x) => (x === undefined || x === '' || !Number.isFinite(+x) ? null : +x); const dre = /^\d{4}-\d{2}-\d{2}$/;
@@ -1221,7 +1221,7 @@ function router(h) {
     const cur = await core.catalog(true);
     if (Number(c.version) !== (cur.version || 1) + 1) bad(`The catalog was published as v${cur.version} after this page was opened, so this would overwrite those changes. Reload the page to get v${cur.version}; your draft is kept.`, 409);
     for (const p of c.plans) for (const s of p.sizes) if (!(s.price > 0)) bad(`Every size needs a price (${p.name}).`);
-    // FundedSky Trade (perps) rule sets and per-trader caps: the Catalog page's own ranges, checked again here
+    // FundedSky X (perps) rule sets and per-trader caps: the Catalog page's own ranges, checked again here
     { const pe = PW.catalogErrors(c, cur); if (pe.length) bad(pe.length > 3 ? `${pe.slice(0, 3).join('. ')}. And ${pe.length - 3} more.` : pe.join('. ') + '.'); }
     // Prices are whole dollars (owner, Dec 4): checkout rounds every discount to whole dollars from these, so they must be whole themselves
     for (const p of c.plans) for (const s of p.sizes) for (const [what, v] of [['price', s.price], ['scheduled price', s.sched && s.sched.price], ['activation fee', s.activation], ['reset price', s.reset]]) if (v != null && v !== '' && !Number.isInteger(Number(v))) bad(`${p.short || p.name} $${Math.round(s.size / 1000)}K ${what} must be a whole dollar amount, like 110.`);
@@ -1498,7 +1498,7 @@ function router(h) {
     return { users, accounts, payouts, orders, tickets };
   }));
   // A trader's trades for the profile (Trading at a Glance, Trading tab), newest first, at most 3000: futures trades rows for accounts
-  // without a trade account, and for FundedSky Trade accounts their closed round trips from trade_fills (journal_perps: P&L = realized
+  // without a trade account, and for FundedSky X accounts their closed round trips from trade_fills (journal_perps: P&L = realized
   // less fees, hold in minutes, side Long/Short). A trade-linked account's own trades rows (if any) are never counted twice.
   async function userTrades(uid) {
     const fut = await db.all('SELECT t.account_id, t.ts, t.instrument, t.side, t.qty, t.pnl::float pnl, t.hold_min FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id) ORDER BY t.ts DESC LIMIT 3000', [uid]);
@@ -1587,7 +1587,7 @@ function router(h) {
     const pd = await db.tx(async (c) => {
     await c.q("UPDATE users SET email=$2, first='Deleted', last='User', phone='', kyc='{}'::jsonb, status='banned', mfa_on=false, mfa_secret=NULL, mfa_backup=NULL, discord_id=NULL, discord_username=NULL, discord_linked_at=NULL, discord_share_wins=false, discord_roles=NULL, discord_left_at=NULL, settings=settings - 'affWhere' - 'affAudience' - 'notes' - 'reviews' - 'src' - 'lsrc' - 'reconfirm' WHERE id=$1", [id, gone]);
     await c.q('DELETE FROM ticket_files WHERE owner_id=$1 OR ticket_id IN (SELECT id FROM tickets WHERE user_id=$1)', [id]); await c.q('DELETE FROM sessions WHERE user_id=$1', [id]); await c.q('DELETE FROM payout_methods WHERE user_id=$1', [id]); await c.q('DELETE FROM kv WHERE k=$1', ['note.user.' + id]); await c.q('DELETE FROM kv WHERE k=$1', ['taxform.' + id]); await c.q('DELETE FROM data_exports WHERE user_id=$1', [id]);
-    // FundedSky Trade: their practice accounts go with everything in them (orders, fills, positions and funding cascade)
+    // FundedSky X: their practice accounts go with everything in them (orders, fills, positions and funding cascade)
     const tradeGone = (await c.q('DELETE FROM trade_accounts WHERE user_id=$1', [id])).rowCount;
     // The rest of their personal data (server/privacy.js): email list, links, sent emails, tickets, devices, audit addresses, Google id, Stripe customer
     const sc = await require('./privacy').scrub(c, u, gone); return Object.assign({}, sc, { tradeAccounts: tradeGone }); });
@@ -1603,7 +1603,7 @@ function router(h) {
     // futures trades rows only for accounts without a trade account (a perps account's trades are its fills, below)
     q.push('NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id)');
     const fut = await db.all(`SELECT t.*, a.user_id, a.plan, a.size FROM trades t JOIN accounts a ON a.id=t.account_id WHERE ${q.join(' AND ')} ORDER BY t.ts DESC LIMIT 500`, v);
-    // FundedSky Trade (perps) accounts: their fills from trade_fills in the same row shape, as the Users Trades tab shows them
+    // FundedSky X (perps) accounts: their fills from trade_fills in the same row shape, as the Users Trades tab shows them
     // (day is the UTC date, P&L is the fill's realized P&L less its fee, no hold time; kind and px added). Newest first with the rest.
     const pq = []; const pv = [];
     if (req.query.account) { pv.push(clean(req.query.account, 40)); pq.push('ta.fs_account=$' + pv.length); }
@@ -1617,7 +1617,7 @@ function router(h) {
     return fut.concat(P).sort((x, y) => new Date(y.ts) - new Date(x.ts)).slice(0, 500); }));
   // ---- Support ----
   const ticketOf = async (req) => { need(req.user, 'support', 'risk', 'finance'); const t = await db.one('SELECT * FROM tickets WHERE id=$1', [+req.params.id]); if (!t) bad('Ticket not found', 404); return t; };
-  // One ticket's context for Support: the trader's accounts, each with its FundedSky Trade account as the engine holds it (engine:
+  // One ticket's context for Support: the trader's accounts, each with its FundedSky X account as the engine holds it (engine:
   // { id, status, closed_reason, equity, dayStartEquity, lev, lines }, null for a futures account)
   r.get('/tickets/:id', h(async (req) => { const t = await ticketOf(req);
     const accts = t.user_id ? await db.all('SELECT id, plan, size, kind, phase, comp FROM accounts WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50', [t.user_id]) : [];
@@ -1867,8 +1867,8 @@ function router(h) {
   r.post('/coupons', h(async (req) => { need(req.user, 'support'); const b = req.body; const kind = ['discount', 'free_reset', 'free_eval'].includes(b.kind) ? b.kind : 'discount'; const pctv = Math.min(100, Math.max(0, Number(b.pct) || 0)); const code = (clean(b.code, 24) || ('FS-' + require('crypto').randomBytes(4).toString('hex'))).toUpperCase(); const uid = ['number', 'string'].includes(typeof b.user) && /^\d{1,9}$/.test(String(b.user)) ? +b.user : null; // a whole number that fits the id column
     if (!uid || !(await db.one('SELECT 1 FROM users WHERE id=$1', [uid]))) bad('Pick the trader this code is for.'); if (!/^[A-Z0-9-]{4,24}$/.test(code)) bad('Use 4 to 24 letters, numbers and dashes for the code.'); if (kind === 'discount' && !(pctv >= 1)) bad('Set the discount from 1 to 100 percent.');
     if (await db.one('SELECT 1 FROM coupons WHERE code=$1', [code])) bad('That code already exists. Pick another one.');
-    // FundedSky Trade accounts cannot be reset, so a free reset code would be worth nothing
-    if (kind === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) bad('FundedSky Trade accounts cannot be reset, so there is no free reset to give. Issue a discount or a free evaluation instead.');
+    // FundedSky X accounts cannot be reset, so a free reset code would be worth nothing
+    if (kind === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) bad('FundedSky X accounts cannot be reset, so there is no free reset to give. Issue a discount or a free evaluation instead.');
     // Staff other than admins issue codes within the promotion cap (Catalog > Max Promo %, 30% if unset) and free evaluations up to $50K.
     // Anything bigger is worth real money on its own, so it needs an admin.
     if (req.user.role !== 'admin') { const capP = Number((await core.catalog()).maxPromoPct || 30);

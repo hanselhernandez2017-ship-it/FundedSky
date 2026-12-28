@@ -1,4 +1,4 @@
-# FundedSky Trade v2: Engine Adapter Contract
+# FundedSky X v2: Engine Adapter Contract
 
 The trading UI in `web/trade2/` talks to **one object**, the engine adapter. Today that object is the mock engine
 (`src/engine/mock/`), which runs in the browser on fake data. When the real engine is ready, its team writes an adapter

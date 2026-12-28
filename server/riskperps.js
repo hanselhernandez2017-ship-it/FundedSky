@@ -1,4 +1,4 @@
-// Risk detectors on FundedSky Trade (perps) fills: hedging and copying across accounts, group trading, very short holds, doubling
+// Risk detectors on FundedSky X (perps) fills: hedging and copying across accounts, group trading, very short holds, doubling
 // after losses, max size on every trade, payout right after funding. Pure functions over rows from trade_fills / trade_accounts, so
 // the scan (riskscan.js), the payout review's evidence panel (admin.js) and the tests (tools/qa/riskscan_perps.test.js) run the same code.
 //

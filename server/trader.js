@@ -43,7 +43,7 @@ async function pointsTotals(uid, balance) {
 // dashboard with it, and the back office account view (server/admin.js, GET /accounts/:id/full) uses the same function, so staff see
 // exactly the numbers the trader sees. C: { pays: the trader's payouts, ordById: their orders by id, cbOrders: orders with a chargeback,
 // accts: all their accounts, compsAll: competitions, today: tradeDate(), dd: this account's days, trs: this account's trades }
-// FundedSky Trade (perps) overlay on a trader's account view: the trade account (T<id>), its status and reason, the live rule lines from the
+// FundedSky X (perps) overlay on a trader's account view: the trade account (T<id>), its status and reason, the live rule lines from the
 // account's own rule snapshot (rules.perpsCheck), the payout quote's reasons and what the trader receives. Nothing is hardcoded here: every number
 // comes from the snapshot (trade_accounts.rules, else rules.snapshotForTrade) and the bridge's payout quote.
 const bestPctOf = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.round(n * 1000) / 10 : n; };
@@ -73,7 +73,7 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
     quote: tq ? { requestable: Number(tq.requestable) || 0, trader, feeRefund: fee, total: round2(trader + fee), cap: Number(tq.cap) || 0, seq: tq.seq, profit: Number(tq.profit) || 0, profitableDays: tq.profitableDays, requiredDays: tq.requiredDays, bestShare: tq.bestDayShare, bestLimit: tq.bestDayLimit, windowStart: tq.windowStart, newDayRequired: !!tq.newDayRequired, newDays: tq.daysSinceLastPayout, gapNext: (tq.reasonsBlocked || []).some((y) => y.code === 'payout_gap') ? tq.nextPayoutDay : null, monthPaid: tq.monthPaid != null ? Number(tq.monthPaid) : null, monthLeft: tq.monthLeft != null ? Number(tq.monthLeft) : null, maxLine: tq.maxLine != null ? Number(tq.maxLine) : null, limitBy: tq.limitBy || null, blocked: (tq.reasonsBlocked || []).map((y) => ({ code: y.code, msg: y.message })) } : null };
   // trailing max loss (funded): the highest closed balance, the level the line stops at, and when it locked (null: still trailing)
   if (R.isTrail(S)) { const T = S.trail || {}; x.perps.trail = { high: round2(Number(T.high) || Number(S.start)), lock: round2(Number(T.lock) || Number(S.start)), locked: T.locked || null }; }
-  x.platform = 'FundedSky Trade'; x.tid = x.perps.tid; x.tstatus = ta.status;
+  x.platform = 'FundedSky X'; x.tid = x.perps.tid; x.tstatus = ta.status;
   x.floor = ck.lines.max != null ? ck.lines.max : x.floor; x.ddAmt = ml || x.ddAmt; x.ddLabel = R.mlLabel(S); x.ddType = R.isTrail(S) ? R.TRAIL : 'static'; x.dll = dll; x.dllOff = !(dll > 0); x.dllUsed = used; x.dllMode = 'breach';
   x.ct = 0; x.ctMax = 0; x.scaling = false; x.minDays = 0; x.activation = 0; x.freeResets = 0; x.resetAddon = false; x.resetPrice = 0; x.idleDays = 0;
   x.cons = pay && pay.bestDayPct ? bestPctOf(pay.bestDayPct) : 0; x.consOff = !x.cons; x.consNow = 0;
@@ -140,7 +140,7 @@ function acctView(cat, a, C) {
   if (sp.activation) steps.push(['Activation Fee Paid', shortDate(sp.activation)]);
   if (sp.funded) steps.push(['Funded Account Created', shortDate(sp.funded)]);
   const x = {
-    id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: a.platform,
+    id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: require('./util').platformName(a.platform),
     bal: round2(bal), held: round2(heldBal), onHold: round2(pendGross), start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
     status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
     cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
@@ -195,7 +195,7 @@ async function boot(user, sessToken, host) {
   const [accts, days, trades, pays, orders, notes, tickets, msgs, sess, plog, coupons, methods, refs] = await Promise.all([
     db.all("SELECT * FROM accounts WHERE user_id=$1 ORDER BY (phase='breached'), (phase='closed'), created_at DESC", [uid]),
     db.all('SELECT d.* FROM days d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
-    // futures trades rows only: a FundedSky Trade account's trades are its fills (round trips below), never these rows as well
+    // futures trades rows only: a FundedSky X account's trades are its fills (round trips below), never these rows as well
     db.all("SELECT t.* FROM trades t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '730 days')::date AND NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account=t.account_id) ORDER BY ts", [uid]),
     db.all('SELECT * FROM payouts WHERE user_id=$1 ORDER BY requested_at DESC', [uid]),
     db.all('SELECT * FROM orders WHERE user_id=$1 AND status<>$2 ORDER BY created_at DESC', [uid, 'canceled']),
@@ -214,7 +214,7 @@ async function boot(user, sessToken, host) {
     db.all('SELECT d.* FROM days_reset d JOIN accounts a ON a.id=d.account_id WHERE a.user_id=$1 ORDER BY day', [uid]),
     db.all("SELECT t.* FROM trades_reset t JOIN accounts a ON a.id=t.account_id WHERE a.user_id=$1 AND t.day > (now() - interval '730 days')::date ORDER BY ts", [uid])
   ]);
-  // Perps accounts: Journal trades are the closed round trips of their FundedSky Trade fills (UTC). Their days rows count fills, so trade counts come from the round trips instead.
+  // Perps accounts: Journal trades are the closed round trips of their FundedSky X fills (UTC). Their days rows count fills, so trade counts come from the round trips instead.
   const perpsAcc = new Set(); let perpsTr = [];
   try {
     (await db.all('SELECT fs_account FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((r) => perpsAcc.add(r.fs_account));

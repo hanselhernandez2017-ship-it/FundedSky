@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade: a fill that flips a position (one order larger than it, as Trade 2's Reverse sends) cancels the old side's
+// FundedSky X: a fill that flips a position (one order larger than it, as Trade 2's Reverse sends) cancels the old side's
 // TP/SL and reduce-only orders, keeps the new order's own TP/SL, and every fill records the position before it (pos_before,
 // entry_before) and the leverage; history() sends direction / entryPrice / closedSize / leverage and pages with limit, before, after.
 // Local database only, with a fake feed (nothing reaches Hyperliquid):

@@ -14,7 +14,7 @@ if FSP and not (FSP.isdigit() and 1<=int(FSP)<=65535): sys.exit('FS_PORT must be
 PORT=(':'+FSP) if FSP and FSP!='80' else ''
 ROLES={'guest':None,'trader':os.environ.get('FS_TRADER_TOKEN',''),'admin':os.environ.get('FS_ADMIN_TOKEN','')}
 if not ROLES['trader'] or not ROLES['admin']: sys.exit('Set FS_TRADER_TOKEN and FS_ADMIN_TOKEN (see tools/dev/test-sessions.local.md)')
-# trade. (FundedSky Trade) is reached by address only, so it is a start page for guests and traders
+# trade. (FundedSky X) is reached by address only, so it is a start page for guests and traders
 START={'guest':['http://fundedsky.localhost/','http://app.fundedsky.localhost/login','http://app.fundedsky.localhost/signup','http://checkout.fundedsky.localhost/','http://trade.fundedsky.localhost/','http://trade.fundedsky.localhost/XYZ-GOLD-PERP'],
        'trader':['http://app.fundedsky.localhost/','http://checkout.fundedsky.localhost/','http://fundedsky.localhost/','http://trade.fundedsky.localhost/','http://trade.fundedsky.localhost/ETH-PERP'],
        'admin':['http://admin.fundedsky.localhost/']}

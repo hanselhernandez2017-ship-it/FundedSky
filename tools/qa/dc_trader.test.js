@@ -15,11 +15,11 @@
 // at the end.
 //
 // The database tests build their own fixtures (a trader with a perps evaluation, a funded and a breached account, each with its
-// FundedSky Trade account T<id>; an affiliate; another trader) and remove them at the end, so they pass on any local database,
+// FundedSky X account T<id>; an affiliate; another trader) and remove them at the end, so they pass on any local database,
 // seeded or not. The end-to-end part uses the same fixtures, with a short-lived dashboard session of its own for the trader.
 //
 // Covers: the five commands and their options, deferred private answers, the link prompt, only the asker's own accounts (another
-// trader's account reads as "no account"), the FundedSky Trade numbers (T<id>, equity, day start equity, max loss and daily loss
+// trader's account reads as "no account"), the FundedSky X numbers (T<id>, equity, day start equity, max loss and daily loss
 // lines, leverage by class, finconn payout checks), account and FAQ autocomplete, the perps rule rows read from the account's own
 // snapshot, /promo from campaigns only (never coupons; a dead code is skipped), /refer for an affiliate and a non-affiliate, /faq
 // top 3, banned profiles, the per-member limit, and the 00:00 UTC daily reset.
@@ -83,7 +83,7 @@ async function mkAcct(uid, id, kind, phase, plan, size) {
   await dbm.q("INSERT INTO accounts(id, user_id, plan, size, kind, phase, start_bal, balance, peak_eod, floor) VALUES($1,$2,$3,$4::int,$5,$6,$4::int,$4::int,$4::int,0)", [TAG + id, uid, plan, size, kind, phase]);
   return TAG + id;
 }
-// The FundedSky Trade account of a FundedSky account, with the rules snapshot the engine keeps (rules.snapshotForTrade)
+// The FundedSky X account of a FundedSky account, with the rules snapshot the engine keeps (rules.snapshotForTrade)
 async function mkTrade(uid, fsId) {
   const R = require('../../server/rules'); const cat = await core.catalog(); const a = await dbm.one('SELECT * FROM accounts WHERE id=$1', [fsId]);
   const S = R.snapshotForTrade(cat, a); assert.ok(S && S.mode === 'perps', 'a perps snapshot for ' + a.plan);
@@ -153,21 +153,21 @@ dbt('not linked: a deferred private answer asking to link, with a button to Sett
   assert.equal(SEEN.filter((s) => s.method === 'PATCH').every((s) => s.auth === ''), true, 'interaction follow-ups never carry the bot token');
 });
 
-// What the account answer must show for this trader: every open FundedSky account with its FundedSky Trade account (rows read straight
+// What the account answer must show for this trader: every open FundedSky account with its FundedSky X account (rows read straight
 // from the database, the same ones the trade screen reads)
 async function openAccounts(uid) {
   return dbm.all("SELECT a.id, a.kind, a.phase, a.plan, a.size::int size, t.id tid, t.balance::float balance, t.day_start_equity::float dse, t.rules FROM accounts a LEFT JOIN trade_accounts t ON t.fs_account=a.id WHERE a.user_id=$1 AND a.phase IN ('active','review','passed') ORDER BY (a.phase='breached'), (a.phase='closed'), a.created_at DESC", [uid]);
 }
 // display names (owner, Dec 21 2026): ids unchanged
 const PLANS = { sprint: 'Starter', classic: 'Classic', wide: 'Pro' };
-dbt('/account: up to 5 open accounts, each a FundedSky Trade account (T<id>) with equity, day start equity and the loss lines, #7CC4FF, Title Case, UTC stamps', async () => {
+dbt('/account: up to 5 open accounts, each a FundedSky X account (T<id>) with equity, day start equity and the loss lines, #7CC4FF, Title Case, UTC stamps', async () => {
   const want = await openAccounts(TRADER); const r = await ask(cmd('account'));
   assert.equal(r.now.type, 5); assert.ok(r.body.embeds.length >= 1 && r.body.embeds.length <= 5);
   assert.equal(r.body.embeds.length, Math.min(5, want.length));
   for (const e of r.body.embeds) {
     assert.equal(e.color, 0x7CC4FF); const x = want.find((y) => e.title.startsWith('T' + y.tid + ' · ')); assert.ok(x, 'one of the trader\'s own open accounts: ' + e.title);
     assert.equal(e.title, `T${x.tid} · $${x.size / 1000}K ${PLANS[x.plan]} ${x.kind === 'evaluation' ? 'Evaluation' : 'Funded'}`);
-    assert.match(e.description, /on FundedSky Trade$/);
+    assert.match(e.description, /on FundedSky X$/);
     const S = x.rules; assert.equal(S.mode, 'perps');
     assert.ok(fieldOf(e, 'Equity').value.startsWith(money(x.balance) + ' ('), 'equity of a flat account is its balance: ' + fieldOf(e, 'Equity').value);
     assert.ok(fieldOf(e, 'Day Start Equity').value.startsWith(money(x.dse) + '\nSet at 00:00 UTC, next <t:'));
@@ -195,11 +195,11 @@ dbt('/account <id>: payout eligibility is finconn\'s (rules.payoutQuote plus the
   if (pay.canRequestNow) assert.match(v, /^Eligible\./); else { assert.match(v, /^Not yet:/); assert.ok(v.includes(pay.reasons[0].replace(/\.\s*$/, ''))); }
   assert.equal(fieldOf(r.body.embeds[0], 'Profit Split').value, '80% to you\nMinimum payout $50');
 });
-dbt('an account with no FundedSky Trade account yet says so, and /rules has nothing to show', async () => {
+dbt('an account with no FundedSky X account yet says so, and /rules has nothing to show', async () => {
   const id = await mkAcct(TRADER, 'P1', 'evaluation', 'active', 'classic', 25000);
   try {
-    const r = await ask(cmd('account', { account: id })); const e = r.body.embeds[0]; assert.equal(e.title, 'Pending · $25K Classic Evaluation'); assert.match(fieldOf(e, 'FundedSky Trade Account').value, /^Not opened yet/);
-    assert.match((await ask(cmd('rules', { account: id }))).body.content, /has no FundedSky Trade account yet/);
+    const r = await ask(cmd('account', { account: id })); const e = r.body.embeds[0]; assert.equal(e.title, 'Pending · $25K Classic Evaluation'); assert.match(fieldOf(e, 'FundedSky X Account').value, /^Not opened yet/);
+    assert.match((await ask(cmd('rules', { account: id }))).body.content, /has no FundedSky X account yet/);
   } finally { await dbm.q('DELETE FROM accounts WHERE id=$1', [id]); }
 });
 dbt('/account and /rules never show another trader\'s account: it reads as "no account", with none of its numbers', async () => {
@@ -358,7 +358,7 @@ test('end to end: signed /account, /rules, /promo, /faq and autocomplete on the 
     assert.ok(boot.ACC.length >= 2, 'the fixture accounts are on the dashboard');
     const it = cmd('account'); const r = await send(it); assert.deepEqual(r.json, { type: 5, data: { flags: 64 } });
     const b = await followUp(it); assert.ok(b && b.embeds && b.embeds.length, 'the answer arrived at the stand-in');
-    for (const e of b.embeds) { const x = boot.ACC.find((y) => e.title.endsWith(' ' + (y.plan || '')) || e.title.includes('$' + y.size)); assert.ok(/^(T\d+|Pending) · \$/.test(e.title), e.title); assert.ok(fieldOf(e, 'Equity') || fieldOf(e, 'Balance') || fieldOf(e, 'FundedSky Trade Account')); assert.match(e.description, /FundedSky Trade|\*\*/); void x; }
+    for (const e of b.embeds) { const x = boot.ACC.find((y) => e.title.endsWith(' ' + (y.plan || '')) || e.title.includes('$' + y.size)); assert.ok(/^(T\d+|Pending) · \$/.test(e.title), e.title); assert.ok(fieldOf(e, 'Equity') || fieldOf(e, 'Balance') || fieldOf(e, 'FundedSky X Account')); assert.match(e.description, /FundedSky X|\*\*/); void x; }
     const ac = await send(auto('account', 'account', '')); assert.equal(ac.json.type, 8); assert.ok(ac.json.data.choices.every((c) => boot.ACC.some((y) => y.id === c.value)));
     // /rules on the evaluation (a static max loss, as in the database test; a funded account's trails the highest balance)
     const ev = boot.ACC.find((y) => y.id === FIX.eval); assert.ok(ev, 'the fixture evaluation is on the dashboard');

@@ -1,4 +1,4 @@
-// FundedSky Trade price service: the single source of truth for every price a fill, a trigger, a funding payment or a
+// FundedSky X price service: the single source of truth for every price a fill, a trigger, a funding payment or a
 // liquidation uses. Browsers get prices from here only (server/trade/api.js streams them); they never call Hyperliquid.
 //
 //   transport   TRADE_FEED=hyperliquid (hl.live(): one websocket + REST) or replay (replay.create(): synthetic, same formats).
@@ -105,12 +105,12 @@ class Feed extends EventEmitter {
       this.ctxAlerted = now; this.ctxAlertFrom = now - age; const min = Math.round(age / 60000);
       const why = lim ? 'Hyperliquid is rate-limiting our requests (HTTP 429); we are backing off.' : 'The market list request keeps failing.';
       const px = this.sockLive(now) ? 'Prices and fills are not affected: the price socket is live, and markets with open orders or positions get mark, oracle, funding and open interest over it.' : 'The price socket is down too, so prices come over REST and may halt.';
-      const text = `:warning: FundedSky Trade: Hyperliquid market data (market list, funding, oracle, open interest) is ${this.marketsAt ? min + ' minutes old' : 'missing since start-up ' + min + ' minutes ago'}. ${why} ${px} See Back Office > Platforms > Feed Health.`;
+      const text = `:warning: FundedSky X: Hyperliquid market data (market list, funding, oracle, open interest) is ${this.marketsAt ? min + ' minutes old' : 'missing since start-up ' + min + ' minutes ago'}. ${why} ${px} See Back Office > Platforms > Feed Health.`;
       console.error('[trade] ' + text.replace(/^:warning: /, ''));
       Promise.resolve().then(() => this.alert('risk', text)).catch(() => {});
     } else if (age <= this.ctxAlertMs && this.ctxAlerted) {
       const mins = Math.max(1, Math.round(((this.marketsAt || now) - this.ctxAlertFrom) / 60000)); this.ctxAlerted = 0;
-      const text = `:white_check_mark: FundedSky Trade: Hyperliquid market data is fresh again (it was stale for about ${mins} minutes).`;
+      const text = `:white_check_mark: FundedSky X: Hyperliquid market data is fresh again (it was stale for about ${mins} minutes).`;
       console.log('[trade] ' + text.replace(/^:white_check_mark: /, ''));
       Promise.resolve().then(() => this.alert('risk', text)).catch(() => {});
     }

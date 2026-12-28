@@ -39,7 +39,7 @@ function etInstant(day, hm) {
   return new Date(g);
 }
 const posted = (r) => r === 'posted';
-// The UTC clock of a minute (the core gives plugins the Eastern clock; FundedSky Trade's days are UTC days)
+// The UTC clock of a minute (the core gives plugins the Eastern clock; FundedSky X's days are UTC days)
 const U = (at) => DC().utcParts(at.now);
 const pctOf = (pnl, base) => Math.round((Number(pnl) / Number(base)) * 10000) / 100;
 const signedPct = (p) => (p >= 0 ? '+' : '−') + Math.abs(p).toFixed(2) + '%';

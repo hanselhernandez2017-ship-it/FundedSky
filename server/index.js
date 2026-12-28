@@ -206,7 +206,7 @@ const h = (fn) => async (req, res) => {
 };
 
 // ---------- public ----------
-// FundedSky Trade freshness for monitors: price feed and engine ages (seconds). fresh is null while the trade engine is off.
+// FundedSky X freshness for monitors: price feed and engine ages (seconds). fresh is null while the trade engine is off.
 // A feed message within 60 s and an engine tick within 60 s count as fresh. Never part of the deploy check: a Hyperliquid
 // outage must not block a deploy, so /api/health stays 200 and /api/health/trade (503 when stale) is for the outside monitor.
 async function tradeHealth() {
@@ -561,11 +561,11 @@ T.post('/rewards/:id/redeem', needFlag('rewards', 'Rewards are switched off righ
       // a boost redeemed now would be lost. Checked under the account lock that requestPayout also takes, so the two cannot cross.
       if (await c.one('SELECT 1 FROM payouts WHERE account_id=$1 AND status = ANY($2) LIMIT 1', [a.id, core.OPEN_PAY])) bad(`${a.id} has a payout in progress. Redeem the split boost once that payout is sent or returned to your balance.`);
       const rcat = await core.catalog(); const now = require('./rules').rulesFor(rcat, a).split; if (now >= r.value) bad(`${a.id} already pays you ${now}% on its next payout.`);
-      // FundedSky Trade pays at most 90% (rules.perpsFinish caps it), so a reward set above that is refused before any credits are spent
-      if (r.value > 90 && await require('./perpsw').isPerps(a, rcat, c)) bad(`${r.n} is above the 90% highest split on FundedSky Trade accounts, so it can't go on ${a.id}. Your credits were not spent.`);
+      // FundedSky X pays at most 90% (rules.perpsFinish caps it), so a reward set above that is refused before any credits are spent
+      if (r.value > 90 && await require('./perpsw').isPerps(a, rcat, c)) bad(`${r.n} is above the 90% highest split on FundedSky X accounts, so it can't go on ${a.id}. Your credits were not spent.`);
       await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(Object.assign({}, a.perks || {}, { splitOnce: r.value }))]);
       await core.notify(c, uid, `${r.value}% split on your next payout`, `Your next payout from ${a.id} is paid at a ${r.value}% split.`, 'account?acct=' + a.id); ref = 'acct:' + a.id; out = { account: a.id, split: r.value };
-    } else if (r.type === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) { bad('FundedSky Trade accounts cannot be reset, so this reward is no longer available. Your credits were not spent.');
+    } else if (r.type === 'free_reset' && require('./catalog').isPerpsCatalog(await core.catalog())) { bad('FundedSky X accounts cannot be reset, so this reward is no longer available. Your credits were not spent.');
     } else if (r.type === 'merch') { // merchandise: a support ticket the trader can see, with the size and where to ship
       const t = await c.one('INSERT INTO tickets(user_id,subject,category,channel) VALUES($1,$2,$3,$4) RETURNING id', [uid, `Reward: ${r.n} (size ${ship.size})`, 'Account Changes', 'Web']);
       await c.q('INSERT INTO ticket_msgs(ticket_id,author_id,body) VALUES($1,$2,$3)', [t.id, uid, `I redeemed ${r.n} for ${r.pts.toLocaleString('en-US')} credits.\nSize: ${ship.size}\nShip to: ${[ship.name, ship.line1, ship.line2, [ship.city, ship.region, ship.postal].filter(Boolean).join(', '), ship.country].filter(Boolean).join('\n')}`]);
@@ -622,7 +622,7 @@ T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not 
 // Marketing board (server/mk_track.js): the tracking beacon and /api/admin/mk. Here, because the trader router below signs in
 // every /api path and the /api/admin router answers every /api/admin path.
 require('./mk_track').mount(app, { h, limit });
-// FundedSky Trade (trade.<base>): markets, prices, the live stream and the Practice account's orders (server/trade/api.js)
+// FundedSky X (trade.<base>): markets, prices, the live stream and the Practice account's orders (server/trade/api.js)
 require('./trade/api').mount(app, { h, limit });
 // Web analytics (server/wa_track.js): the cookieless beacon /api/wa/e, the 404 hook and /api/admin/wa. Here for the same reason.
 require('./wa_track').mount(app, { h });
@@ -644,7 +644,7 @@ app.use('/api/admin/export', async (req, res, next) => { const m = /^Bearer (fsk
     if (!k) return res.status(401).json({ error: 'Unknown API key' }); req.user = { id: 0, role: 'finance', first: 'API key', last: k.name || '', email: '' }; next(); } catch (e) { next(e); } });
 // a coarse cap on back-office changes per address (reads are not limited)
 app.use('/api/admin', (req, res, next) => (req.method === 'GET' ? next() : limit(240, 60000, 'admin-write')(req, res, next)));
-// FundedSky Trade control board API (/api/admin/trade): its own staff check, refuses API keys
+// FundedSky X control board API (/api/admin/trade): its own staff check, refuses API keys
 require('./trade/adminapi').mount(app, { h });
 app.use('/api/admin', (req, res, next) => (req.user && req.user.id === 0 ? next() : auth.needStaff(req, res, next)), admin.router(h));
 
@@ -874,8 +874,8 @@ app.get('/help', (req, res) => res.redirect(301, require('./helpcenter').HOME));
 app.get('/attributions', (req, res) => { res.setHeader('Vary', 'Cookie'); res.send(PO.page({ req, chat: true, title: 'Credits', note: 'Freely licensed work that FundedSky uses, with the credit each licence asks for.',
   body: '<h2>IP Geolocation</h2><p>The country, region and city in our own anonymous site statistics come from <a href="https://db-ip.com">IP Geolocation by DB-IP</a> (the IP to City Lite database), licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The address is looked up on our own server and is never stored.</p>'
     + '<h2>Country Flags</h2><p>Flags are drawn with art from <a href="https://github.com/jdecked/twemoji">Twemoji</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>, through the Twemoji Country Flags font (MIT).</p>'
-    + '<h2>Charts</h2><p>Charts on FundedSky Trade are drawn with <a href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™</a> (TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/">https://www.tradingview.com/</a>), licensed under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> (<a href="/static/lwc-LICENSE.txt">licence text</a>).</p>'
-    + '<h2>Coin Logos</h2><p>Coin logos on FundedSky Trade come from <a href="https://github.com/spothq/cryptocurrency-icons">cryptocurrency-icons</a>, released under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. Names and marks belong to their owners.</p>'
+    + '<h2>Charts</h2><p>Charts on FundedSky X are drawn with <a href="https://www.tradingview.com/lightweight-charts/">TradingView Lightweight Charts™</a> (TradingView Lightweight Charts™ Copyright (с) 2025 TradingView, Inc. <a href="https://www.tradingview.com/">https://www.tradingview.com/</a>), licensed under the <a href="https://www.apache.org/licenses/LICENSE-2.0">Apache License 2.0</a> (<a href="/static/lwc-LICENSE.txt">licence text</a>).</p>'
+    + '<h2>Coin Logos</h2><p>Coin logos on FundedSky X come from <a href="https://github.com/spothq/cryptocurrency-icons">cryptocurrency-icons</a>, released under <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>. Names and marks belong to their owners.</p>'
     + '<h2>Photos</h2><p>Photos in the blog come from <a href="https://unsplash.com">Unsplash</a> under the Unsplash License. Each photo is credited with its article.</p>' })); });
 // Public competition leaderboard (Back Office > Competitions > Leaderboard > Settings switches it on and off)
 app.get('/leaderboard', async (req, res, next) => {
@@ -900,7 +900,7 @@ app.get('/sitemap.xml', safe(async (req, res) => { const b = siteOf(req); const 
   const blog = (await require('./blog').sitemap().catch((e) => { console.error('sitemap blog', e.message); return []; })).filter((x) => x.path !== '/blog' || (require('./seo').meta('/blog') || {}).index !== false);
   res.type('application/xml').set('Cache-Control', 'public, max-age=300').send('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + SITE_PAGES().filter((p) => !off.includes(p)).map((p) => `<url><loc>${b}${p === '/' ? '/' : p}</loc></url>`).join('') + blog.map((x) => `<url><loc>${bx(b + x.path)}</loc><lastmod>${new Date(x.mod).toISOString().slice(0, 10)}</lastmod></url>`).join('') + '</urlset>\n'); }));
 // browsers and some link previews ask for /favicon.ico even when the page names an icon
-app.get('/favicon.ico', (req, res) => res.set('Cache-Control', 'public, max-age=86400').type('image/x-icon').sendFile(require('path').join(__dirname, '..', 'web', 'runtime', 'favicon.ico')));
+app.get('/favicon.ico', (req, res) => { const H = require('./hosts'); const b = H.BASE(); const x = b && H.kindOf(String(req.hostname || '').toLowerCase(), b) === 'trade'; res.set('Cache-Control', 'public, max-age=86400').type('image/x-icon').sendFile(require('path').join(__dirname, '..', 'web', 'runtime', x ? 'x-favicon.ico' : 'favicon.ico')); });
 // trade.<base> is an application screen with live prices: nothing on it is for search engines (its page also says noindex)
 app.get('/robots.txt', (req, res) => { res.type('text/plain').set('Cache-Control', 'public, max-age=3600'); const H = require('./hosts'); const b = H.BASE(); if (b && H.kindOf(String(req.hostname || '').toLowerCase(), b) === 'trade') return res.send('User-agent: *\nDisallow: /\n'); res.send(`User-agent: *\nDisallow: /app\nDisallow: /admin\nDisallow: /trade\nDisallow: /api/\nSitemap: ${siteOf(req)}/sitemap.xml\n`); });
 app.get('/logout', safe(async (req, res) => { if (req.get('sec-fetch-site') === 'cross-site') return res.redirect('/login'); await auth.logout(req, res); const n = String(req.query.next || '/login'); res.redirect(/^\/(?![\/\\])/.test(n) && !/[\u0000-\u001f\\]/.test(n) ? n : '/login'); }));
@@ -911,7 +911,7 @@ app.get('/finish-signup', (req, res) => (req.user ? res.redirect('/app') : theme
 app.get('/reset', needPage(false), (req, res, next) => themed('reset.html')(req, res, next));
 app.get('/app/packs', safe(async (req, res, next) => { if (!(await require('./packs').enabled())) return res.redirect('/app'); next(); }));
 app.get(['/app', '/app/*'], needPage(false), page('app.html'));
-// FundedSky Trade: open to everyone (signed out it is read only); /trade/<MARKET-ID> opens that market. Its own stricter CSP:
+// FundedSky X: open to everyone (signed out it is read only); /trade/<MARKET-ID> opens that market. Its own stricter CSP:
 // scripts and styles from this site (plus Google Fonts), and connect-src 'self' for the API and the live stream (server-sent events).
 const TRADE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 // While the platform is off (production until TRADE_ON=1, server/trade/feed.js enabled) it shows a Coming Soon page instead.
@@ -964,7 +964,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // the 2027 lineup (Starter, new prices and caps, 50% of profit per payout, Keep 100% on all plans): once, new purchases only
     try { if (await require('./lineup2027').run()) console.log('Catalog updated: 2027 lineup'); } catch (e) { console.error('2027 lineup update', e.message); }
   }
-  // the perps plans (Sprint, Classic, Wide on FundedSky Trade), futures plans and Keep 100% retired: once, new purchases only
+  // the perps plans (Sprint, Classic, Wide on FundedSky X), futures plans and Keep 100% retired: once, new purchases only
   try { if (await require('./lineupperps').run()) console.log('Catalog updated: perps plans'); } catch (e) { console.error('perps plans update', e.message); }
   // the two-step plans (Starter, Classic, Pro 2-Step) as Draft, not sold, and the plan names Starter / Classic / Pro: once (server/lineup2step.js)
   try { const r = await require('./lineup2step').run(); if (r) console.log('Catalog two-step plans: ' + (r.skipped || r.did.join(', '))); } catch (e) { console.error('two-step plans update', e.message); }
@@ -1001,6 +1001,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
   }
   // plan names in saved text: Sprint is Starter and Wide is Pro (owner, Dec 21 2026); only still-default text changes (server/planrename.js)
   try { const r = await require('./planrename').run(); if (r) console.log('Plan names updated in saved text: ' + r.result); } catch (e) { console.error('plan rename update', e.message); }
+  // the trading platform's new name (FundedSky X) in saved text, once, after the other content updates (server/brandrename.js)
+  try { const r = await require('./brandrename').run(); if (r) console.log('Platform name updated in saved text: ' + r.result); } catch (e) { console.error('platform rename update', e.message); }
   // accounts sold without saved fees get them from their sale record (order line or evaluation); the rest are listed, never guessed
   try { const f = await require('./lineup2027').backfillFees(); if (f.filled.length || f.skipped.length) console.log(`Account fees: ${f.filled.length} filled, ${f.skipped.length} skipped (listed in kv migr.feesbackfill.v1)`); } catch (e) { console.error('fees backfill', e.message); }
   try { const n = await flows.taxEncryptOld(); if (n) console.log('Tax forms encrypted: ' + n); } catch (e) { console.error('tax form encryption', e.message); }
@@ -1018,7 +1020,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
   setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
   require('./trade/api').start().catch((e) => console.error('[trade] start', e.message));
-  // FundedSky Trade bridge (server/trade/bridge.js): accounts mirror, trade events outbox, payout quotes, nightly reconcile
+  // FundedSky X bridge (server/trade/bridge.js): accounts mirror, trade events outbox, payout quotes, nightly reconcile
   try { require('./trade/bridge').start(); } catch (e) { console.error('[bridge] start', e.message); }
   // Paper Trading Engine (server/pte): the journal ingester (webhook kicks + inbox sweep + stream, one runner by lease), the payout
   // worker and the balance adjustment sender (adjust.js; reconcile.js runs from automations). They stay idle while the

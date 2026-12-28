@@ -14,15 +14,15 @@ test('no futures platform items', () => {
   for (const f of ['support.js', 'users.js', 'health.js']) assert.doesNotMatch(read(f), FUT, f);
   assert.doesNotMatch(read('users.js'), /k: 'reset'|k: 'extend'/);
 });
-test('users account view shows the FundedSky Trade card', () => {
+test('users account view shows the FundedSky X card', () => {
   const s = read('users.js');
-  for (const t of ['FundedSky Trade Account', 'Trade Account ID', 'Day Start Equity', 'Leverage Caps', 'Open in Trading Platform Board', "'T' +"]) assert.ok(s.includes(t), t);
+  for (const t of ['FundedSky X Account', 'Trade Account ID', 'Day Start Equity', 'Leverage Caps', 'Open in Trading Platform Board', "'T' +"]) assert.ok(s.includes(t), t);
 });
 test('support macros are perps answers', () => {
   const s = read('support.js');
   for (const t of ['00:00 UTC', '80%', '90%', '3 profitable days', '0.5%', '5% of your starting balance', '40%', '$50', 'Fee Back']) assert.ok(s.includes(t), t);
 });
-test('health has FundedSky Trade checks', () => {
+test('health has FundedSky X checks', () => {
   const s = read('health.js');
   for (const t of ['Price Feed (Hyperliquid)', 'Engine Loop', 'Trade Events Outbox', 'Day Roll', 'Not Reported Yet']) assert.ok(s.includes(t), t);
 });

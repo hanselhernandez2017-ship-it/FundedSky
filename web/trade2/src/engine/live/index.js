@@ -1,4 +1,4 @@
-/* The live engine adapter (contract: ../adapter.js, ENGINE.md) on the real FundedSky Trade server: market data (channels.js) and
+/* The live engine adapter (contract: ../adapter.js, ENGINE.md) on the real FundedSky X server: market data (channels.js) and
    the trader's accounts and actions (actions.js), over ONE stream (stream.js). No mock imports, and no `debug`.
 
    createLiveEngine({ defaultAccountId, defaultMarket })   defaultAccountId 'T123' (from ?acct=); without it the server's pick
@@ -46,7 +46,7 @@ export function createLiveEngine(opts = {}) {
   const engine = {
     /* simulated: false. In the UI it means "the preview's sample data" (Sample tags, no sign-in redirect, "Simulated Prices"):
        prices here are live. The accounts are simulated, which the page's disclosure line says. */
-    info: { name: 'FundedSky Trade', version: '2.0', simulated: false, simulatedAccounts: true, defaultAccountId: opts.defaultAccountId || null, defaultMarket: opts.defaultMarket || 'BTC-PERP' },
+    info: { name: 'FundedSky X', version: '2.0', simulated: false, simulatedAccounts: true, defaultAccountId: opts.defaultAccountId || null, defaultMarket: opts.defaultMarket || 'BTC-PERP' },
     capabilities,
 
     async connect() {

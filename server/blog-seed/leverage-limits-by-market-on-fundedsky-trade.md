@@ -1,15 +1,15 @@
 ---
-title: "Leverage Limits by Market on FundedSky Trade"
+title: "Leverage Limits by Market on FundedSky X"
 slug: leverage-limits-by-market-on-fundedsky-trade
 era: perps
 category: Risk Management
 summary: "Leverage depends on the market: 10x on BTC and ETH, 5x on the top 10, 3x on other crypto, 4x on stocks and indices, 8x on metals and energy. Forex is off."
 featured: false
-seo_title: "FundedSky Trade Leverage Limits by Market"
-seo_description: "The leverage cap for each market type on FundedSky Trade, how the open interest cap works, and how funding affects open positions."
+seo_title: "FundedSky X Leverage Limits by Market"
+seo_description: "The leverage cap for each market type on FundedSky X, how the open interest cap works, and how funding affects open positions."
 ---
 
-On FundedSky Trade the most leverage you can use depends on the market you trade, not on the plan you bought. Prices come from Hyperliquid market data, and every account is simulated.
+On FundedSky X the most leverage you can use depends on the market you trade, not on the plan you bought. Prices come from Hyperliquid market data, and every account is simulated.
 
 ## The Caps
 
@@ -22,7 +22,7 @@ On FundedSky Trade the most leverage you can use depends on the market you trade
 | Metals and energy | 8x |
 | Forex | Off |
 
-Forex markets are not available. If a market is not on the list for its type, FundedSky Trade does not let you open a position in it.
+Forex markets are not available. If a market is not on the list for its type, FundedSky X does not let you open a position in it.
 
 ## What a Cap Means in Practice
 
@@ -36,6 +36,6 @@ Each market also has a cap on how much of that market's open interest your posit
 
 ## Funding
 
-Perpetual futures have no expiry. Instead, open positions pay or receive funding, based on the market's funding rate. Funding applies to open positions on FundedSky Trade and moves your equity like any other result, so a position held for days can cost you in funding even while the price stands still. Funding counts toward your daily loss and max loss.
+Perpetual futures have no expiry. Instead, open positions pay or receive funding, based on the market's funding rate. Funding applies to open positions on FundedSky X and moves your equity like any other result, so a position held for days can cost you in funding even while the price stands still. Funding counts toward your daily loss and max loss.
 
 Read the full list of limits on the [Trading Rules](/rules) page, and the [Risk Disclosure](/risk-disclosure) for the limits of simulated trading.

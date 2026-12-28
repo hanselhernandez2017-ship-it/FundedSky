@@ -1,4 +1,4 @@
-// FundedSky Trade: back-office control routes for the Trading Platforms board (web/admin/pages/platforms.js).
+// FundedSky X: back-office control routes for the Trading Platforms board (web/admin/pages/platforms.js).
 // Mounted by server/index.js, just before the /api/admin router:   require('./trade/adminapi').mount(app, { h });
 // Every route is under /api/admin/trade, so admin.<base> only (hosts.adminApiOnly), the CSRF origin check and the admin write
 // limit apply as for the rest of the back office; this file adds its own staff gate (auth.needStaff) and role checks.
@@ -114,13 +114,13 @@ function mount(app, deps = {}) {
   const h = deps.h; if (typeof h !== 'function') throw new Error('trade/adminapi mount needs { h }');
   const db = () => deps.db || require('../db');
   const feedMod = () => require('./feed');
-  // the feed and engine only while FundedSky Trade is on (feed.enabled); never started from here
+  // the feed and engine only while FundedSky X is on (feed.enabled); never started from here
   const FEED = () => (deps.feed !== undefined ? (typeof deps.feed === 'function' ? deps.feed() : deps.feed) : feedMod().enabled() ? feedMod().get() : null);
   const ENG = () => (deps.engine !== undefined ? (typeof deps.engine === 'function' ? deps.engine() : deps.engine) : feedMod().enabled() ? require('./engine').get() : null);
   const BR = deps.boroles || require('../boroles');
   const can = (u, ...roles) => !!u && (u.role === 'admin' || roles.includes(u.role));
   const needRead = (u) => { if (!u || !BR.rolesFor(BOARD).concat('admin').includes(u.role)) bad('This is not available for your role.', 403); };
-  const needWrite = (u) => { if (!can(u, ...WRITERS)) bad('Only admins and the risk team can change FundedSky Trade controls.', 403); };
+  const needWrite = (u) => { if (!can(u, ...WRITERS)) bad('Only admins and the risk team can change FundedSky X controls.', 403); };
   const staffGate = deps.gate || ((req, res, next) => { if (req.user && req.user.id === 0) return res.status(403).json({ error: 'API keys cannot use this.' }); return require('../auth').needStaff(req, res, next); });
   const R = express.Router();
   R.use(staffGate);
@@ -331,7 +331,7 @@ function mount(app, deps = {}) {
       const v = await lockKv(t, KEY_CFG); const from = feesOf(v);
       if (FEE_KEYS.every((k) => from[k] === to[k])) return { changed: false };
       Object.assign(v, to); await saveKv(t, KEY_CFG, v);
-      await auditIn(t, req.user.id, 'trade.fees', KEY_CFG, { from, to, reason, applies: 'new fills on FundedSky Trade; new external-engine accounts get the crypto pair; existing fills and engine accounts unchanged' });
+      await auditIn(t, req.user.id, 'trade.fees', KEY_CFG, { from, to, reason, applies: 'new fills on FundedSky X; new external-engine accounts get the crypto pair; existing fills and engine accounts unchanged' });
       return { changed: true, from };
     });
     if (out.changed) events.emit('cfg');

@@ -144,7 +144,7 @@ T2('Phase 1 pass opens exactly one Phase 2 (outbox retried, called again, run wi
   const all = await Promise.all([core.openPhase2(null, A.id), core.openPhase2(null, A.id), B.openMissingPhase2({ graceMs: 0 })]);
   assert.equal(all[0].id, p2.id); assert.equal(all[1].id, p2.id); assert.equal(all[2].opened.length, 0);
   assert.equal((await kids(A.id)).length, 1); assert.equal(mails(A.uid, 'phase2').length, 1);
-  // Phase 2 trades on FundedSky Trade with the Phase 2 target (5%) and Phase 1's loss limits
+  // Phase 2 trades on FundedSky X with the Phase 2 target (5%) and Phase 1's loss limits
   const t2 = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [p2.id]);
   assert.equal(t2.kind, 'eval'); assert.equal(t2.status, 'active'); assert.equal(t2.rules.target, 2500); assert.deepEqual(t2.rules.lines, { max: 46000, target: 52500 });
   assert.equal(t2.rules.stage, 2); assert.equal(t2.rules.dll, 2000);
@@ -250,7 +250,7 @@ T2('one-step: pass and fund unchanged (no Phase 2); labels', async () => {
   assert.equal(mails(A.uid, 'agreement').length, 1); assert.equal(mails(A.uid, 'phase2').length, 0);
   assert.equal((await db.one("SELECT meta FROM audit WHERE action='rule.pass' AND target=$1", [A.id])).meta.phase, undefined);
   const out = await core.signAgreement(A.uid, A.id); const f = await fsRow(out.funded); assert.equal(f.kind, 'funded'); assert.equal(f.steps.root, undefined);
-  // trade account labels (FundedSky Trade picker)
+  // trade account labels (FundedSky X picker)
   const L = require('../../server/trade/api').labelOf;
   const CA = require('../../server/catalog'); const nm = CA.displayName('classic2', { cat }); const k = CA.fmtK(50000);
   assert.equal(L({ kind: 'eval' }, { plan: 'classic', size: 50000, kind: 'evaluation', stage: 1 }, cat), `${String(cat.plans.find((p) => p.id === 'classic').name).replace(/ Plan$/, '')} ${k} Evaluation`, 'one-step label as before');
@@ -279,7 +279,7 @@ T2('refund race: a refunding order or open chargeback holds Phase 2; refunded or
   // open chargeback: held the same way
   const C = await buy(); await passP1(C.id); await db.q("UPDATE orders SET meta = meta || '{\"chargeback\":\"open\"}' WHERE id=$1", [C.order]);
   assert.equal((await core.openPhase2(null, C.id)).blocked, 'chargeback_open'); assert.equal((await fsRow(C.id)).phase, 'passed'); assert.equal((await kids(C.id)).length, 0);
-  // refunded, or a lost chargeback: Phase 1 closes here and on FundedSky Trade; asked again, nothing more happens
+  // refunded, or a lost chargeback: Phase 1 closes here and on FundedSky X; asked again, nothing more happens
   const shut = [];
   for (const [how, why, reason] of [["status='refunded', refunded_at=now()", 'refunded', 'Order refunded'], ["meta = meta || '{\"chargeback\":\"lost\"}'", 'chargeback_lost', 'Chargeback']]) {
     const X = await buy(); shut.push(X.id); await passP1(X.id); await db.q(`UPDATE orders SET ${how} WHERE id=$1`, [X.order]);
