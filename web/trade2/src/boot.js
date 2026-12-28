@@ -1,4 +1,4 @@
-/* FundedSky X v2: the shared boot. Builds the store, theme and router around the engine it is given, merges every area's
+/* SkyX v2: the shared boot. Builds the store, theme and router around the engine it is given, merges every area's
    MOUNTS and mounts the shell. Used by main.js (preview: mock engine and demo states) and main-live.js (the live platform).
    Nothing here may import the mock or the demo states: the live build (scripts/build-trade2.js) refuses them. */
 
@@ -20,7 +20,7 @@ import { MOUNTS as marketsMounts } from './markets/index.js';
 import * as marketsArea from './markets/index.js';
 import { MOUNTS as accountsMounts } from './accounts/index.js';
 
-/* the browser tab: "BTC-USD 92,430 · FundedSky X", following the chosen market's last price */
+/* the browser tab: "SkyX · BTC-USD 92,430" (name first, as on the brand sheet), following the chosen market's last price */
 function tabTitle(ctx) {
   let unsub = () => {};
   const watch = () => {
@@ -30,7 +30,7 @@ function tabTitle(ctx) {
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
       if (!t || !Number.isFinite(t.last)) return;
       const shown = t.last >= 1000 ? fmt.num(t.last, 0) : fmt.price(t.last, m);
-      const title = fmt.pairName(m.id) + ' ' + shown + ' \u00b7 FundedSky X';
+      const title = 'SkyX \u00b7 ' + fmt.pairName(m.id) + ' ' + shown;
       if (document.title !== title) document.title = title;
     });
   };
@@ -147,7 +147,7 @@ async function start(setup) {
   if (l) l.remove();
 }
 
-export function boot(setup, errorHtml = 'FundedSky X could not start. <a href="">Try Again</a>') {
+export function boot(setup, errorHtml = 'SkyX could not start. <a href="">Try Again</a>') {
   start(setup).catch((e) => {
     console.error(e);
     const l = document.getElementById('t2load');

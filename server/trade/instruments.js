@@ -1,4 +1,4 @@
-// FundedSky X: our own market ids and categories, built from Hyperliquid's market lists (server/trade/hl.js parseMeta).
+// SkyX: our own market ids and categories, built from Hyperliquid's market lists (server/trade/hl.js parseMeta).
 //
 // Ids are ours and never depend on another dex's list, so an id saved on an order always means the same market:
 //   main dex (crypto perps)       BTC  -> BTC-PERP

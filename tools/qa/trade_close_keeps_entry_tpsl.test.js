@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky X: when a position goes flat (a 100% close, Close All, a TP/SL that flattens it) the TP/SL of a different entry
+// SkyX: when a position goes flat (a 100% close, Close All, a TP/SL that flattens it) the TP/SL of a different entry
 // order still resting in the same market are kept: 'waiting' ones stay waiting, ones a partial fill made active go back to
 // waiting, and they become active when that entry fills. The closed position's own TP/SL and reduce-only orders are cancelled,
 // and the waiting TP/SL of a reduce-only order cancelled that way go with it (no orphans).

@@ -1,4 +1,4 @@
-// Paper Trading Engine (PTE): market ids between FundedSky X and the engine, and the leverage class of a PTE instrument.
+// Paper Trading Engine (PTE): market ids between SkyX and the engine, and the leverage class of a PTE instrument.
 // Pure (no network, no database). Plan: /tmp/team/pte/plan.md, section 2 ("Leverage per market class", "Markets").
 //
 // Ours (server/trade/instruments.js)        PTE (Instrument.instrumentId, kind PERPETUAL_LINEAR)

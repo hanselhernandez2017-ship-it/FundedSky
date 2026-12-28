@@ -4,7 +4,7 @@
 //
 // - Payout Split reward (type split): priced by the funded account's size (bySize: { "50000": 48500, ... }). What it is worth is
 //   (value - the account's split)% of one payout, and a trader redeems it knowing the payout to come, so it is priced at its most:
-//   the largest payout the size allows (catalog payout cap: 8% of the size on FundedSky X, $16,000 on $200K). The price never
+//   the largest payout the size allows (catalog payout cap: 8% of the size on SkyX, $16,000 on $200K). The price never
 //   goes below that value bought at the best credit rate (splitFloor): 80% -> 90% on $50K = 10% of $4,000 = $400 = 48,300 credits.
 //   A size missing from the table cannot take the reward.
 // - Discount rewards (type discount) have a dollar cap (maxOff), sent with the code (coupons.meta.maxOff; core.priceCart honours it).
@@ -59,7 +59,7 @@ function splitFloor(cat, pcfg, size, value) {
   return Math.max(1, Math.ceil(pts - 1e-9));
 }
 // The built-in table: the floor rounded up to 500 credits. Without a catalog (rewardDef reading a reward saved without a table) the
-// FundedSky X numbers are used: payouts up to 8% of the size, 80% split, about 121 credits per $1.
+// SkyX numbers are used: payouts up to 8% of the size, 80% split, about 121 credits per $1.
 function splitTable(value, cat, pcfg) {
   return Object.fromEntries(SIZES.map((s) => [String(s), up(cat ? splitFloor(cat, pcfg, s, value) : Math.max(0, Number(value) - BASE_SPLIT_DEF) / 100 * (s * CAP_PCT_DEF / 100) * RATE_DEF, 500) || 500]));
 }

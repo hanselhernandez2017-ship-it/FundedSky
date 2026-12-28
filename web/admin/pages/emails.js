@@ -70,7 +70,7 @@ function startEmails(root) {
   const SENDERS = EMD.defs.SENDERS; const SAMPLE0 = EMD.sample || EMD.defs.SAMPLE; let CUR = null;
   // Sample values for the email being shown: the shared sample plus that email's own overrides
   const SAMPLE = new Proxy({}, { get: (t, k) => { const o = ((EMD.defs.SAMPLE_FOR || {})[CUR] || {}); return k in o ? o[k] : SAMPLE0[k]; } });
-  const MERGE = [['{first_name}', 'First name'], ['{account}', 'Account number'], ['{plan}', 'Plan name'], ['{size}', 'Account size'], ['{trade_url}', 'FundedSky X link (default trade.fundedsky.com)'], ['{trade_cta}', 'FundedSky X button text (default Open FundedSky X)'], ['{trade_acct}', 'FundedSky X account (row left out when empty)'], ['{fee_refund}', 'Fee Back refund on the first payout (row left out when none)'], ['{code}', 'One-time code'], ['{amount}', 'Amount'], ['{order}', 'Order number'], ['{ticket}', 'Ticket number']];
+  const MERGE = [['{first_name}', 'First name'], ['{account}', 'Account number'], ['{plan}', 'Plan name'], ['{size}', 'Account size'], ['{trade_url}', 'SkyX link (default trade.fundedsky.com)'], ['{trade_cta}', 'SkyX button text (default Open SkyX)'], ['{trade_acct}', 'SkyX account (row left out when empty)'], ['{fee_refund}', 'Fee Back refund on the first payout (row left out when none)'], ['{code}', 'One-time code'], ['{amount}', 'Amount'], ['{order}', 'Order number'], ['{ticket}', 'Ticket number']];
   const ST = Object.assign({ on: {}, paused: {}, custom: {}, customFlow: {}, hist: {} }, F.st('emails.state', {}));
   // an email marked off in its design (the daily summary) is off until turned on here; turning it on saves on[id] = true (server/mail.js tplOf)
   const offDef = (id) => !!(EMD.defs.E[id] && EMD.defs.E[id].off);
@@ -133,7 +133,7 @@ function startEmails(root) {
   const STB = { Sent: 'plain', Queued: 'ret', 'Not Sent': 'ret', 'Test Mode': 'ret', Delivered: 'plain', Opened: 'sched', Clicked: 'live', Bounced: 'err', Failed: 'err', Complaint: 'draft', Suppressed: 'ret' };
 
   // ---------- email preview ----------
-  const GROUP_LABEL = { competitions: 'Competitions', signup: 'Welcome', orders: 'Orders', abandon: 'Checkout', progress: 'Evaluation', breach: 'Evaluation', funded: 'Funded', payouts: 'Payouts', billing: 'Billing', security: 'Security', rules: 'Rules', platforms: 'FundedSky X', affiliates: 'Affiliates', support: 'Support', marketing: 'News' };
+  const GROUP_LABEL = { competitions: 'Competitions', signup: 'Welcome', orders: 'Orders', abandon: 'Checkout', progress: 'Evaluation', breach: 'Evaluation', funded: 'Funded', payouts: 'Payouts', billing: 'Billing', security: 'Security', rules: 'Rules', platforms: 'SkyX', affiliates: 'Affiliates', support: 'Support', marketing: 'News' };
   // The preview is the exact email the server sends (POST /emails/preview renders it with server/mail.js), drawn in a frame.
   // Each version (the email plus any unsaved edits) is fetched once and kept, so redraws while editing stay instant.
   const PV = {}; const PVT = {};
@@ -251,7 +251,7 @@ function startEmails(root) {
   // On an error the drawer opens again with what was typed and the error on top.
   const AN = Object.assign({ keys: {}, audiences: {}, platforms: [], can: false }, EMD.announce || {});
   function annSend(e, v0, err) {
-    const A = AN.keys[e.id]; if (!A) return; v0 = v0 || {}; const platName = (x) => (x === 'FundedSky Trade' ? 'FundedSky X' : x); const plats = [['', 'Pick a Platform']].concat(AN.platforms.map((x) => [x, platName(x)]));
+    const A = AN.keys[e.id]; if (!A) return; v0 = v0 || {}; const platName = (x) => (x === 'FundedSky Trade' ? 'SkyX' : x); const plats = [['', 'Pick a Platform']].concat(AN.platforms.map((x) => [x, platName(x)]));
     const fields = [{ k: 'audience', label: 'Who Gets It', type: 'select', options: A.aud.map((k) => [k, AN.audiences[k]]), value: v0.audience || A.aud[0] }];
     if (A.plat) fields.push({ k: 'platform', label: A.plat.label, type: 'select', options: plats, value: v0.platform || '', req: 'Pick a platform for ' + A.plat.label, hint: A.plat.filter ? 'Only traders with a live account on this platform get it, unless Who Gets It is All Traders With a Confirmed Email.' : '' });
     A.f.forEach((f) => fields.push({ k: f.k, label: f.label, type: f.type === 'platform' ? 'select' : f.type === 'textarea' ? 'textarea' : 'text', options: f.type === 'platform' ? plats : undefined, max: f.max, rows: 4, req: f.req ? 'Fill in ' + f.label : false, hint: f.hint, ph: f.ph, value: v0[f.k] || '', check: f.pair ? (x, out) => (!x !== !out[f.pair] ? 'Fill in both ' + f.label + ' and ' + (A.f.find((y) => y.k === f.pair) || {}).label + ', or leave both empty' : '') : undefined }));
@@ -261,7 +261,7 @@ function startEmails(root) {
       F.api('/emails/announce', Object.assign({ preview: true }, body)).then((r) => {
         if (!r.n) { annSend(e, v, 'Nobody is in this audience. Pick another audience or platform.'); return; }
         const skip = r.off ? ` ${num(r.off)} of them turned off Progress Emails and will be skipped.` : '';
-        F.confirm('Send to ' + num(r.n) + (r.n === 1 ? ' Trader' : ' Traders'), `"${r.subject}" goes to ${r.audience}${A.plat && v.platform ? ' (' + (v.platform === 'FundedSky Trade' ? 'FundedSky X' : v.platform) + ')' : ''}: ${num(r.n)} ${r.n === 1 ? 'trader' : 'traders'}.${skip} It can't be taken back once sent.`, 'Send Now').then((y) => { if (!y) return;
+        F.confirm('Send to ' + num(r.n) + (r.n === 1 ? ' Trader' : ' Traders'), `"${r.subject}" goes to ${r.audience}${A.plat && v.platform ? ' (' + (v.platform === 'FundedSky Trade' ? 'SkyX' : v.platform) + ')' : ''}: ${num(r.n)} ${r.n === 1 ? 'trader' : 'traders'}.${skip} It can't be taken back once sent.`, 'Send Now').then((y) => { if (!y) return;
           F.api('/emails/announce', body).then((r2) => toast(`Sending to ${num(r2.n)} ${r2.n === 1 ? 'trader' : 'traders'}. Each email shows in Email Logs.`)).catch((x) => annSend(e, v, x.message)); });
       }).catch((x) => annSend(e, v, x.message));
     });

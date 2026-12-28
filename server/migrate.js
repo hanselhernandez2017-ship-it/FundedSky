@@ -5,7 +5,7 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   await db.q(fs.readFileSync(path.join(__dirname, 'mk_schema.sql'), 'utf8')); // Marketing board tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
-  await tradeSchema(); // FundedSky X: simulated perps (additive, idempotent)
+  await tradeSchema(); // SkyX: simulated perps (additive, idempotent)
   await pteSchema();
   await qtyNumeric();
   const c = await db.one('SELECT id FROM catalog WHERE id=1');

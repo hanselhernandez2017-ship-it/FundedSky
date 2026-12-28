@@ -16,7 +16,7 @@ const DEF = {
   allin: { on: true, th: [80], sev: 'low', act: 'alert' }, consistency: { on: true, th: [40], sev: 'low', act: 'alert' }, vpn: { on: true, th: [1], sev: 'medium', act: 'alert' },
   multi: { on: true, th: [5, 3], sev: 'high', act: 'hold' }, weekend: { on: true, th: [0], sev: 'medium', act: 'alert' }, chargeback: { on: true, th: [3], sev: 'medium', act: 'alert' }, payoutpat: { on: false, th: [70], sev: 'medium', act: 'alert' },
   review: { on: true, th: [0], sev: 'high', act: 'alert' },
-  // FundedSky X (perpetuals) detectors
+  // SkyX (perpetuals) detectors
   lev: { on: true, th: [90, 1], sev: 'medium', act: 'alert' }, oi: { on: true, th: [80], sev: 'medium', act: 'alert' },
   funding: { on: true, th: [5, 5, 3], sev: 'medium', act: 'alert' }, latency: { on: true, th: [30, 75, 20], sev: 'high', act: 'hold' },
   // Trading engine (PTE) risk flags (pte_flags, written by server/pte/ingest.js): an extra signal, always Alert Only (ALERT_ONLY)
@@ -132,7 +132,7 @@ async function actSevere() {
   return { set, kept };
 }
 
-// ---- FundedSky X (perps) detectors ----
+// ---- SkyX (perps) detectors ----
 const PERPS = () => require('./rules');
 const H1 = 3600e3;
 // Round trips from fills (oldest first): flat to flat, or flat to a side flip, on one market of one trade account (same split as journal_perps.roundTrips). { acct, market, open, close, sec, realized, fills }
@@ -302,7 +302,7 @@ async function scan(opts) {
   // A rule set to close never closes on its own: the alert is High and recommends closing for staff to decide
   const add = (key, type, accIds, uids, sum, ev, rec, when) => { if (!cfg[type] || cfg[type].on === false || RETIRED.includes(type)) return; const cl = cfg[type].act === 'close'; out.push({ key, type, sev: cl ? 'high' : cfg[type].sev, accts: [...new Set(accIds)], uids: [...new Set(uids)], traders: [...new Set(uids)].map((i) => (U[i] ? short(U[i]) : '?')), sum, ev, rec: cl ? 'Recommended: Close the Account. Needs staff confirmation. ' + rec : rec, when: when || new Date().toISOString() }); };
 
-  // copy trading, hedging and group trading are read from FundedSky X fills (riskperps.js, below)
+  // copy trading, hedging and group trading are read from SkyX fills (riskperps.js, below)
   // shared IP
   { const by = {}; sess.forEach((s) => { if (!s.ip || /^(127\.|::1|::ffff:127)/.test(s.ip)) return; (by[s.ip] = by[s.ip] || new Set()).add(s.user_id); });
     Object.entries(by).filter(([, v]) => v.size >= cfg.share.th[0]).forEach(([ip, v]) => { const ids = [...v]; add('share:' + ip, 'share', accts.filter((a) => v.has(a.user_id) && ['active', 'passed', 'review'].includes(a.phase)).map((a) => a.id), ids, `${ids.length} traders logged in from the same IP address.`, { h: ['Trader', 'IP', 'Device'], rows: sess.filter((s) => s.ip === ip).slice(0, 10).map((s) => [U[s.user_id] ? short(U[s.user_id]) : '?', ip.replace(/\.\d+\.\d+$/, '.x.x'), (s.ua || '').slice(0, 40)]) }, 'Could be a household or an office. Check identities and trades before acting.'); }); }
@@ -365,7 +365,7 @@ async function scan(opts) {
     rows.forEach((o) => { if (o.pr) add('review:pay:' + o.code, 'review', [], [o.user_id], `Order ${o.code} was paid but held: ${o.pr.why}`, { h: ['Order', 'Processor', 'Charged'], rows: [[o.code, String(o.pr.provider || ''), o.pr.charged ? `${(Number(o.pr.charged.amount) / 100).toFixed(2)} ${String(o.pr.charged.currency || '').toUpperCase()}` : 'Unknown']] }, `Approve it as it is (POST /api/admin/orders/${o.code}/review {"action":"approve"}) or refund it ({"action":"refund"}).`, o.pr.at);
       if (o.rf && (o.rf.items || []).length) add('review:refund:' + o.code, 'review', o.rf.accounts || [], [o.user_id], `Order ${o.code} was ${o.rf.chargeback ? 'charged back' : 'refunded'} after cards from its free packs were used. ${o.rf.items.length} ${o.rf.items.length === 1 ? 'thing' : 'things'} could not be taken back automatically.`, { h: ['Card', 'Used On', 'What Happened'], rows: o.rf.items.slice(0, 12).map((x) => [String(x.card || ''), String(x.on || ''), String(x.what || '')]) }, 'Check what the trader kept and close or adjust it by hand if needed.', o.at); }); }
 
-  // FundedSky X (perps): leverage near the class cap, position size against open interest, positions opened just before funding,
+  // SkyX (perps): leverage near the class cap, position size against open interest, positions opened just before funding,
   // and fills that keep landing right before a move. Pure detectors (perpsDetect) over what the trade tables hold.
   { const pd = await perpsData(since);
     const hits = perpsDetect({ fills: pd.fills, positions: pd.positions, funding: pd.funding, th: { lev: cfg.lev.th, oi: cfg.oi.th, funding: cfg.funding.th, latency: cfg.latency.th }, oiOf: pd.oiOf, on: { lev: cfg.lev.on !== false, oi: cfg.oi.on !== false, funding: cfg.funding.on !== false, latency: cfg.latency.on !== false } });
@@ -434,7 +434,7 @@ const NAME = { hedge: 'Hedging Across Accounts', copy: 'Copy Trading Between Tra
 const PAY_BELL = ['A payout on your account is being reviewed', 'Our team is taking a closer look before it is approved. You do not need to do anything. Support will contact you if we need more.'];
 const PAUSE_BELL = (ids) => ['New trades are paused while we review your account', `You cannot open new trades on ${ids.join(', ')} for now. Support will contact you if we need anything.`];
 
-// FundedSky X accounts: the reason the trader sees on an automatic pause (never the rule or the alert), and the engine key
+// SkyX accounts: the reason the trader sees on an automatic pause (never the rule or the alert), and the engine key
 // for the pause, once per alert record (an alert key raised again later gets a new record time, so a new key)
 const PW = require('./perpsw');
 const RISK_REASON = 'Under review';
@@ -501,7 +501,7 @@ async function act(alert, what, U) {
     // only an account nobody has paused: a staff pause or a dispute pause stays theirs
     const r = await db.one("UPDATE accounts SET sim = COALESCE(sim,'{}'::jsonb) || jsonb_build_object('paused', true, 'riskPause', $2::text) WHERE id=$1 AND phase = ANY($3) AND (sim->>'paused') IS NULL RETURNING id", [id, rec.key, OPEN_PHASES]);
     if (!r) continue;
-    // FundedSky X (perps): paused in the engine too (new exposure refused, closing allowed), once per alert (key). The outbox
+    // SkyX (perps): paused in the engine too (new exposure refused, closing allowed), once per alert (key). The outbox
     // tells the trader (bell and email, neutral reason), so the scan's own bell leaves this account out. A trade account the engine
     // does not pause (not active, or no live price) gives the claim back: nothing is paused that the trader could still trade on.
     let trade = null; const ta = await PW.tradeOf(id);
@@ -541,12 +541,12 @@ async function release(key, by, why) {
     if (heir) { const moved = await db.one("UPDATE accounts SET sim = jsonb_set(sim, '{riskPause}', to_jsonb($2::text)) WHERE id=$1 AND sim->>'riskPause' = $3 RETURNING id", [id, heir.key, key]); if (moved) { heir.paused.push(id); await autoPut(heir.key, heir); } continue; }
     const a = await db.one("UPDATE accounts SET sim = sim - 'paused' - 'riskPause' WHERE id=$1 AND sim->>'riskPause' = $2 RETURNING id, user_id, phase", [id, key]);
     if (!a) continue;
-    // FundedSky X (perps): unpaused in the engine (once per release: the key), only while the pause there is still the scan's;
+    // SkyX (perps): unpaused in the engine (once per release: the key), only while the pause there is still the scan's;
     // the outbox tells the trader, so the scan's own bell leaves this account out
     const ta = await PW.tradeOf(id); let trade = null;
     if (ta && ta.engine === 'pte') { try { trade = await pteResume(ta, rec, key); } catch (e) { trade = { failed: e.message }; }
       if (trade.failed) { require('./integrations').alert('risk', `:warning: ${id} (trading engine) could not be reopened after alert ${key} was decided (${trade.failed}). Set it to Open on the Trading Engine page.`).catch(() => {}); trade = null; } }
-    else if (ta) { if (ta.status === 'paused' && ta.closed_reason === RISK_REASON) { try { trade = await PW.unpause(id, { reason: 'Review finished', key: pauseKey(rec, id) + ':end:' + Date.parse(rec.closedAt) }); } catch (e) { console.error('risk autoresume', id, e.message); require('./integrations').alert('risk', `:warning: ${id} (FundedSky X) could not be unpaused after alert ${key} was decided (${e.message}). Resume it by hand.`).catch(() => {}); } } }
+    else if (ta) { if (ta.status === 'paused' && ta.closed_reason === RISK_REASON) { try { trade = await PW.unpause(id, { reason: 'Review finished', key: pauseKey(rec, id) + ':end:' + Date.parse(rec.closedAt) }); } catch (e) { console.error('risk autoresume', id, e.message); require('./integrations').alert('risk', `:warning: ${id} (SkyX) could not be unpaused after alert ${key} was decided (${e.message}). Resume it by hand.`).catch(() => {}); } } }
     await core.audit(null, 'account.autoresume', id, Object.assign({}, meta, !ta ? {} : ta.engine === 'pte' ? { trade: true, engine: 'pte', tradeStatus: (trade && trade.status) || ta.status, skipped: (trade && trade.skipped) || undefined } : { trade: true, tradeStatus: trade ? trade.status : ta.status }));
     if (!ta && OPEN_PHASES.includes(a.phase)) (freedAcc[a.user_id] = freedAcc[a.user_id] || []).push(id); }
   for (const [uid, codes] of Object.entries(freedPay)) await core.notify(null, +uid, codes.length === 1 ? `Payout ${codes[0]} is back in review` : 'Your payouts are back in review', 'Our check is done. Your payout continues through the usual review.', 'payouts');

@@ -60,7 +60,7 @@ function body(cat, pay) {
     + '<li><b>Funding applies</b> to open perpetual positions and counts toward your equity.</li>'
     + '<li><b>Maintenance margin.</b> An account also ends if equity falls below the maintenance margin of your open positions.</li>'
     + '<li><b>Stale prices halt a market.</b> Nothing fills and rule checks wait; positions are judged on the next fresh price, which can be past a loss line.</li></ul>');
-  out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on FundedSky X.</p>'
+  out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on SkyX.</p>'
     + table(['Market', 'Maximum Leverage'], [['BTC and ETH', L('btc_eth')], ['Top 10 Crypto Markets', L('top10')], ['Other Crypto', L('crypto')], ['Stocks and Indices', L('equity')], ['Metals and Energy', L('metals_energy')], ['Forex', L('fx')]])
     + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest. Thin markets are limited to 3x leverage and a smaller position size.</p>`);
   // the split, the 90% Split add-on's split and the between-payouts rule as the engine reads them (rules.js perpsSet: split90 from the

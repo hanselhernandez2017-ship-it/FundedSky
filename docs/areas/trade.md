@@ -1,7 +1,12 @@
-# Area: FundedSky Trade (trade.fundedsky.com)
+# Area: SkyX, the trading platform (trade.fundedsky.com)
 
 Our own web trading screen for simulated perpetuals. Phase 1: a free $50,000 Practice account for any signed-in user; signed out,
 the screen is read only. Prices are Hyperliquid's public market data; every fill is simulated on our server.
+**Name and logo** (owner, Dec 28 2026): **SkyX**, logo Option C "Glass X" (not "FundedSky X", not "FundedSky Trade"). In text:
+"SkyX" (one word, capital S and X); where the company must be named, "SkyX by FundedSky" or "SkyX, our trading platform". The
+stored platform key stays `FundedSky Trade` (`accounts.platform`, order lines, catalog); `util.platformName()` shows it as SkyX.
+Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text was renamed once by `server/brandrename.js`
+(kv `migr.brandskyx.v1`; legal text and the email footer's legal line are skipped and listed for LEG).
 **Who works here:** the engine, schema, routing and anything touching money-like numbers is senior-dev work with reviewer sign-off.
 
 ## Files
@@ -16,6 +21,7 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
 | HTTP API and the live stream (server-sent events) | `server/trade/api.js` (mounted in `server/index.js`) |
 | Tables `trade_accounts`, `trade_orders`, `trade_fills`, `trade_positions`, `trade_funding` | `server/trade/schema.sql` (loaded by `server/migrate.js`) |
 | The page | `web/trade/trade.js`, `web/trade/trade.css`; built to `web/dist/trade.html` by `scripts/build-web.js` |
+| SkyX wordmark, lock-up and icons (rules: `docs/areas/design-system.md` › Logo) | Trade 2 header `web/trade2/src/shell/shell.js` LOGO + `shell.css .logo`; phone account bar icon `.t2-abar::before` (`x-mark-56/84.png`); loading lock-up `web/trade2/index.html`; share card `web/trade2/src/share/card.js`; old page `web/trade/trade.js`; Coming Soon `scripts/build-web.js`; tab and app icons `web/runtime/x-*` drawn by `tools/brand/skyxmark.py`, linked on the trade host only (`build-web.js X_ICONS`, `build-trade2.js`, `server/index.js /favicon.ico`) |
 | Chart library (TradingView Lightweight Charts 5.3.0, Apache-2.0, vendored unchanged) | `web/vendor/lightweight-charts/` → `/static/lwc.js`, `/static/lwc-LICENSE.txt` |
 | Personal risk controls (Risk Settings): loss limit, profit lock, max trades, Lock Me Out; table `trade_personal`; trader API `/api/trade/personal*`; staff release `POST /api/admin/trade/personal/:id/release` | `server/trade/personal.js`, `server/trade/personalapi.js`, `web/trade2/src/accounts/risk.js`; tests `tools/qa/trade_personal.test.js` |
 | Tests and Hyperliquid fixtures | `tools/qa/trade_engine.test.js`, `tools/qa/fixtures/hl/` |

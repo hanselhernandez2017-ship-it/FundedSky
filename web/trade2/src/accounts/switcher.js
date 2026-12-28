@@ -201,7 +201,7 @@ function mountBar(el, ctx) {
   let key = null;
   const inn = ctx.store.get().session.signedIn;
   el.innerHTML = inn ? '<button type="button" class="ac-bar2" aria-haspopup="dialog" aria-expanded="false"></button>'
-    : '<div class="ac-bar2 out"><span>Sign In To Trade</span><button type="button" class="btn sm pri" data-act="signin">Sign In</button></div>';
+    : '<div class="ac-bar2 out"><span class="logo" role="img" aria-label="SkyX"><span>sky</span><b>X</b></span><button type="button" class="btn sm pri" data-act="signin">Sign In</button></div>';
   if (!inn) return () => {};
   const btn = el.querySelector('.ac-bar2');
   const paint = () => {

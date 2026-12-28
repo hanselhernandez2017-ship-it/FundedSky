@@ -115,7 +115,7 @@ async function release(t, ta, p) {
   return { queued: x.id, status: x.status };
 }
 
-// bridge.payLockSync for a PTE account: the same contract, audit rows and texts as the FundedSky X lock. pay_lock = the code of
+// bridge.payLockSync for a PTE account: the same contract, audit rows and texts as the SkyX lock. pay_lock = the code of
 // the account's open payout; else of a final payout the engine account is still CLOSE_ONLY for (HELD); else NULL. Orders live on the
 // engine, so they are cancelled by the worker before the request is sent (cancelled is 0 here; the worker audits and tells the count).
 async function lockSync(t, ta, o = {}) {

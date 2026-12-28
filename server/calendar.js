@@ -1,4 +1,4 @@
-// FundedSky X market calendar. Perpetual markets run 24 hours a day, 7 days a week, so there are no market holidays, no early
+// SkyX market calendar. Perpetual markets run 24 hours a day, 7 days a week, so there are no market holidays, no early
 // closes and no "market closed" days. What the calendar knows instead (all in UTC):
 //   - funding: perpetuals settle funding every hour, on the hour (FUNDING_HOURS = 1). fundingTimes and nextFunding give the moments.
 //   - the trading day: it starts at 00:00 UTC (day start equity and the daily loss line reset then). dayStart and nextDayStart.

@@ -79,7 +79,7 @@ function etParts(d = new Date()) {
   const now = new Date(d); const p = Object.fromEntries(ETF.formatToParts(now).map((x) => [x.type, x.value])); const hour = Number(p.hour) % 24; const min = Number(p.minute); const dow = DOW[p.weekday];
   return { now, minute: now.toISOString().slice(0, 16), day: `${p.year}-${p.month}-${p.day}`, hour, min, hm: String(hour).padStart(2, '0') + ':' + p.minute, dow, weekday: dow >= 1 && dow <= 5 };
 }
-// The UTC wall clock for a moment, in the same shape as etParts. FundedSky X markets run 24/7 and its day starts at 00:00 UTC,
+// The UTC wall clock for a moment, in the same shape as etParts. SkyX markets run 24/7 and its day starts at 00:00 UTC,
 // so every perps schedule (market brief, funding, quiz days, tips) reads this, never the Eastern clock.
 function utcParts(d = new Date()) {
   const now = new Date(d); const iso = now.toISOString(); const dow = now.getUTCDay();

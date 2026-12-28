@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky X: the chart's candle read keeps working after a market list's sparkline burst (server/trade/hl.js Budget prio,
+// SkyX: the chart's candle read keeps working after a market list's sparkline burst (server/trade/hl.js Budget prio,
 // server/trade/feed.js candles prio), and an engine account's chart read never answers "Trading on this account is not available"
 // (server/pte/tradeapi.js candles). Production bug: switching markets on a phone (the market list loads one candleSnapshot per row)
 // used the whole Hyperliquid candle budget, so the chart of the market just picked got 503 "Market data is busy" at once.

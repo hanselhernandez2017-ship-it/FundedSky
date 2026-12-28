@@ -96,7 +96,7 @@ const FUTURES_CATALOG = {
 // Default catalog: the perps lineup (docs/plans/perps-conversion.md "Plans (catalog)", summary in docs/plans-perps.md).
 // Stored in the catalog table on first boot; the back office edits the stored copy. A database that already has the futures
 // catalog gets the same plans once from server/lineupperps.js.
-// Three plan families, all on our own platform (FundedSky X), each sold as a one-step evaluation (ids sprint, classic, wide) and
+// Three plan families, all on our own platform (SkyX), each sold as a one-step evaluation (ids sprint, classic, wide) and
 // as a two-step evaluation (ids sprint2, classic2, wide2; see TWO_STEP below). Display names (owner, Dec 21 2026): Starter (id sprint),
 // Classic (id classic, Recommended), Pro (id wide). Ids never change: orders, accounts, coupons, packs and links keep them.
 const SIZES = [5000, 10000, 25000, 50000, 100000, 200000];

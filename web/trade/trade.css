@@ -1,4 +1,4 @@
-/* FundedSky X (trade.fundedsky.com). Colours, type and shapes from docs/areas/design-system.md; dark first, light via
+/* SkyX (trade.fundedsky.com). Colours, type and shapes from docs/areas/design-system.md; dark first, light via
    html[data-theme=light]. In light, --sky (#1C84DE, brand) is used for fills, borders and focus; small accent text uses --skytx
    (#1565AD, as the dashboard does) so it keeps 4.5:1 on white. */
 :root{--bg:#08080A;--p1:#111113;--p2:#18181A;--ln:#26262A;--ln2:#1C1C20;--tx:#F4F2F1;--t2:#D4CFCD;--mu:#9C9693;--fa:#8A8582;--sky:#7CC4FF;--skytx:#7CC4FF;--ok:#5FD39B;--no:#F2777F;--wa:#F2C46D;
@@ -21,8 +21,8 @@ a{color:var(--skytx)}
 /* ---------- shell ---------- */
 .tr{display:grid;grid-template-rows:56px minmax(0,1fr);height:100vh;height:100dvh;overflow:hidden}
 .top{display:flex;align-items:center;gap:20px;padding:0 16px;border-bottom:1px solid var(--ln);background:var(--p1);min-width:0}
-.logo{display:inline-flex;align-items:baseline;gap:6px;font-size:19px;font-weight:700;letter-spacing:-.045em;color:var(--tx);text-decoration:none;white-space:nowrap}
-.logo i{font-style:normal;font-size:1em;font-weight:650;letter-spacing:0;padding:.25em .3em .11em;border-radius:.26em;background:#7CC4FF;color:#08080A;line-height:.86;margin-left:-.07em;position:relative;top:.085em}
+.logo{display:inline-flex;align-items:baseline;font-size:20px;font-weight:700;letter-spacing:-.045em;color:var(--tx);text-decoration:none;white-space:nowrap}
+.logo b{font-weight:700;color:var(--sky);margin-left:.01em}
 .mpick{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ln);border-radius:8px;background:var(--p2);font-weight:600;font-size:15px;white-space:nowrap}
 .mpick:hover{border-color:var(--mu)}
 .mpick .cat{font-size:11px;font-weight:500;color:var(--mu);padding:2px 6px;border-radius:999px;background:var(--ln2)}

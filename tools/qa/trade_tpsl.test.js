@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky X (Trade 2 engine calls): setPositionTpSl (set, move, keep, remove a position's TP / SL; side checks against the
+// SkyX (Trade 2 engine calls): setPositionTpSl (set, move, keep, remove a position's TP / SL; side checks against the
 // mark; paused and payout-locked accounts may protect but not grow), modifyOrder (a resting limit or TP / SL changed in place, same
 // checks as placing), equityHistory ([[ms, equity, balance]]) and the state() fields Trade 2 reads (rules, tradingDays, minDays,
 // dayStartEquity for Practice, per-position maintenance, minNotional).

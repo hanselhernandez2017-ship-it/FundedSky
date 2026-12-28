@@ -49,8 +49,8 @@ function blockedBy(S) {
 async function pick(c, a, S) {
   const q = c || db;
   if (S && S.kind === 'funded') {
-    // a funded account of a journey that was on the engine: audited, so staff can see why the funded account is on FundedSky X
-    if (a && a.parent_id && (await parentEngine(q, a.parent_id)) === 'pte') await q.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.funded_on_fs', String(a.id), JSON.stringify({ parent: String(a.parent_id), why: 'Funded accounts stay on FundedSky X until the engine trails the closed balance (owner decision 6)' })]);
+    // a funded account of a journey that was on the engine: audited, so staff can see why the funded account is on SkyX
+    if (a && a.parent_id && (await parentEngine(q, a.parent_id)) === 'pte') await q.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.funded_on_fs', String(a.id), JSON.stringify({ parent: String(a.parent_id), why: 'Funded accounts stay on SkyX until the engine trails the closed balance (owner decision 6)' })]);
     return { engine: 'fs', why: 'funded' };
   }
   if (a && a.parent_id) { const e = await parentEngine(q, a.parent_id); if (e === 'pte') { const b = blockedBy(S); return b ? { engine: 'fs', why: 'blocked:' + b } : { engine: 'pte', why: 'inherit' }; } if (e) return { engine: 'fs', why: 'inherit' }; }
@@ -65,7 +65,7 @@ async function pick(c, a, S) {
     if (!u || !require('../auth').STAFF.includes(u.role)) return { engine: 'fs', why: 'not_staff' };
   }
   let ok = false; try { ok = await configured(); } catch (e) { ok = false; }
-  if (!ok) { if (!warned) { warned = true; console.warn(`[pte] engine mode is ${mode} but the Trading Engine integration is not set up; new accounts stay on FundedSky X`); } return { engine: 'fs', why: 'not_configured' }; }
+  if (!ok) { if (!warned) { warned = true; console.warn(`[pte] engine mode is ${mode} but the Trading Engine integration is not set up; new accounts stay on SkyX`); } return { engine: 'fs', why: 'not_configured' }; }
   const b = blockedBy(S); if (b) return { engine: 'fs', why: 'blocked:' + b };
   return { engine: 'pte', why: mode };
 }

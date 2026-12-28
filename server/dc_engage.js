@@ -1,5 +1,5 @@
 // Discord bot plugin (dc_engage): community posts run by the 1-minute clock (see server/discord.js, section 6). Phase 3, items 10 to 12.
-// FundedSky X perpetuals run 24/7, so every schedule is UTC and runs on weekends too (no holidays, no market hours).
+// SkyX perpetuals run 24/7, so every schedule is UTC and runs on weekends too (no holidays, no market hours).
 //   1. Daily journal (channel journal, a forum): every day from 07:00 UTC, a new post titled "Journal: Thu Dec 4" (the UTC date)
 //      with Today's Plan and Today's Review prompts.
 //   2. Weekly poll (channel community): Mondays from 08:30 UTC, Discord's own poll, 24 hours, the question taken in turn from a

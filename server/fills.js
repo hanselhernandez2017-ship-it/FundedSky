@@ -5,15 +5,15 @@ const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k]).catch
 // Trading Platforms > Settings: one "Connection Is Live" switch per platform (store.platforms.settings, key live<Platform>)
 async function platLive(platform) { const s = (await kv('store.platforms.settings')) || {}; return !!s['live' + String(platform || '').replace(/\W/g, '')]; }
 // The login sentence in the "ready" and "funded" emails and notifications.
-// FundedSky X (perps): no login to send; trade_url (trade.<base>, https://trade.fundedsky.com in production), trade_cta and
+// SkyX (perps): no login to send; trade_url (trade.<base>, https://trade.fundedsky.com in production), trade_cta and
 // trade_acct ("T<id>", the trade account of FundedSky account fsId, read with c inside the purchase's own transaction).
 async function loginVars(platform, fsId, c) {
   const B = require('./trade/bridge');
   const ta = fsId ? await (c || db).one('SELECT id FROM trade_accounts WHERE fs_account=$1', [String(fsId)]).catch(() => null) : null;
   if (ta || platform === B.PLATFORM) {
     const acct = ta ? 'T' + ta.id : ''; const pick = acct ? ` and pick account ${acct}` : '';
-    return { trade_url: ta ? B.tradeUrl().replace(/\/$/, '') + '/?acct=' + acct : B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open FundedSky X${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on FundedSky X with your FundedSky sign-in.',
-      login: '', pw: '', server: '', login_note: `Open FundedSky X${pick} to place your first trade.`, platform_live: true };
+    return { trade_url: ta ? B.tradeUrl().replace(/\/$/, '') + '/?acct=' + acct : B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open SkyX${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on SkyX with your FundedSky sign-in.',
+      login: '', pw: '', server: '', login_note: `Open SkyX${pick} to place your first trade.`, platform_live: true };
   }
   const live = await platLive(platform);
   return live ? { login_how: `Log in to ${platform} with the details below.`, login_pre: `Your ${platform} login is inside.`, pw: 'Set on first login', login_note: `Log in to ${platform} and place your first trade.`, platform_live: true }
@@ -55,7 +55,7 @@ function agreementVars(cat, a) {
   const usd = (v) => '$' + Number(v).toLocaleString('en-US'); const fee = Number(require('./core').feesOf(cat, a).activation) || 0;
   const caps = r.capFirst ? (r.capLater && r.capLater !== r.capFirst ? `${usd(r.capFirst)} on payouts 1 to 3, then ${usd(r.capLater)}` : usd(r.capFirst)) : '';
   const rule = r.mode === 'perps'
-    // FundedSky X accounts: the first payout and later ones differ (trade/payquote.js)
+    // SkyX accounts: the first payout and later ones differ (trade/payquote.js)
     ? `First payout: ${r.winDays} profitable days of ${usd(r.winDayMin)}+. Later payouts: ${r.newDay ? '1 new profitable day' : 'no new days needed'}.${r.consOff ? '' : ` No day above ${r.consistency}% of profit.`} All positions closed.`
     : `${wd} winning ${wd === 1 ? 'day' : 'days'} of $${r.winDayMin || 100}+ for each payout`;
   return { split: R.splitText(r), payout_rule: rule, caps, per_payout: r.profitPct ? `${r.profitPct}% of your profit` : '',

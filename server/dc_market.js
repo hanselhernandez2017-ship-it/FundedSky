@@ -1,5 +1,5 @@
 // Discord bot plugin (dc_market): market data posts run by the 1-minute clock (see server/discord.js, section 6).
-// FundedSky X markets are perpetuals and run 24 hours a day, 7 days a week: no holidays, no opens, no closes. Every schedule
+// SkyX markets are perpetuals and run 24 hours a day, 7 days a week: no holidays, no opens, no closes. Every schedule
 // here is UTC and runs on weekends too. The trading day is the UTC day (it starts at 00:00 UTC).
 //   1. Daily Market Brief (channel market): 08:00 to 09:00 UTC every day, for the markets in MARKETS (the top crypto perps, then a
 //      commodity, an index and a stock from the other classes in server/trade/instruments.js): the prior UTC day's close, the price
@@ -9,14 +9,14 @@
 // week ("Market Brief Is Waiting for a Price Feed"). A market whose numbers are missing, not finite or older than they should be is
 // left out; with every market left out nothing is posted, and when a feed is connected the mod log gets one note a day instead
 // ("Market Brief Skipped: Price Data Was Stale").
-// The feed plugs in through an adapter (setFeed, or the FundedSky X feed, server/trade/feed.js, only when it runs on
+// The feed plugs in through an adapter (setFeed, or the SkyX feed, server/trade/feed.js, only when it runs on
 // Hyperliquid: the local replay feed makes up prices, so it is never used here):
 //   getQuotes(ids)       -> { 'BTC-PERP': { last: number, at: Date|ms } }          the latest price for each market id
 //   getSession(id, day)  -> { open, high, low, close, at, final } | null           the UTC day 'YYYY-MM-DD'. For today it is the day
 //                           so far; at is when the numbers were last updated; final is true once the day has ended.
 // Every post is claimed with postOnce. An unset channel is skipped quietly. Embeds are #7CC4FF with Title Case titles.
 const DC = () => require('./discord');
-// Market ids as FundedSky X names them (server/trade/instruments.js idOf). Markets the feed does not list are simply left out.
+// Market ids as SkyX names them (server/trade/instruments.js idOf). Markets the feed does not list are simply left out.
 const MARKETS = ['BTC-PERP', 'ETH-PERP', 'SOL-PERP', 'XRP-PERP', 'DOGE-PERP', 'HYPE-PERP', 'XYZ-GOLD-PERP', 'XYZ-CL-PERP', 'XYZ-SPX-PERP', 'XYZ-NVDA-PERP'];
 const symOf = (id) => String(id).replace(/-PERP$/, '').replace(/^XYZ-/, '');
 const nameOf = (id) => { const sym = symOf(id); return (require('./trade/instruments').NAMES || {})[sym] || sym; };
@@ -29,7 +29,7 @@ let override = null;
 const did = new Set();
 // Plug a feed in (or null to remove it). Used by tests with a fake feed.
 const setFeed = (f) => { override = f || null; };
-// FundedSky X's own feed as an adapter: the mid for the price, hourly candles grouped by UTC day for the sessions
+// SkyX's own feed as an adapter: the mid for the price, hourly candles grouped by UTC day for the sessions
 function tradeFeed() {
   try {
     const F = require('./trade/feed'); if (!F.enabled() || F.mode() !== 'hyperliquid') return null; const feed = F.get();
@@ -56,7 +56,7 @@ const signed = (n) => (n > 0 ? '+' : n < 0 ? '-' : '') + price(Math.abs(n));
 const arrow = (n) => (n > 0 ? '🟢' : n < 0 ? '🔴' : '⚪');
 const pct = (n, base) => (n >= 0 ? '+' : '-') + Math.abs((n / base) * 100).toFixed(2) + '%';
 const plusDays = (day, n) => new Date(new Date(day + 'T12:00:00Z').getTime() + n * 864e5).toISOString().slice(0, 10);
-// The UTC clock for a minute (the plugins get the Eastern clock from the core; FundedSky X runs on UTC)
+// The UTC clock for a minute (the plugins get the Eastern clock from the core; SkyX runs on UTC)
 const U = (at) => DC().utcParts(at.now);
 
 // Fresh, sane numbers for each market. any throw leaves that market out.
@@ -89,7 +89,7 @@ const mondayOf = (day) => plusDays(day, -((new Date(day + 'T12:00:00Z').getUTCDa
 // Why nothing was posted, to the mod log: no feed at most once a week; a connected feed with no fresh prices at most once a day
 async function waitingNote(c, at, f, what) {
   const D = DC(); const mod = D.chan(c, 'mod_log'); if (!mod) return 0; const u = U(at);
-  if (!f) return (await D.postOnce('dc:mkt:nudge:' + mondayOf(u.day), 'Market data nudge', () => D.send(mod, { embeds: [D.embed({ title: 'Market Brief Is Waiting for a Price Feed', description: 'The daily market brief and the daily recap are switched off until the FundedSky X price feed is running. Nothing was posted to the market channel. This note comes at most once a week.' })] }))) === 'posted' ? 1 : 0;
+  if (!f) return (await D.postOnce('dc:mkt:nudge:' + mondayOf(u.day), 'Market data nudge', () => D.send(mod, { embeds: [D.embed({ title: 'Market Brief Is Waiting for a Price Feed', description: 'The daily market brief and the daily recap are switched off until the SkyX price feed is running. Nothing was posted to the market channel. This note comes at most once a week.' })] }))) === 'posted' ? 1 : 0;
   return (await D.postOnce('dc:mkt:stale:' + u.day, 'Market data stale note', () => D.send(mod, { embeds: [D.embed({ title: 'Market Brief Skipped: Price Data Was Stale', description: `The ${what} was not posted: the price feed is connected but gave no fresh, complete prices for the listed markets (${MARKETS.slice(0, 4).map(symOf).join(', ')} and others). Nothing was posted to the market channel. Check Trade Health in the back office.` })] }))) === 'posted' ? 1 : 0;
 }
 async function briefPost(c, at) {

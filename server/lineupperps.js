@@ -1,7 +1,7 @@
 // One-time catalog update (Dec 2026, owner decision): FundedSky becomes a perps prop firm (docs/plans/perps-conversion.md,
 // summary in docs/plans-perps.md). For NEW purchases only:
 //   - the perps plans Sprint, Classic (Recommended) and Wide go in first, with their rule sets (planRules, mode 'perps'), the add-ons
-//     90% Split (split90) and Fee Back (feeBack), and the per-trader caps (traderCaps); all trade on FundedSky X
+//     90% Split (split90) and Fee Back (feeBack), and the per-trader caps (traderCaps); all trade on SkyX
 //   - every futures plan (Starter, Essential, Prime, Instant) is retired: active false, nothing else about it changes
 //   - Keep 100% (split100) is retired too (forSale: false, taken off the retired plans, which the Back Office publish check
 //     requires); Free Reset and Daily Payouts stay retired. Definitions are kept: accounts that bought them still read them.
@@ -99,7 +99,7 @@ async function run() {
       // the catalog from before, so Version History can roll back to it even when the history does not have that version yet
       const ov = Number(old.version) || 1;
       if (!vers.some((x) => x && Number(x.v) === ov && x.cat)) vers = [{ v: ov, text: 'Catalog before the perps plans (kept for roll back)', who: 'System update', when: stamp(), count: 0, cat: old }].concat(vers.filter((x) => !(x && Number(x.v) === ov)));
-      const entry = { v: cat.version, text: 'Perps plans: Sprint, Classic and Wide on FundedSky X with 90% Split and Fee Back; futures plans and Keep 100% retired' + (notes.length ? ` (${notes.length} earlier setting${notes.length > 1 ? 's' : ''} replaced: see notes)` : ''), who: 'System update', when: stamp(), count: did.length, notes, cat };
+      const entry = { v: cat.version, text: 'Perps plans: Sprint, Classic and Wide on SkyX with 90% Split and Fee Back; futures plans and Keep 100% retired' + (notes.length ? ` (${notes.length} earlier setting${notes.length > 1 ? 's' : ''} replaced: see notes)` : ''), who: 'System update', when: stamp(), count: did.length, notes, cat };
       await c.q("INSERT INTO kv(k,v) VALUES('store.catalog.versions',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify([entry].concat(vers).slice(0, 30))]);
       const rec = { at: new Date().toISOString(), from: ov, version: cat.version, did, retired, notes: notes.map((n) => ({ what: n.what, plan: n.plan, addon: n.addon })) };
       await c.q('UPDATE kv SET v=$2 WHERE k=$1', [KEY, JSON.stringify(rec)]);

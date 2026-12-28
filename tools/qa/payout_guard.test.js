@@ -384,7 +384,7 @@ e2e('back office: own payout refused on approve (first and second), release, Mar
   r = await A(oTok, `/payouts/${code}/pay`, { tx: TX() }); assert.equal(r.status, 200, r.text); assert.equal(await pst(code), 'paid');
 });
 
-// A FundedSky X funded account (Classic 50K, 80% split) with 3 profitable UTC days and +$900, set up through an in-process engine
+// A SkyX funded account (Classic 50K, 80% split) with 3 profitable UTC days and +$900, set up through an in-process engine
 // on a fake price feed (as payout_lock.test.js fundedReady; nothing reaches Hyperliquid). Everything after that goes over HTTP to the
 // lane server: the payout request, the redeem and the cancel. Its trade account and rows are removed at the end with the account.
 async function perpsFundedReady(uid) {
@@ -404,7 +404,7 @@ async function perpsFundedReady(uid) {
 
 e2e('a split boost is refused while a payout is open on the account, and works once it is cancelled', async () => {
   // the split reward as the store sells it now (content.rewards, priced by funded size in rewardprice.js): its price for a $50K
-  // account and its value, which on FundedSky X is at most 90% (index.js redeem; rules.perpsFinish caps the split)
+  // account and its value, which on SkyX is at most 90% (index.js redeem; rules.perpsFinish caps the split)
   const r5 = (await require('../../server/content').rewards()).find((x) => x.id === 'r5'); assert.ok(r5 && r5.type === 'split', 'r5 is the split reward');
   const price = Number((r5.bySize || {})[50000]); const value = Number(r5.value); assert.ok(price > 0, 'r5 has a $50K price'); assert.ok(value > 80 && value <= 90, 'r5 raises an 80% split, at most to 90%');
   const U = await mkUser('trader3p', { points: price + 1000 }); const tok = await mkSession(U.id); const { id: acct } = await perpsFundedReady(U.id);

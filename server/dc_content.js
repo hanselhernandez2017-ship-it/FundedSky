@@ -1,5 +1,5 @@
 // Discord bot plugin (dc_content): timed posts run by the 1-minute clock (see server/discord.js, section 6).
-// FundedSky X perpetuals run 24/7, so every schedule is UTC and runs on weekends too; there are no market holidays or closes.
+// SkyX perpetuals run 24/7, so every schedule is UTC and runs on weekends too; there are no market holidays or closes.
 //   1. Macro calendar (channel calendar, optional): every day from 07:30 UTC, today's events from the staff-entered content.news list,
 //      High impact first. 15 minutes before CPI, FOMC, NFP or any High impact event a warning. A stale or empty week posts nothing and
 //      sends one nudge a day to the mod log. Event times are the staff-entered times (US Eastern wall clock) and show as Discord
@@ -14,7 +14,7 @@
 // An unset channel is skipped quietly. Embeds are #7CC4FF with Title Case titles.
 const db = require('./db');
 const DC = () => require('./discord');
-// The UTC clock of a minute (the core gives plugins the Eastern clock; FundedSky X runs on UTC)
+// The UTC clock of a minute (the core gives plugins the Eastern clock; SkyX runs on UTC)
 const U = (at) => DC().utcParts(at.now);
 const HM = (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 const addMin = (hm, n) => { const t = Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3)) + n; return HM(Math.floor(t / 60), t % 60); };
@@ -66,7 +66,7 @@ async function calendarPosts(c, at) {
   // Warnings: from 15 minutes before an event until it starts, one post per start time
   const soon = {}; evs.filter((e) => e.at && flagged(e) && at.now >= new Date(e.at.getTime() - 15 * 60000) && at.now < e.at).forEach((e) => { (soon[e.time] = soon[e.time] || []).push(e); });
   for (const [t, es] of Object.entries(soon)) {
-    if (posted(await D.postOnce(`dc:cal:warn:${u.day}:${t}`, 'News warning post', () => D.send(ch, { embeds: [D.embed({ title: 'News Coming Up', description: 'Starts ' + D.tstamp(es[0].at, 'R') + '.\n' + es.map(eventLine).join('\n') + '\n\nExpect fast moves and thin books across crypto perps and the other FundedSky X markets. Mind your leverage and your daily loss line.' })] })))) n++;
+    if (posted(await D.postOnce(`dc:cal:warn:${u.day}:${t}`, 'News warning post', () => D.send(ch, { embeds: [D.embed({ title: 'News Coming Up', description: 'Starts ' + D.tstamp(es[0].at, 'R') + '.\n' + es.map(eventLine).join('\n') + '\n\nExpect fast moves and thin books across crypto perps and the other SkyX markets. Mind your leverage and your daily loss line.' })] })))) n++;
   }
   return n;
 }

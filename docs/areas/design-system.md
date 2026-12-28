@@ -48,6 +48,21 @@ Rules:
   `favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `fs-mark-64/96.png`), drawn by `tools/brand/fsmark.py`.
   Rerun the script rather than editing the PNGs; 16 and 32 px are deliberately simpler. The photo never goes under the "perps" badge.
 
+### SkyX (the trading platform, owner Dec 28 2026: Option C "Glass X")
+- **Where:** only on the platform (trade host) and things that open it: its header, tab, app icons, loading screen, Coming Soon
+  page and share cards. The rest of the site keeps "fundedsky perps". Never "perps" and X together.
+- **Wordmark:** lowercase "sky" in the wordmark letters (Mona Sans 700, letter-spacing −0.045em, `--tx`) followed by "X" in brand
+  blue (`#7CC4FF` dark, `#1C84DE` light), same size and weight, `margin-left:.01em`, no badge. 20px in the Trade 2 header, 19px on
+  the phone (signed out). Name in text: "SkyX" (not Sky X, SKYX, Skyx, FundedSky X or FundedSky Trade).
+- **Lock-up "SkyX | by FundedSky":** where the company must be named (loading screen, Coming Soon, share cards): the wordmark, a
+  14px gap, a 1px `--ln` divider 0.9× the logo size tall, 14px, then "by FundedSky" in Mona Sans 500, −0.01em, `--mu`, 44% of the
+  logo size.
+- **Icon:** the Glass X: the FS crystal recipe (frosted-glass tile over the blurred London photo) with a white X. Files in
+  `web/runtime/` (`x-icon-512/192.png`, `x-apple-touch-icon.png`, `x-favicon-48/32/16.png`, `x-favicon.ico`, `x-favicon.svg`,
+  `x-mark-56/84.png` for the 28px phone account-bar icon), drawn by `tools/brand/skyxmark.py --photo <London photo>`. 512/192/180
+  full-bleed; 48 and the phone mark rounded 22.5%; 32 and 16 simpler (one tile, larger and heavier X, 16 without the glass edge).
+  Served on the trade host only; the FS crystal stays everywhere else.
+
 ## Shape and spacing
 - **Corner radius:** 12px cards, 16px large panels and dialogs, 8–10px inputs and small cards, 6px buttons, 999px pills.
 - **Buttons:** 40px tall (48px for the main action on checkout and dialogs).

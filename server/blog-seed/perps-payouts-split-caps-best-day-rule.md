@@ -6,10 +6,10 @@ category: Payouts and Profit
 summary: "An 80% split (90% with the add-on), a first payout after three profitable days, caps of 5% then 8%, and a best day limit of 40% of the window's profit."
 featured: false
 seo_title: "FundedSky Perps Payouts: Split, Caps and Best Day Rule"
-seo_description: "The funded account payout rules on FundedSky X: split, first payout requirements, payout caps, the best day rule, minimum and payout methods."
+seo_description: "The funded account payout rules on SkyX: split, first payout requirements, payout caps, the best day rule, minimum and payout methods."
 ---
 
-A funded account on FundedSky is a simulated account on FundedSky X. A payout is a performance reward calculated from its simulated results, under the [Funded Trader Agreement](/funded-trader-agreement). It is not a share of real trading profits, and receiving one payout does not mean you will receive another.
+A funded account on FundedSky is a simulated account on SkyX. A payout is a performance reward calculated from its simulated results, under the [Funded Trader Agreement](/funded-trader-agreement). It is not a share of real trading profits, and receiving one payout does not mean you will receive another.
 
 ## The Split
 

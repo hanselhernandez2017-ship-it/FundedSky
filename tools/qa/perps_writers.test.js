@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Tests for the perps writers (server/perpsw.js and its callers; docs/plans/perps-conversion.md, lane "writers"):
-//   1. resets are refused on FundedSky X accounts (payments reset quote and order, the packs Free Reset card, the admin tool);
+//   1. resets are refused on SkyX accounts (payments reset quote and order, the packs Free Reset card, the admin tool);
 //      old futures accounts are unchanged
 //   2. every balance writer goes through the engine: staff adjustments, the packs balance card, disputes (opened: pause, won:
 //      unpause, lost: close), refunds that close accounts, closeTrader (ban), competition accounts; accounts follows by the mirror
@@ -354,11 +354,11 @@ T2('QA fixes: Futures Platforms lists futures accounts only; the account view, p
     // trader dashboard: the perps account's trades are its round trips only
     const u = await db.one('SELECT * FROM users WHERE id=$1', [A.uid]); const bt = await require('../../server/trader').boot(u, null, '');
     const T = bt.TRADES.filter((t) => t.acct === A.id); assert.equal(T.length, 1); assert.match(T[0].t, /UTC/);
-    // support: FundedSky X is a topic traders see and can send; the old name is still accepted
+    // support: SkyX is a topic traders see and can send; the old name is still accepted
     const S = require('../../server/support');
-    assert.equal(await S.topic('FundedSky X'), 'FundedSky X'); assert.equal(await S.topic('fundedsky trade'), 'FundedSky X'); assert.equal(await S.topic('Platform and Login'), 'Platform and Login'); assert.equal(await S.topic('Nonsense Topic'), null);
-    assert.ok(bt.TOPICS.includes('FundedSky X')); assert.ok(!bt.TOPICS.includes('Platform and Login'));
-    const tk = await S.openTicket(u, { subject: 'Leverage question', body: 'How do I change leverage?', category: 'FundedSky X' }); assert.equal((await db.one('SELECT category FROM tickets WHERE id=$1', [tk.id])).category, 'FundedSky X');
+    assert.equal(await S.topic('SkyX'), 'SkyX'); assert.equal(await S.topic('fundedsky trade'), 'SkyX'); assert.equal(await S.topic('Platform and Login'), 'Platform and Login'); assert.equal(await S.topic('Nonsense Topic'), null);
+    assert.ok(bt.TOPICS.includes('SkyX')); assert.ok(!bt.TOPICS.includes('Platform and Login'));
+    const tk = await S.openTicket(u, { subject: 'Leverage question', body: 'How do I change leverage?', category: 'SkyX' }); assert.equal((await db.one('SELECT category FROM tickets WHERE id=$1', [tk.id])).category, 'SkyX');
   } finally { await db.q('DELETE FROM trades WHERE account_id = ANY($1)', [[A.id, fid]]); }
 });
 T2('saved replies: reset once to the new defaults only when they are the old futures defaults; edited lists are kept and logged', async () => {

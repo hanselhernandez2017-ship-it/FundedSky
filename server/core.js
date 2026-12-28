@@ -3,7 +3,7 @@ const db = require('./db');
 const R = require('./rules');
 // Keep 100% (Instant add-on): bound here because priceCart has its own local R (the priced run)
 const { KEEP100, keep100Ok } = R;
-// Perps plans trade on FundedSky X only (server/trade/bridge.js); bound here for the same reason (priceCart's local R)
+// Perps plans trade on SkyX only (server/trade/bridge.js); bound here for the same reason (priceCart's local R)
 const isPerpsPlan = (cat, plan, size) => R.isPerps(cat, { plan, size });
 const TRADE_PLATFORM = 'FundedSky Trade';
 const { round2, bad, money, money2, tradeDate, bizDate, HttpError } = require('./util');
@@ -112,7 +112,7 @@ async function priceCart(items, { promo, coupon, userId, country, kind, ref, noC
     const p = planDef(cat, it.plan); if (!p || !p.active) bad('Unknown plan');
     const s = sizeDef(cat, it.plan, it.size); if (!s) bad('That size is not offered on the ' + p.name + '.');
     const qty = Math.max(1, Math.min(5, parseInt(it.qty, 10) || 1));
-    // a perps plan trades on FundedSky X only: any platform an older cart or link sends (Tradovate...) is ignored
+    // a perps plan trades on SkyX only: any platform an older cart or link sends (Tradovate...) is ignored
     const perps = isPerpsPlan(cat, p.id, s.size);
     if (!perps && it.platform && !p.platforms.includes(it.platform)) bad(`${it.platform} is not offered on the ${p.name}.`);
     const platform = perps ? TRADE_PLATFORM : it.platform || p.defPlatform || p.platforms[0];
@@ -345,12 +345,12 @@ async function createAccount(c, { userId, orderId, plan, size, platform, addons,
   const id = await newAccountId(c, size);
   const st = R.initialState(cat, { plan, size, kind: k, rs: snap });
   const freeResets = (addons || []).includes('reset') ? 1 : 0;
-  // a perps account always trades on FundedSky X, whatever platform the caller passed (older carts, packs, competitions, mock data)
+  // a perps account always trades on SkyX, whatever platform the caller passed (older carts, packs, competitions, mock data)
   const perps = R.isPerps(cat, { plan, size, rs: snap });
   const row = await c.one(`INSERT INTO accounts(id,user_id,order_id,parent_id,plan,size,platform,kind,phase,start_bal,balance,peak_eod,floor,cycle_profit_start,addons,free_resets,today_date,sim,funded_at,rs,fees,comp,stage)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,'active',$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING *`,
   [id, userId, orderId || null, parentId || null, plan, size, perps ? TRADE_PLATFORM : platform || TRADE_PLATFORM, k, st.start_bal, st.balance, st.peak_eod, st.floor, st.cycle_profit_start, JSON.stringify(addons || []), freeResets, tradeDate(), simTraits(k), k === 'funded' ? new Date() : null, snap, fee ? JSON.stringify(fee) : null, comp || null, stg]);
-  // FundedSky X: the trade account opens in this same transaction (a rollback leaves neither)
+  // SkyX: the trade account opens in this same transaction (a rollback leaves neither)
   if (perps) await require('./trade/bridge').openFor(c, row, { cat });
   // the account's History shows the split it was sold with (Keep 100%)
   if (snap.keep100 && !(rs && rs.keep100)) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'account.keep100', id, { order: orderId || null, splitFirst: snap.o.funded.splitFirst, splitFirstCount: snap.o.funded.splitFirstCount, then: R.rulesFor(cat, { plan, size, kind: k, payout_count: 1e6, rs: snap }).split }]);
@@ -387,13 +387,13 @@ async function closeTrader(actorId, userId, why, note) {
   if (left.length) { const u = await db.one('SELECT tid FROM users WHERE id=$1', [userId]); const msg = `${why}. Not denied automatically, check with Finance: ${left.join(', ')} (approved or already with the payout provider).`;
     await db.q("INSERT INTO kv(k,v) VALUES($1, jsonb_build_array($2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || $2::jsonb", ['note.user.' + userId, JSON.stringify({ by: 'System', at: new Date().toISOString(), body: msg })]);
     require('./integrations').alert('payout', `:warning: ${u ? u.tid : 'A trader'} was closed (${why}). Payouts left for Finance to send or deny: ${left.join(', ')}`).catch(() => {}); }
-  // FundedSky X (perps) accounts close through the engine (perpsw.close; the bridge mirrors phase and breach_reason), never here
+  // SkyX (perps) accounts close through the engine (perpsw.close; the bridge mirrors phase and breach_reason), never here
   const PW = require('./perpsw'); const perps = [...(await PW.tradeMap((await db.all("SELECT id FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review')", [userId])).map((x) => x.id))).keys()];
   const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') AND NOT (id = ANY($3)) RETURNING id", [userId, CLOSED_BY_FS, perps])).map((x) => x.id);
   const notClosed = []; const queued = [];
   // queued: a Trading Engine account the engine has not confirmed closed yet; server/pte/control.js keeps retrying and alerts risk
   for (const id of perps) { try { const r = await PW.close(id, { reason: CLOSED_BY_FS, actor: actorId }); if (r && r.status === 'closed' && !r.already) closed.push(id); else if (r && r.queued) queued.push(id); }
-    catch (e) { notClosed.push(id); console.error('close trader account', id, e.message); require('./integrations').alert('payout', `:warning: ${id} (FundedSky X) could not be closed (${e.message}). Close it by hand.`).catch(() => {}); } }
+    catch (e) { notClosed.push(id); console.error('close trader account', id, e.message); require('./integrations').alert('payout', `:warning: ${id} (SkyX) could not be closed (${e.message}). Close it by hand.`).catch(() => {}); } }
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
   require('./discord').syncSoon(userId);
   if (closed.length || denied.length || left.length || queued.length || notClosed.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, Object.assign({ reason: why, closed, denied, left }, notClosed.length ? { notClosed } : {}, queued.length ? { queued } : {})]);
@@ -425,7 +425,7 @@ async function fulfilOrder(orderId) {
       for (const it of o.items) for (let i = 0; i < it.qty; i++) {
         made.push(await createAccount(c, { userId: o.user_id, orderId: o.id, plan: it.plan, size: it.size, platform: it.platform, addons: it.addons, fees: it.unit != null && it.activation != null ? { price: Number(it.unit), activation: Number(it.activation), reset: Number(it.reset) } : undefined }));
       }
-      for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (FundedSky X: open it)
+      for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (SkyX: open it)
         await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live && !lv.trade_acct ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
         const two = ac.kind === 'evaluation' && R.isTwoStep(cat, { plan: ac.plan, size: ac.size }); const CA = require('./catalog');
         // a 2-Step evaluation is named ("Your $50K Classic 2-Step evaluation") and says Phase 2 opens on its own after Phase 1
@@ -457,13 +457,13 @@ async function fulfilOrder(orderId) {
   });
 }
 
-const PERPS_NO_RESET = 'FundedSky X evaluations cannot be reset. Start a new evaluation from the plans page instead.';
+const PERPS_NO_RESET = 'SkyX evaluations cannot be reset. Start a new evaluation from the plans page instead.';
 // addons: add-ons bought with the reset (reset checkout). 'reset' adds one free reset to the account, 'daily' turns on Daily Payouts.
 async function resetAccount(c, accountId, userId, paid = 0, addons = []) {
   const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [accountId, userId]);
   if (!a) bad('Account not found', 404);
   if (a.kind !== 'evaluation') bad('Only evaluations can be reset.');
-  // FundedSky X (perps) accounts have no resets: refused on every path (checkout, a free reset, a reset card, staff)
+  // SkyX (perps) accounts have no resets: refused on every path (checkout, a free reset, a reset card, staff)
   if (R.isPerps(await catalog(), a) || await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) bad(PERPS_NO_RESET);
   // every way to reset (checkout, a free reset, a reset card) comes through here: competition accounts and accounts closed by
   // FundedSky (risk review, ban, chargeback) are never brought back by a reset; only Risk can reinstate them
@@ -534,7 +534,7 @@ const PHASE1 = {
 };
 // Phase 1 passed -> its Phase 2: a new evaluation account (same trader, plan, size, order, fees and add-ons; stage 2; the baked
 // R.phase2Snap snapshot of Phase 1's own snapshot, so later catalog edits and Phase 1's add-on effects carry as sold; Risk overrides
-// (accounts.ovr) are not copied), opened on FundedSky X in this transaction (createAccount -> bridge.openFor). Phase 1 closes with
+// (accounts.ovr) are not copied), opened on SkyX in this transaction (createAccount -> bridge.openFor). Phase 1 closes with
 // steps.phase2; Phase 2's steps are { root: Phase 1 id, phase1: {...} } (rules.cbFor follows root, and activateFunded copies steps to
 // the funded account). Phase 1 keeps passed_at empty (bridge.mirror): the Passed certificate, the 500 credits, the Passed and
 // Agreement emails and the team alert are for the final pass only (owner decision 7); here: the bell, and the 'phase2' email when
@@ -572,7 +572,7 @@ async function openPhase2(c, phase1, opt = {}) {
   const meta = { phase1: a.id, phase2: id, via: opt.why || 'pass', balance: round2(a.balance) };
   await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4),($1,$2,$5,$4)', [opt.actor || null, 'account.phase2', a.id, meta, id]);
   const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const rr2 = R.rulesFor(cat, b); const tgt = rr2.target;
-  await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on FundedSky X.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
+  await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on SkyX.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
   // 'phase2' email (emaildefs.json E.phase2); these vars are its contract. dll and max_loss: Phase 2's own limits (its baked snapshot,
   // which may differ from Phase 1's); dll is empty when the plan has no daily loss limit. mail.fillVars makes limits_line from them.
   const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '',
@@ -604,7 +604,7 @@ function phase2Stop(o) {
   if (cb === 'open') return { why: 'chargeback_open', final: false, text: `order ${o.code} has an open chargeback` };
   return null;
 }
-// Phase 1 passed but its order's money went back: no Phase 2. Final: Phase 1 closes (here, and on FundedSky X after the commit,
+// Phase 1 passed but its order's money went back: no Phase 2. Final: Phase 1 closes (here, and on SkyX after the commit,
 // which tells the trader with the usual Account Closed bell and email). Not final: Phase 1 stays passed. Either way one audit row
 // (account.phase2.blocked, once per account and reason) and one risk alert for staff.
 async function phase2Blocked(c, a, ord, stop, opt) {
@@ -612,7 +612,7 @@ async function phase2Blocked(c, a, ord, stop, opt) {
   if (stop.final) await c.q("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE id=$1", [a.id, stop.reason]);
   if (!seen || stop.final) await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [opt.actor || null, 'account.phase2.blocked', a.id, { why: stop.why, order: ord.code, closed: stop.final, via: opt.why || 'pass' }]);
   const later = [];
-  if (stop.final) later.push(() => require('./perpsw').close(a.id, { reason: stop.reason, key: 'phase2-blocked:' + a.id, actor: opt.actor || null }).catch((e) => require('./integrations').alert('risk', `:warning: Closing ${a.id} on FundedSky X failed after its order's money went back: ${e && e.message}. Close it by hand.`).catch(() => {})));
+  if (stop.final) later.push(() => require('./perpsw').close(a.id, { reason: stop.reason, key: 'phase2-blocked:' + a.id, actor: opt.actor || null }).catch((e) => require('./integrations').alert('risk', `:warning: Closing ${a.id} on SkyX failed after its order's money went back: ${e && e.message}. Close it by hand.`).catch(() => {})));
   if (!seen || stop.final) later.push(() => require('./integrations').alert('risk', `:warning: Phase 2 not opened for ${a.id}: ${stop.text}. ${stop.final ? 'Phase 1 is closed.' : 'Phase 1 stays passed; Phase 2 opens if the refund is refused or the dispute is won.'}`).catch(() => {}));
   // no after list: run once this call returns (the engine close waits for the caller's lock on Phase 1, never inside it)
   if (Array.isArray(opt.after)) opt.after.push(...later); else setImmediate(() => later.forEach((f) => Promise.resolve().then(f).catch((e) => console.error('phase2 blocked', a.id, e && e.message))));
@@ -843,14 +843,14 @@ async function syncBatches(c, code) {
 }
 // Give a payout's held gross back to its account (a staff deny, or the trader cancelling) and keep stored batches in step.
 // The caller holds the payout and account row locks and has already moved the payout out of OPEN_PAY.
-// ta: the locked FundedSky X account (payRun): the gross goes back through the engine (key payout:<id>:release, once) and the
+// ta: the locked SkyX account (payRun): the gross goes back through the engine (key payout:<id>:release, once) and the
 // bridge's mirror copies the balance to accounts.
 async function releaseHold(c, p, ta, actorId) {
   if (ta) await require('./trade/bridge').releaseIn(c, ta, p, actorId);
   else await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [p.account_id, p.gross]);
   await syncBatches(c, p.code);
 }
-// One transaction for a payout change on this account. A FundedSky X account locks its trade account first, then the account
+// One transaction for a payout change on this account. A SkyX account locks its trade account first, then the account
 // (engine.withFs: the engine's lock order), then the payout row inside fn; fn(c, ta) with ta null for any other account.
 // After fn, still in its transaction, the trade account's payout lock is synced with the account's payouts (bridge.payLockSync):
 // set while a payout is open, cleared once it is paid, denied or cancelled. o.actor is recorded on the lock's audit entry.
@@ -917,7 +917,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const linkedHit = (amt) => { if (mp.cap > 0 && mp.linked > 0) capHit = { account: a.id, amount: amt == null ? null : amt, cap: mp.cap, paid: mp.paid, own: mp.own, linked: mp.linked, links: mp.links, left: mp.left }; };
     const open = await c.all('SELECT status, gross FROM payouts WHERE account_id=$1 AND status = ANY($2)', [a.id, OPEN_PAY]);
     const os = await c.all("SELECT id, meta FROM orders WHERE user_id=$1 AND meta ? 'chargeback'", [userId]);
-    // FundedSky X: the perps quote reads the trade account, its days and payouts, loaded here under the locks
+    // SkyX: the perps quote reads the trade account, its days and payouts, loaded here under the locks
     if (ta) await require('./trade/bridge').preload([a], { c });
     const qd = R.payoutQuote(cat, a, { enginePos: ta && ta.engine === 'pte' ? enginePos : 0, pending: open.some((x) => x.status !== 'failed'), failed: open.some((x) => x.status === 'failed'), held: open.reduce((s, x) => s + Number(x.gross), 0), stop: R.payoutStop(a, R.cbFor(a, os)) });
     if (!qd.ok) { const rb = qd.quote && Array.isArray(qd.quote.reasonsBlocked) ? qd.quote.reasonsBlocked : []; if (rb[0] && rb[0].code === 'monthly_cap') linkedHit(null); bad(qd.reasons[0]); }
@@ -957,7 +957,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
     const pri = await require('./packs_launch').onPayoutRequest(c, a, po, qd.number);
     // Hold the gross amount out of the account while in review. Until it is paid the held money still counts as in the account for
     // the max loss floor (sim.ingestTrade adds it back), so a hold never causes a breach; a denied payout returns it in full.
-    // FundedSky X: the hold is an engine adjustment (key payout:<id>:hold; it moves the day's starting equity too, so it is not a
+    // SkyX: the hold is an engine adjustment (key payout:<id>:hold; it moves the day's starting equity too, so it is not a
     // daily loss), and the payout keeps the balance right after it, the quote it was made on (with quote.day) and the Fee Back refund.
     let fee = 0; const cards = (a.perks && a.perks.fastTrack && Number(qd.number) === 1) ? ['Fast Track First Payout'] : [];
     if (pri) cards.push('Priority Payout'); if (sg.extra > 0) cards.push(`${(a.perks.splitCap || {}).name || 'Split card'} (+$${sg.extra})`);
@@ -969,7 +969,7 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
       if (cards.length && qd.quote && typeof qd.quote === 'object') qd.quote = Object.assign({}, qd.quote, { cards });
       await c.q('UPDATE payouts SET balance_after=$2, quote=$3, fee_refund=$4 WHERE id=$1', [po.id, h.balance, JSON.stringify(qd.quote || null), fee]);
     } else await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, gross]);
-    // FundedSky X: the account is locked until this payout is final (bridge.payLockSync; the quote already required no open
+    // SkyX: the account is locked until this payout is final (bridge.payLockSync; the quote already required no open
     // positions); its waiting orders are cancelled here, in the same transaction
     const lock = ta ? await require('./trade/bridge').payLockSync(c, ta, { actor: userId }) : null; const nc = lock ? lock.cancelled : 0;
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.request', code, { by: 'trader', account: a.id, gross: Number(gross), amount: net, split: qd.split, rail: m.rail, monthPaid: mp.paid, monthCap: mp.cap || undefined, monthLinked: mp.linked || undefined, monthLinks: mp.links.length ? mp.links : undefined, twoStep: twoStep || undefined, feeRefund: fee || undefined, trade: ta ? 'T' + ta.id : undefined, tradePaused: ta ? true : undefined, ordersCancelled: nc || undefined, cards: cards.length ? cards : undefined, priorityDue: pri ? pri.due : undefined, splitExtra: sg.extra || undefined }]);
@@ -1018,7 +1018,7 @@ async function cancelPayout(userId, code) {
   const out = await payRun(p0.account_id, async (c, ta) => {
     const p = await c.one('SELECT * FROM payouts WHERE code=$1 AND user_id=$2 FOR UPDATE', [code, userId]);
     if (!p) bad('Payout not found', 404);
-    // same lock order as reviewPayout: the payout, then its account (a FundedSky X account: trade account, account, payout; payRun)
+    // same lock order as reviewPayout: the payout, then its account (a SkyX account: trade account, account, payout; payRun)
     const a = await c.one('SELECT id FROM accounts WHERE id=$1 FOR UPDATE', [p.account_id]);
     const no = { cancelled: 'This payout request is already cancelled.', denied: 'This payout was not approved, and the amount already went back to your balance.', paid: 'This payout was already sent, so it cannot be cancelled.',
       approved: 'This payout is already approved, so it can no longer be cancelled. Contact support if you need to stop it.', failed: 'This payout was approved but could not be sent, so it can no longer be cancelled here. Contact support: we will send it again or return it to your balance.' };
@@ -1096,7 +1096,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const bt = await syncBatches(c, p.code); if (bt && !batchId) await c.q('UPDATE payouts SET batch=$2 WHERE id=$1', [p.id, bt.id]);
       const r = R.rulesFor(cat, a);
       const count = a.payout_count + 1;
-      // FundedSky X (perps) accounts never go into review here: the engine keeps trading them, so a review phase written on
+      // SkyX (perps) accounts never go into review here: the engine keeps trading them, so a review phase written on
       // accounts alone would not stop anything (perps plans have no reviewAfter; this keeps an old or edited rule set from doing it)
       const phase = !shut && !ta && r.reviewAfter && count >= r.reviewAfter ? 'review' : a.phase;
       await c.q(`UPDATE accounts SET payout_count=$2, paid_total=paid_total+$3, floor=${r.ddType === 'static' ? 'floor' : 'LEAST(floor, start_bal)'}, cycle_profit_start=balance, cycle_win_days=0, cycle_best=0, cycle_scalp=0, last_payout_at=now(), phase=$4, perks = perks - 'payCons' - 'splitOnce' - 'fastTrack' WHERE id=$1`, [a.id, count, p.amount, phase]);

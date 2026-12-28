@@ -1,5 +1,5 @@
 'use strict';
-// Paper Trading Engine (PTE) proxy for FundedSky X: every /api/trade/* account route for a trade account that lives on the
+// Paper Trading Engine (PTE) proxy for SkyX: every /api/trade/* account route for a trade account that lives on the
 // engine (trade_accounts.engine = 'pte'). server/trade/api.js checks the session and the account's owner exactly as for our own
 // engine (another trader's id is the same 404), then hands the account row here. The browser never talks to the engine and no
 // engine credential leaves the server: each call uses a per-trader engine token (subject u<users.id>, server/pte/client.js), so the
@@ -626,7 +626,7 @@ function create(deps) {
     await o.notify(a.user_id, title, body);
   }
   const LEFT_TITLE = 'Old Take Profit / Stop Loss Still Open';
-  const leftBody = (ins, left) => `We could not cancel ${left.length === 1 ? 'an old order' : left.length + ' old orders'} on your ${ins.label} position (${left.map((l) => (l.leg === 'tp' ? 'take profit' : 'stop loss') + (l.trig != null ? ' at ' + usdPx(l.trig) : '')).join(', ')}). ${left.length === 1 ? 'It' : 'They'} can still fill. Open FundedSky X and set the position's take profit and stop loss again, or close the position.`;
+  const leftBody = (ins, left) => `We could not cancel ${left.length === 1 ? 'an old order' : left.length + ' old orders'} on your ${ins.label} position (${left.map((l) => (l.leg === 'tp' ? 'take profit' : 'stop loss') + (l.trig != null ? ' at ' + usdPx(l.trig) : '')).join(', ')}). ${left.length === 1 ? 'It' : 'They'} can still fill. Open SkyX and set the position's take profit and stop loss again, or close the position.`;
   // wait up to syncWaitMs for an OCO's legs to show as open (after an uncertain or 202 answer)
   async function ocoSeen(a, cid) {
     const t0 = Date.now();
@@ -682,12 +682,12 @@ function create(deps) {
         const raw = (x) => (x ? (num(x.stopPrice) != null ? String(x.stopPrice) : String(x.limitPrice)) : null);
         const slPx = raw(all.sl[0]); const tpPx = raw(all.tp[0]);
         const before = { qty: Math.abs(pq), tp: all.tp.map(remOf), sl: all.sl.map(remOf) };
-        const unconfirmed = `Your ${ins.label} position changed size, but the trading engine did not confirm the resized take profit and stop loss. Open FundedSky X, check Open Orders and set them again on the position if needed.`;
+        const unconfirmed = `Your ${ins.label} position changed size, but the trading engine did not confirm the resized take profit and stop loss. Open SkyX, check Open Orders and set them again on the position if needed.`;
         let placed;
         try { placed = await placeOco(a, ins, qty, slPx, tpPx); } catch (e) {
           if (!(e instanceof C().HttpError)) throw e;
           await warn(a, 'resize_failed', ins, { why, code: e.code || null, before }, 'Take Profit / Stop Loss Not Resized',
-            e.uncertain ? unconfirmed : `Your ${ins.label} position changed size, but we could not resize its take profit and stop loss to cover all of it. ${e.message} They still cover only part of the position. Open FundedSky X and set them again on the position.`);
+            e.uncertain ? unconfirmed : `Your ${ins.label} position changed size, but we could not resize its take profit and stop loss to cover all of it. ${e.message} They still cover only part of the position. Open SkyX and set them again on the position.`);
           return { changed: false, failed: e.code || 'ERROR' };
         }
         if (!placed) {
@@ -701,7 +701,7 @@ function create(deps) {
       } catch (e) {
         console.error('[pte] tpsl resize', a && a.id, pteId, e && e.message);
         if (ins) await warn(a, 'resize_failed', ins, { why, code: (e && e.code) || 'ERROR' }, 'Take Profit / Stop Loss Not Resized',
-          `Your ${ins.label} position changed size, but we could not check that its take profit and stop loss still cover all of it. Open FundedSky X and check them on the position.`).catch(() => {});
+          `Your ${ins.label} position changed size, but we could not check that its take profit and stop loss still cover all of it. Open SkyX and check them on the position.`).catch(() => {});
         return { changed: false, failed: (e && e.code) || 'ERROR' };
       }
     });

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Tests for FundedSky X prop accounts (server/trade/engine.js, policy.js; docs/plans/perps-conversion.md "Rule engine contract"):
+// Tests for SkyX prop accounts (server/trade/engine.js, policy.js; docs/plans/perps-conversion.md "Rule engine contract"):
 // opening, trading under the rules (leverage classes, open-interest cap), breaches at the exact daily and max loss lines, pass only
 // when flat, paused accounts, the status check under the row lock, stale prices, the UTC day roll, idempotent adjustments, staff
 // changes and the trade_events outbox with its audit rows.

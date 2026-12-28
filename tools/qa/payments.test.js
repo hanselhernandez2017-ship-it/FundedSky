@@ -216,9 +216,9 @@ else {
     r = await P.payOrder(u, o.code, { method: 'card' }, {}); assert.ok(r.clientSecret); assert.equal(ST.sessions[cs].status, 'expired', 'the open Checkout page was expired');
   });
 
-  // Resets: the live lineup is FundedSky X only, and its evaluations cannot be reset (the reset-order paths stay for older
+  // Resets: the live lineup is SkyX only, and its evaluations cannot be reset (the reset-order paths stay for older
   // accounts). A reset is refused before any order is made.
-  test('F1: a reset is refused on a FundedSky X evaluation, and no reset order is made', async () => {
+  test('F1: a reset is refused on a SkyX evaluation, and no reset order is made', async () => {
     const u = await trader('reset'); const o = await order(u); await payTest(o);
     const acct = (await get(o.code)).meta.accounts[0]; assert.ok(acct);
     await assert.rejects(P.createResetOrder(u, { account: acct }), /cannot be reset/);

@@ -5,7 +5,7 @@
 // The whole feature is switched by settings.flags.packs (Back Office › Packs, or Settings › Features).
 // Perps (Dec 2026, owner decision): the futures-only cards (resets, reset discounts, fewer trading days, rule removals, news passes)
 // are retired: never drawn, granted or switched back on (RETIRED_FX), while cards traders already hold stay readable and are refused
-// on FundedSky X accounts with a plain reason. A split never goes above 90% (SPLIT_MAX). migratePerps updates a saved config once.
+// on SkyX accounts with a plain reason. A split never goes above 90% (SPLIT_MAX). migratePerps updates a saved config once.
 const crypto = require('crypto');
 const db = require('./db');
 const core = require('./core');
@@ -136,7 +136,7 @@ const retiredFx = (fx) => !!fx && RETIRED_FX.includes(fx.t);
 // The highest profit split a card can give (perps funded accounts pay 80%, or 90% with the add-on)
 const SPLIT_MAX = 90;
 // What a retired card would change, in words, for the reason traders and staff read
-const RETIRED_WHY = { reset: 'FundedSky X accounts cannot be reset', resetCoupon: 'FundedSky X accounts cannot be reset', minDays: 'FundedSky X accounts have no minimum trading days', evalCons: 'rules cannot be removed on FundedSky X accounts', payCons: 'rules cannot be removed on FundedSky X accounts', news: 'FundedSky X accounts have no news rule', idle: 'FundedSky X accounts have no inactivity rule' };
+const RETIRED_WHY = { reset: 'SkyX accounts cannot be reset', resetCoupon: 'SkyX accounts cannot be reset', minDays: 'SkyX accounts have no minimum trading days', evalCons: 'rules cannot be removed on SkyX accounts', payCons: 'rules cannot be removed on SkyX accounts', news: 'SkyX accounts have no news rule', idle: 'SkyX accounts have no inactivity rule' };
 // Why an owned retired card cannot be used: it stays in the trader's collection
 const retiredMsg = (cd, fx) => `${cd.name || 'This card'} was retired: ${RETIRED_WHY[fx.t]}, so it can't be used. It stays in your collection.`;
 // A free-account card whose plan or size is no longer on sale (the futures plans) is never drawn or granted either
@@ -664,7 +664,7 @@ async function paidIds(q, accts) {
 const couponCode = (pfx) => 'FS-' + pfx + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
 async function useCard(user, cardUid, body) {
   await need(); if (rowId(cardUid) == null) bad('Card not found', 404);
-  // A balance card on a FundedSky X (perps) account: the balance changes through the engine, so the whole card use runs in the
+  // A balance card on a SkyX (perps) account: the balance changes through the engine, so the whole card use runs in the
   // engine's transaction (trade_accounts locked first, then accounts), with the card marked used in that same transaction
   const pre = await db.one('SELECT data FROM user_cards WHERE id=$1 AND user_id=$2', [rowId(cardUid), user.id]); const pd = (pre && pre.data) || {};
   const tgt = clean(body && body.account, 40); let ta = null;
@@ -716,7 +716,7 @@ async function useCard(user, cardUid, body) {
       if (!eligible(cd.on, a)) bad('This card does not work on that account.');
       // payout cards: funded accounts from a paid order only (not staff, competition, prize or free-code accounts); the card is kept
       if (PAYOUT_FX.includes(fx.t) && !(await paidIds(c, [a])).has(String(a.id))) bad(`${cd.name || 'This card'} works on funded accounts from a paid evaluation, and ${a.id} was not paid for. Keep the card for another funded account.`);
-      // retired futures cards: refused on a FundedSky X account, and the card stays unused (a reset keeps the words every reset refusal uses)
+      // retired futures cards: refused on a SkyX account, and the card stays unused (a reset keeps the words every reset refusal uses)
       const perps = await PW.isPerps(a, cat, c);
       if (perps && retiredFx(fx)) { if (fx.t === 'reset') await PW.refuseReset(a, cat, c); bad(retiredMsg(cd, fx)); }
       const perks = Object.assign({}, a.perks || {}); const used = perks.cards || [];
@@ -734,8 +734,8 @@ async function useCard(user, cardUid, body) {
       else if (fx.t === 'split' && LA().splitTaken(perks)) bad(`${a.id} already has a split card on it. Keep this one for another funded account${perks.splitCap ? ', or for this one once the first has added its ' + '$' + fmt(perks.splitCap.cap) : ''}.`);
       // a permanent +split card is pointless only if the split stays 100% after a first-payouts run too (Prime's first payout, Keep 100%)
       else if (fx.t === 'split' && perps) {
-        // FundedSky X: never above SPLIT_MAX (rules.perpsFinish caps it too); a card that would not raise the split is refused
-        if ((now.split || 0) >= SPLIT_MAX) bad(`${a.id} already pays ${SPLIT_MAX}%, the highest split on FundedSky X accounts. Keep the card for another account.`);
+        // SkyX: never above SPLIT_MAX (rules.perpsFinish caps it too); a card that would not raise the split is refused
+        if ((now.split || 0) >= SPLIT_MAX) bad(`${a.id} already pays ${SPLIT_MAX}%, the highest split on SkyX accounts. Keep the card for another account.`);
         if (fx.to) { const to = Math.min(SPLIT_MAX, num(fx.to, SPLIT_MAX)); if ((now.split || 0) >= to) bad(`${a.id} already pays ${now.split}%.`); perks.splitTo = to; } else perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); }
       else if (fx.t === 'split') { if (fx.to) { if (perks.splitTo >= fx.to) bad('This account already has that split.'); perks.splitTo = num(fx.to, 100); } else { if ((now.split || 0) >= 100 && (RU.rulesFor(cat, Object.assign({}, a, { payout_count: Math.max(Number(a.payout_count) || 0, Number(now.splitFirstCount) || 0), perks: Object.assign({}, a.perks || {}, { splitOnce: undefined }) })).split || 0) >= 100) bad('This account already keeps 100% of profits.'); perks.splitAdd = (perks.splitAdd || 0) + num(fx.add, 5); } }
       else if (fx.t === 'balance') {
@@ -745,8 +745,8 @@ async function useCard(user, cardUid, body) {
         else await c.q('UPDATE accounts SET balance=balance+$2 WHERE id=$1', [a.id, num(fx.amt)]); }
       else if (fx.t === 'reset') { await PW.refuseReset(a, cat, c); await core.resetAccount(c, a.id, user.id, 0); }
       else if (fx.t === 'fastTrack') {
-        // the first payout only, on a FundedSky X funded account; refused (card kept) when it could not change that payout
-        if (!perps) bad('Fast Track works on FundedSky X funded accounts only. Keep the card for one of those.');
+        // the first payout only, on a SkyX funded account; refused (card kept) when it could not change that payout
+        if (!perps) bad('Fast Track works on SkyX funded accounts only. Keep the card for one of those.');
         if (perks.fastTrack) bad(`Fast Track is already on ${a.id}.`);
         if (Number(a.payout_count) > 0 || (await c.one("SELECT 1 FROM payouts WHERE account_id=$1 AND status IN ('approved','paid') LIMIT 1", [a.id]))) bad(`${a.id} already had its first payout, so Fast Track would change nothing. Keep the card for another funded account.`);
         if (await c.one('SELECT 1 FROM payouts WHERE account_id=$1 AND status = ANY($2) LIMIT 1', [a.id, core.OPEN_PAY])) bad(`A payout is in progress on ${a.id}. Fast Track can't change it, so the card stays in your collection.`);
@@ -983,7 +983,7 @@ async function reverseUsed(c, o, cards) {
   const res = { closed: [], balance: 0, flags: [], accounts: [], later: [] }; const why = `Order ${o.code} refunded: opened with a card from its packs`;
   // a card traded in whose trade-up result was used: the result is looked at like any used card from the order
   cards = cards.concat(await LA().tradedEnds(c, cards));
-  // FundedSky X (perps) accounts change only through the engine, after this transaction commits (onRefund runs res.later)
+  // SkyX (perps) accounts change only through the engine, after this transaction commits (onRefund runs res.later)
   for (const x of cards) { if (x.status !== 'used' || takeable(x)) continue; const d = x.data || {}; const fx = d.fx || {}; const nm = d.name || x.card; const on = x.used_on || '';
     if (d.on === 'new' && /^FS-/.test(on)) {
       const ids = (await c.all("SELECT id FROM accounts WHERE user_id=$1 AND (id=$2 OR parent_id=$2)", [o.user_id, on])).map((r) => r.id); res.accounts.push(...ids);
@@ -1054,7 +1054,7 @@ async function onRefund(o, opt = {}) {
   if (later.length) await perpsLater(o, later, opt);
   return res;
 }
-// After the refund's transaction: close the FundedSky X accounts opened with its cards and take back balance boosts, through the
+// After the refund's transaction: close the SkyX accounts opened with its cards and take back balance boosts, through the
 // engine (unique keys, so a repeat does nothing). What cannot be done (no live price, too near the max loss line) is added to the
 // order's refundFlags for staff, as reverseUsed does for anything else it cannot undo.
 async function perpsLater(o, later, opt = {}) {
@@ -1076,7 +1076,7 @@ async function perpsLater(o, later, opt = {}) {
       }
     } catch (e) {
       console.error('packs refund perps', o.code, j.id, e && e.message);
-      flags.push({ card: j.card, on: j.id, what: j.op === 'close' ? `FundedSky X account could not be closed (${String((e && e.message) || e).slice(0, 120)}): close it by hand` : `Balance boost of $${fmt(j.amt)} could not be taken back (${String((e && e.message) || e).slice(0, 120)})` });
+      flags.push({ card: j.card, on: j.id, what: j.op === 'close' ? `SkyX account could not be closed (${String((e && e.message) || e).slice(0, 120)}): close it by hand` : `Balance boost of $${fmt(j.amt)} could not be taken back (${String((e && e.message) || e).slice(0, 120)})` });
     }
   }
   if (flags.length) {

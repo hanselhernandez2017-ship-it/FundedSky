@@ -249,7 +249,7 @@
 .ac-bar2>svg:not(.fs-szb){flex:0 0 auto;color:var(--mu);transition:transform .15s var(--ease)}
 .ac-bar2[aria-expanded=true]>svg:not(.fs-szb){transform:rotate(180deg)}
 .ac-bar2.out{justify-content:space-between}
-.ac-bar2.out>span{font-weight:600;font-size:14px}
+.ac-bar2.out>.logo{font-size:19px}
 .ac-who{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:var(--sp-2);min-width:0}
 .ac-who .ac-full{max-width:100%;font-size:14px;line-height:18px}
 .ac-who .pill{height:18px;font-size:10.5px}

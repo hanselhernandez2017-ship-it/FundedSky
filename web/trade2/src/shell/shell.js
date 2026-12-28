@@ -38,7 +38,8 @@ import { setOneClick } from '../ticket/confirm.js';
 
 export const PHONE_MAX = 767;
 
-const LOGO = '<a class="logo" href="#/trade" aria-label="FundedSky X, trade"><span>fundedsky</span><i>X</i></a>';
+/* the SkyX wordmark (owner, Dec 28 2026): "sky" in the FundedSky wordmark letters and the X in brand blue (shell.css .logo) */
+const LOGO = '<a class="logo" href="#/trade" aria-label="SkyX, trade"><span>sky</span><b>X</b></a>';
 const FOOT = 'Simulated Trading: No Real Money And No Orders On Any Exchange';
 function themeBtn(theme) {
   const next = theme === 'light' ? 'dark' : 'light';
