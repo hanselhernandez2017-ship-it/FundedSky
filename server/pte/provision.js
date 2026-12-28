@@ -179,4 +179,4 @@ function soon() { if (stopped || !timer) return; const h = setTimeout(tick, 500)
 function start() { if (timer) return; stopped = false; timer = setInterval(tick, 5000); if (timer.unref) timer.unref(); const h = setTimeout(tick, 3000); if (h.unref) h.unref(); }
 function stop() { stopped = true; if (timer) clearInterval(timer); timer = null; return (running || Promise.resolve()).catch(() => {}); }
 
-module.exports = { enqueue, requestFor, run, created, activate, requeue, diff, start, stop, on: (k, fn) => ev.on(k, fn), off: (k, fn) => ev.off(k, fn), ALERT_AT };
+module.exports = { enqueue, requestFor, cfgOpts, run, created, activate, requeue, diff, start, stop, on: (k, fn) => ev.on(k, fn), off: (k, fn) => ev.off(k, fn), ALERT_AT };

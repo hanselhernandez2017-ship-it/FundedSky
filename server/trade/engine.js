@@ -30,7 +30,9 @@
 //             A change applies to the waiting limit orders of that market too: lowering it is refused when the position and
 //             those orders together would need more margin than is free (cancel orders or pick a higher leverage first).
 //             Prop accounts: never above rules.levCap(snapshot, market) (policy.js); a class at 0 (forex) cannot be traded.
-// Fees        taker / maker basis points on notional (kv trade.cfg; defaults 4.5 / 1.5).
+// Fees        taker / maker basis points on notional, by market class (kv trade.cfg, Back Office › Trading Platforms › Trading Fees):
+//             crypto (main dex) takerBps / makerBps, stocks, indices and commodities (cat other than 'crypto') tradfiTakerBps /
+//             tradfiMakerBps; every default 4.5 / 1.5. feesFor(cfg, instrument) picks the pair. Each fill stores the fee it paid.
 // Funding     on the hour, every position opened before that hour pays or gets size x oracle x hourly rate (trade_funding,
 //             one row per account, market and hour, so a second run of the same hour does nothing).
 // Liquidation (Practice) equity below maintenance: every order is cancelled and every position closed at market; the account is
@@ -92,13 +94,20 @@ const LIVE = ['active', 'paused'];
 const PROP_KINDS = ['eval', 'funded', 'comp'];
 
 // kv trade.cfg overrides any of these (numbers; thinMarkets and thinDexes are lists of market ids and dex names)
-const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
+const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 4.5, tradfiMakerBps: 1.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
   execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [] };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
 const r2 = (x) => Math.round(x * 100) / 100;
 const sgn = (x) => (x > 0 ? 1 : x < 0 ? -1 : 0);
 const mmrOf = (ins) => 1 / (2 * Math.max(1, (ins && ins.hlMaxLev) || 1));
+// The fee pair (basis points) for a market: crypto, or stocks, indices and commodities (any category other than crypto). An unknown
+// instrument pays the crypto pair. c: a config() value; a missing tradfi pair falls back to DEF.
+const isTradfi = (ins) => !!(ins && ins.cat && ins.cat !== 'crypto');
+function feesFor(c, ins) {
+  const C = c || DEF; const t = isTradfi(ins); const n = (v, d) => (Number.isFinite(+v) && v !== null && v !== '' && +v >= 0 ? +v : d);
+  return t ? { taker: n(C.tradfiTakerBps, DEF.tradfiTakerBps), maker: n(C.tradfiMakerBps, DEF.tradfiMakerBps), cls: 'tradfi' } : { taker: n(C.takerBps, DEF.takerBps), maker: n(C.makerBps, DEF.makerBps), cls: 'crypto' };
+}
 
 // ---------- pure helpers (unit-tested) ----------
 // Walks book levels ([[px, sz], ...] best first) for sz. stopPx: never past this price (limit price or the slippage bound).
@@ -151,11 +160,17 @@ function create(o) {
   // last finished passes in this process (Health): price loop, day roll, funding
   const ticks = { price: null, roll: null, funding: null };
   const lastTick = () => { const all = [ticks.price, ticks.roll].filter(Boolean); return { at: all.length ? new Date(Math.max(...all.map((d) => d.getTime()))) : null, price: ticks.price, roll: ticks.roll, funding: ticks.funding }; };
+  // cfgGen: bumped when the Back Office saves trade.cfg (adminapi events 'cfg', trading fees), so a read that started before the save
+  // never keeps the old values for another 30 seconds
+  let cfgGen = 0;
   async function config() {
     if (o.cfg || Date.now() - cfgAt < 30000) return cfg;
+    const gen = cfgGen;
     try { const r = await db.one("SELECT v FROM kv WHERE k='trade.cfg'"); const v = (r && r.v) || {}; const c = Object.assign({}, DEF); for (const k of Object.keys(DEF)) { if (Array.isArray(DEF[k])) { if (Array.isArray(v[k])) c[k] = v[k].map((x) => String(x)).filter((x) => x && x.length <= 40).slice(0, 1000); } else if (v[k] != null && v[k] !== '' && Number.isFinite(+v[k]) && +v[k] >= 0) c[k] = +v[k]; } cfg = c; } catch (e) { /* keep the last */ }
-    cfgAt = Date.now(); return cfg;
+    if (gen === cfgGen) cfgAt = Date.now(); return cfg;
   }
+  const onCfgChange = () => { cfgGen++; cfgAt = 0; };
+  if (!o.cfg) require('./adminapi').events.on('cfg', onCfgChange);
   // The control board's settings: { markets: kv trade.markets (oiPct fractions, status), halt: kv trade.halt }.
   // Tests: o.controls (object or function) replaces them; o.markets alone stands for trade.markets with no Halt All.
   const ADM = () => require('./adminapi');
@@ -401,7 +416,7 @@ function create(o) {
 
   // a fill inside locked(): position, balance, the fill row and the order's progress
   async function fill(t, a, P, O, f) {
-    const c = await config(); const bps = f.liquidity === 'maker' ? c.makerBps : c.takerBps;
+    const c = await config(); const fp = feesFor(c, inst(f.market)); const bps = f.liquidity === 'maker' ? fp.maker : fp.taker;
     const fee = r6(f.sz * f.px * bps / 1e4); const i = P.findIndex((p) => p.market === f.market); const pos = i >= 0 ? P[i] : null;
     const n = applyFill(pos ? { sz: +pos.sz, entry: +pos.entry_px } : null, f.side, f.sz, f.px);
     a.balance = r6(+a.balance + n.realized - fee);
@@ -497,7 +512,7 @@ function create(o) {
         (SELECT count(DISTINCT (created_at AT TIME ZONE 'UTC')::date)::int FROM trade_fills WHERE acct_id=$1 AND epoch=$2) AS n`, [a.id, a.epoch, R.utcMidnight()]);
       Object.assign(acct, { dayStartEquity: r2(+a.balance - +x.f - +x.u), dayStartAt: R.utcMidnight(), rules: null, tradingDays: x.n, minDays: null });
     }
-    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: c.defaultLev, minNotional: c.minNotional, markets: marketStatus() };
+    return { acct, sum: s, orders: O.map(orderOut), fees: { taker: c.takerBps, maker: c.makerBps, tradfi: { taker: feesFor(c, { cat: 'stocks' }).taker, maker: feesFor(c, { cat: 'stocks' }).maker } }, defaultLev: c.defaultLev, minNotional: c.minNotional, markets: marketStatus() };
   }
   // Trade 2's rules shape from the snapshot and rules.perpsCheck's lines (k). Nothing is recomputed: the max loss floor is lines.max,
   // already trailed by rules.trailLines; daily loss is null when the plan has none; live perps always breach (dllMode 'breach').
@@ -625,7 +640,7 @@ function create(o) {
         const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
         if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         const s = summary(a, P, O, quote, inst);
-        const need = inc * refPx / lev + ntl * c.takerBps / 1e4;
+        const need = inc * refPx / lev + ntl * feesFor(c, ins).taker / 1e4;
         if (inc > 0 && s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
         // TP / SL must be on the right side of the price this order opens at
         const isLong = dirn > 0;
@@ -823,7 +838,7 @@ function create(o) {
         // margin: only when the order reserves more than before, on the account without this order's current reserve
         const lev = r.lev || levOf(a, r.market); const oldRes = r.reduce_only ? 0 : (+r.sz - filled) * +r.px / lev; const newRes = r.reduce_only ? 0 : rest * px / lev;
         if (newRes > oldRes + 1e-9 && inc > 0) {
-          const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const need = inc * px / lev + rest * px * c.takerBps / 1e4;
+          const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const need = inc * px / lev + rest * px * feesFor(c, inst(r.market)).taker / 1e4;
           if (s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
         }
         // its own TP / SL still waiting for it: still on the right side of the new entry price
@@ -1247,7 +1262,7 @@ function create(o) {
     // the board's settings stay current here even when they were changed by another server (no 'change' event reaches us)
     if (!fixedCtrl()) { const h = setInterval(() => { controls(true).catch(() => {}); }, CTRL_MS); if (h.unref) h.unref(); timers.push(h); }
   }
-  function stop() { ADM().events.removeListener('change', onCtrlChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
+  function stop() { ADM().events.removeListener('change', onCtrlChange); ADM().events.removeListener('cfg', onCfgChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
 
   return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, setPositionTpSl, modifyOrder, equityHistory, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
@@ -1264,4 +1279,4 @@ function get() {
   return ENGINE;
 }
 
-module.exports = { create, get, walk, applyFill, summary, mmrOf, DEF };
+module.exports = { create, get, walk, applyFill, summary, mmrOf, feesFor, isTradfi, DEF };

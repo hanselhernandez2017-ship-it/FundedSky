@@ -25,7 +25,18 @@
 // complete it); the trader is told a neutral reason, and the staff reason stays in the audit log. Until the engine runs here
 // (feed off) the board shows them as Coming Soon.
 // Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
-// trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js).
+// trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js), trade.fees (below).
+//
+// Trading fees (GET/POST /fees): two pairs in kv trade.cfg, the only trade.cfg keys this file writes (the rest is kept as it is):
+//   crypto                              takerBps / makerBps
+//   stocks, indices and commodities     tradfiTakerBps / tradfiMakerBps   (engine.feesFor: any market whose category is not crypto)
+// Read by the Trading Platforms board's readers; changed by admins only, with a reason and confirm. Range 0 to FEE_MAX_BPS basis
+// points per side, at most 2 decimals, maker never above taker in a pair. Not set = engine.js DEF (4.5 / 1.5 for both pairs).
+// Each fill stores the fee it paid (trade_fills.fee), so a change never touches existing fills; events.emit('cfg') after the commit
+// makes the engine in this process drop its 30-second trade.cfg cache, so the next fill uses the new rates.
+// The external engine (server/pte/provision.js cfgOpts) reads the crypto pair (takerBps / makerBps) when it provisions a NEW engine
+// account and sends it as that account's one fee rate for every market (AccountConfig is immutable, and has no per-market fee), so
+// existing engine accounts keep the rates they were created with and the stocks pair does not reach the engine.
 'use strict';
 
 const express = require('express');
@@ -40,6 +51,8 @@ const STATUS_NAME = { open: 'Open', close_only: 'Close Only', halted: 'Halted' }
 const BOARD = 'platforms';
 const WRITERS = ['risk'];
 const STAFF_ACTS = ['pause', 'unpause', 'close'];
+const KEY_CFG = 'trade.cfg';
+const FEE_MAX_BPS = 10;
 const events = new EventEmitter(); events.setMaxListeners(0);
 
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
@@ -77,6 +90,20 @@ function staticMarkets() {
   const out = []; const xyz = new Set(); for (const [cat, L] of Object.entries(INS.XYZ)) for (const s of L) { xyz.add(s); out.push({ id: INS.idOf('xyz', 'xyz:' + s), sym: s, label: s + '-USD', name: INS.NAMES[s] || s, cat, dex: 'xyz' }); }
   for (const s of Object.keys(INS.NAMES)) if (!xyz.has(s)) out.push({ id: INS.idOf('', s), sym: s, label: s + '-USD', name: INS.NAMES[s], cat: 'crypto', dex: '' });
   return out;
+}
+// A fee typed by staff in basis points (4.5 = 0.045% of the position value per side). Anything but a number from 0 to FEE_MAX_BPS
+// with at most 2 decimals is refused.
+function feeBps(v, name) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(v) ? parseFloat(v) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > FEE_MAX_BPS) bad(`Enter the ${name} fee in basis points, from 0 to ${FEE_MAX_BPS}.`);
+  if (Math.abs(n * 100 - Math.round(n * 100)) > 1e-9) bad(`Use at most 2 decimals for the ${name} fee (for example 4.5 or 1.25).`);
+  return Math.round(n * 100) / 100;
+}
+// The fees in force from a trade.cfg value, read the way engine.js config() reads it (a missing or unreadable value is the default)
+const FEE_KEYS = ['takerBps', 'makerBps', 'tradfiTakerBps', 'tradfiMakerBps'];
+function feesOf(v) {
+  const D = require('./engine').DEF; const c = obj(v); const pick = (k) => (c[k] != null && c[k] !== '' && Number.isFinite(+c[k]) && +c[k] >= 0 ? +c[k] : D[k]);
+  return Object.fromEntries(FEE_KEYS.map((k) => [k, pick(k)]));
 }
 const reasonOf = (b) => { const r = clean(b && b.reason, 300); if (r.length < 3) bad('Add a reason (at least 3 characters). It is saved in the audit log with your name.'); return r; };
 const confirmed = (b) => { if (!b || b.confirm !== true) bad('Confirm the change first.'); };
@@ -271,6 +298,45 @@ function mount(app, deps = {}) {
     return { ok: true, act, result: r && typeof r === 'object' ? r : null };
   }));
 
+  // ---------- trading fees (kv trade.cfg takerBps / makerBps) ----------
+  // Reads: the board's readers (admin, risk, finance). Changes: admins only, reason + confirm, audit trade.fees in the same transaction.
+  const needFeeWrite = (u) => { if (!u || u.role !== 'admin') bad('Only admins can change trading fees.', 403); };
+  const r4 = (x) => Math.round(x * 1e4) / 1e4;
+  const feesOut = async (u) => {
+    const row = await db().one('SELECT v FROM kv WHERE k=$1', [KEY_CFG]); const cur = feesOf(row && row.v); const D = require('./engine').DEF;
+    const hist = await db().all(`SELECT a.id, a.meta, a.created_at, a.actor_id, u.first, u.last FROM audit a LEFT JOIN users u ON u.id=a.actor_id
+      WHERE a.action='trade.fees' ORDER BY a.id DESC LIMIT 10`);
+    // The external engine, read only: what a NEW engine account is sent (provision.js cfgOpts over config.js DEF, as configFor does),
+    // the rollout mode, and the rates existing engine accounts were created with (AccountConfig cannot change after creation)
+    const PC = require('../pte/config'); let next = null; let mode = 'off';
+    try { const o = Object.assign({}, PC.DEF, await require('../pte/provision').cfgOpts(db())); next = { takerBps: o.takerBps, makerBps: o.makerBps, takerFeeRate: PC.fromBps(o.takerBps), makerFeeRate: PC.fromBps(o.makerBps) }; } catch (e) { next = null; }
+    try { mode = (await require('../pte/adminapi').readMode(db())).mode; } catch (e) { mode = 'off'; }
+    const accts = await db().all(`SELECT ext_cfg->>'takerFeeRate' AS t, ext_cfg->>'makerFeeRate' AS m, count(*)::int AS n FROM trade_accounts
+      WHERE engine='pte' AND status NOT IN ('closed','breached') GROUP BY 1, 2 ORDER BY n DESC LIMIT 10`).catch(() => []);
+    return Object.assign({}, cur, { defaults: Object.fromEntries(FEE_KEYS.map((k) => [k, D[k]])), maxBps: FEE_MAX_BPS,
+      history: hist.map((r) => ({ id: r.id, at: r.created_at, by: `${r.first || ''} ${r.last || ''}`.trim(), byId: r.actor_id, from: obj(r.meta).from || null, to: obj(r.meta).to || null, reason: obj(r.meta).reason || '' })),
+      engine: { mode, next, accounts: accts.map((a) => ({ takerBps: a.t != null && a.t !== '' ? r4(+a.t * 1e4) : null, makerBps: a.m != null && a.m !== '' ? r4(+a.m * 1e4) : null, n: a.n })) },
+      can: { write: !!u && u.role === 'admin' } });
+  };
+  R.get('/fees', h(async (req) => { needRead(req.user); return feesOut(req.user); }));
+  // POST { takerBps, makerBps, tradfiTakerBps, tradfiMakerBps, reason, confirm: true }. All four are sent; the rest of trade.cfg is kept.
+  R.post('/fees', h(async (req) => {
+    needFeeWrite(req.user); const b = obj(req.body); confirmed(b);
+    const to = { takerBps: feeBps(b.takerBps, 'crypto taker'), makerBps: feeBps(b.makerBps, 'crypto maker'), tradfiTakerBps: feeBps(b.tradfiTakerBps, 'stocks, indices and commodities taker'), tradfiMakerBps: feeBps(b.tradfiMakerBps, 'stocks, indices and commodities maker') };
+    if (to.makerBps > to.takerBps) bad('The crypto maker fee cannot be higher than the crypto taker fee.');
+    if (to.tradfiMakerBps > to.tradfiTakerBps) bad('The stocks, indices and commodities maker fee cannot be higher than its taker fee.');
+    const reason = reasonOf(b);
+    const out = await db().tx(async (t) => {
+      const v = await lockKv(t, KEY_CFG); const from = feesOf(v);
+      if (FEE_KEYS.every((k) => from[k] === to[k])) return { changed: false };
+      Object.assign(v, to); await saveKv(t, KEY_CFG, v);
+      await auditIn(t, req.user.id, 'trade.fees', KEY_CFG, { from, to, reason, applies: 'new fills on FundedSky Trade; new external-engine accounts get the crypto pair; existing fills and engine accounts unchanged' });
+      return { changed: true, from };
+    });
+    if (out.changed) events.emit('cfg');
+    return Object.assign({ ok: true, changed: out.changed, from: out.from || null }, await feesOut(req.user));
+  }));
+
   // Trade 2 switch (server/trade/version.js): which page trade.<base> serves. Admins only, read and change.
   // POST { mode: 'off'|'staff'|'all', beta?: [users.id] (left out = kept), reason, confirm: true }. Audit trade.v2.mode.
   const VER = () => require('./version');
@@ -304,4 +370,4 @@ function mount(app, deps = {}) {
   return R;
 }
 
-module.exports = { mount, statusOf, readControls, pctToFrac, staticMarkets, events, KEY_MARKETS, KEY_HALT, STATUSES, STATUS_NAME, WRITERS };
+module.exports = { mount, statusOf, readControls, pctToFrac, feeBps, feesOf, FEE_KEYS, staticMarkets, events, KEY_MARKETS, KEY_HALT, KEY_CFG, FEE_MAX_BPS, STATUSES, STATUS_NAME, WRITERS };

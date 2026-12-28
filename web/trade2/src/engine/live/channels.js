@@ -126,7 +126,7 @@ export function createMarketData(stream) {
         const next = toMarket(row);
         const have = markets.get(row.id);
         /* the same object is kept so a holder sees status changes; decimals stay as first shown */
-        if (have) Object.assign(have, { status: next.status, statusReason: next.statusReason, maxLeverage: next.maxLeverage });
+        if (have) Object.assign(have, { status: next.status, statusReason: next.statusReason, maxLeverage: next.maxLeverage, takerFee: next.takerFee, makerFee: next.makerFee });
         else markets.set(row.id, next);
         const p = { prev: row.prev, vol: row.vol, funding: row.funding, halted: row.halted, status: row.status };
         if (row.mid != null) p.mid = row.mid;

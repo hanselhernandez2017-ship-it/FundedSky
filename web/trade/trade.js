@@ -17,6 +17,8 @@
   // ---------- formatting ----------
   function pxDec(px, szDec) { var p = Math.abs(+px); if (!(p > 0)) return Math.max(0, 6 - szDec); var i = Math.floor(Math.log10(p)) + 1; return Math.max(0, Math.min(6 - szDec, 5 - i)); }
   function ins(id) { return S.by[id || S.m] || null; }
+  /* the fee pair (basis points) for a market: its own row's takerFee / makerFee (crypto, or stocks, indices and commodities), else the account's */
+  function feesOf(m) { var a = S.acct && S.acct.fees ? S.acct.fees : { taker: 4.5, maker: 1.5 }; if (m && m.takerFee != null && m.makerFee != null) return { taker: Math.round(m.takerFee * 1e8) / 1e4, maker: Math.round(m.makerFee * 1e8) / 1e4 }; return a; }
   function fpx(v, id) { if (v == null || !isFinite(v)) return '—'; var m = ins(id); var d = pxDec(v, m ? m.szDec : 2); return (+v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }); }
   function rawPx(v) { return fpx(v).replace(/,/g, ''); }
   function fsz(v, id) { if (v == null || !isFinite(v)) return '—'; var m = ins(id); var d = m ? m.szDec : 4; return (+v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: d }); }
@@ -315,7 +317,7 @@
   function sizeCoin() { var v = +S.tk.sz; if (!(v > 0)) return 0; return S.tk.unit === 'usd' ? v / (refPx() || 1) : v; }
   function walkBook(sz, side) { var b = S.book; if (!b || !(sz > 0)) return null; var L = side === 'buy' ? b.asks : b.bids; var left = sz, n = 0, f = 0; for (var i = 0; i < L.length && left > 1e-12; i++) { var t = Math.min(left, L[i][1]); n += t * L[i][0]; f += t; left -= t; } return f > 0 ? { avg: n / f, best: L[0][0], short: left > 1e-12 } : null; }
   function posIn(id) { var a = S.acct; if (!a) return null; return a.sum.positions.filter(function (p) { return p.market === id; })[0] || null; }
-  function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = S.acct.fees.taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0;
+  function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = feesOf(ins()).taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0;
     var l = limNow(); if (!S.tk.ro && l && l.oiCap != null) { var same = p ? ((p.sz > 0) === (S.tk.side === 'buy') ? Math.abs(p.sz) : -Math.abs(p.sz)) : 0; m = Math.min(m, Math.max(0, l.oiCap - same)); }
     return m; }
   function renderTicket() {
@@ -368,7 +370,7 @@
     var l = limNow(); $('#s-mlev').textContent = capLev() + '×' + (l && l.thin ? ' (Thin Market)' : '');
     var pl = $('#s-plim'); if (pl && l && l.oiCap != null) { pl.textContent = fsz(l.oiCap) + ' ' + m.sym + (l.oiCapUsd ? ' (≈' + fbig(l.oiCapUsd) + ')' : ''); pl.title = l.oiPct + '% of open interest'; }
     var w = t.type === 'market' ? walkBook(sz, t.side) : null; $('#s-slip').textContent = w ? fpct(Math.abs(w.avg / w.best - 1)) + (w.short ? ' (Thin Book)' : '') : t.type === 'limit' ? 'None (Limit)' : '—';
-    var fee = S.acct ? S.acct.fees : { taker: 4.5, maker: 1.5 }; var bps = t.type === 'market' ? fee.taker : fee.maker;
+    var fee = feesOf(m); var bps = t.type === 'market' ? fee.taker : fee.maker;
     $('#s-fee').textContent = sz ? fusd(val * bps / 1e4) + ' (' + (t.type === 'market' ? fee.taker + ' bps' : fee.maker + '–' + fee.taker + ' bps') + ')' : '—';
     var eq = $('#ac-eq'); if (eq && L) { eq.textContent = fusd(L.eq); $('#ac-free').textContent = fusd(L.free); }
   }
@@ -577,7 +579,7 @@
       var want = (location.pathname.match(/\/([A-Z0-9]+(?:-[A-Z0-9]+){1,2})\/?$/) || [])[1] || new URLSearchParams(location.search).get('m') || LS.get('m', '') || 'BTC-PERP';
       pick(want, true); renderAcctTop(); renderBottom(); dirty.acct = 1;
       if (b.me && !b.me.canTrade) toast('Your account cannot trade right now. Contact support.', 'no');
-      setInterval(function () { api('/api/trade/markets').then(function (j) { j.markets.forEach(function (m) { var o = S.by[m.id]; if (o) { o.prev = m.prev; o.vol = m.vol; o.halted = m.halted; } }); S.haltAll = !!j.haltAll; applyRows(j.markets); S.trending = j.trending; dirty.list = 1; }).catch(function () { /* next time */ }); }, 5000);
+      setInterval(function () { api('/api/trade/markets').then(function (j) { j.markets.forEach(function (m) { var o = S.by[m.id]; if (o) { o.prev = m.prev; o.vol = m.vol; o.halted = m.halted; o.takerFee = m.takerFee; o.makerFee = m.makerFee; } }); S.haltAll = !!j.haltAll; applyRows(j.markets); S.trending = j.trending; dirty.list = 1; }).catch(function () { /* next time */ }); }, 5000);
     }).catch(function () { $('#chart-msg').textContent = 'Markets could not load. Refresh the page to try again.'; toast('Markets could not load. Refresh the page to try again.', 'no'); });
     // the draw loop: at most 10 frames a second, nothing while the tab is hidden
     var n = 0;

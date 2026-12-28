@@ -196,16 +196,71 @@ function startBoard(root) {
       const body = { mode, reason, confirm: true }; if (x.add.length || x.del.length) body.beta = beta;
       return F.api('/trade/v2', body).then((r) => { V2.d = r; V2.busy = false; S.v2 = { mode: null, beta: null, add: '', addErr: '', reason: '', err: '' }; toast(r.changed ? 'New platform setting saved' : 'Nothing changed'); }).catch((e) => { V2.busy = false; S.v2.err = e.message; render(); }); });
   }
+  // Trading Fees (server/trade/adminapi.js GET/POST /api/admin/trade/fees): two pairs in kv trade.cfg, crypto (takerBps / makerBps) and
+  // stocks, indices and commodities (tradfiTakerBps / tradfiMakerBps; engine.feesFor). Readers of this board see them; only admins change
+  // them, with a reason in a confirm drawer. The external engine's values are shown read only.
+  const FEE = { d: null, err: '' };
+  const FEE_PAIRS = [{ id: 'c', name: 'Crypto', low: 'crypto', t: 'takerBps', m: 'makerBps', eg: 'BTC, ETH and every other coin' }, { id: 'x', name: 'Stocks, Indices and Commodities', low: 'stocks, indices and commodities', t: 'tradfiTakerBps', m: 'tradfiMakerBps', eg: 'NVDA, the S&P 500, gold, oil and the rest' }];
+  const FEE_KEYS = ['takerBps', 'makerBps', 'tradfiTakerBps', 'tradfiMakerBps'];
+  S.fee = {};
+  const FEEADMIN = F.BO.me.role === 'admin';
+  function loadFees() { F.api('/trade/fees').then((d) => { FEE.d = d; FEE.err = ''; }).catch((e) => { FEE.err = e.message; }).finally(() => render()); }
+  const bpsF = (v) => (v == null || !isFinite(v) ? '—' : (+v).toLocaleString('en-US', { maximumFractionDigits: 4 }));
+  const fpct = (bps) => (bps == null || !isFinite(bps) ? '—' : (Math.round(bps * 1e4) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 6 }) + '%');
+  const feeOf = (bps, notional) => money(Math.round(notional * bps) / 1e4, 2);
+  const feeIn = (k) => { const raw = S.fee[k]; return raw != null ? raw : FEE.d ? String(FEE.d[k]) : ''; };
+  const feeDirty = () => !!FEE.d && FEE_KEYS.some((k) => String(feeIn(k)).trim() !== String(FEE.d[k]));
+  // what is typed, checked the way the server checks it: { v: { key: number|null }, err: { pairId: message } }
+  function feeDraft() { const max = FEE.d ? FEE.d.maxBps : 10; const v = {}; const err = {};
+    const one = (k, name) => { const s = String(feeIn(k)).trim(); if (!/^\d+(\.\d+)?$/.test(s)) return [null, `Enter the ${name} fee in basis points, from 0 to ${max}.`]; const n = parseFloat(s); if (n > max) return [null, `The ${name} fee can be at most ${max} basis points.`]; if (/\.\d{3,}$/.test(s)) return [null, `Use at most 2 decimals for the ${name} fee.`]; return [n, '']; };
+    FEE_PAIRS.forEach((p) => { const [t, e1] = one(p.t, p.low + ' taker'); const [m, e2] = one(p.m, p.low + ' maker'); v[p.t] = t; v[p.m] = m; const e = e1 || e2 || (t != null && m != null && m > t ? `The ${p.low} maker fee cannot be higher than its taker fee.` : ''); if (e) err[p.id] = e; });
+    return { v, err, bad: Object.keys(err).length > 0 }; }
+  const feeExample = (t, m) => (t == null ? '' : `A $10,000 position costs <b>${feeOf(t, 10000)}</b> to open and <b>${feeOf(t, 10000)}</b> to close as a market order (${feeOf(t * 2, 10000)} in total).${m != null ? ` As a resting limit order it costs ${feeOf(m, 10000)} each way.` : ''}`);
+  const pairTxt = (d, p) => `${bpsF(d[p.t])} / ${bpsF(d[p.m])} bps`;
+  function feeSummary() { const d = FEE.d;
+    const body = d ? `${kv(FEE_PAIRS.map((p) => [p.name, `Taker ${bpsF(d[p.t])} bps (${fpct(d[p.t])}) · Maker ${bpsF(d[p.m])} bps (${fpct(d[p.m])})`]))}<p class="hint">Crypto: ${feeExample(d.takerBps, null)}</p>` : `<div class="empty">${FEE.err ? esc(FEE.err) : 'Loading…'}</div>`;
+    return card('Trading Fees', '', `<div class="cb">${body}</div>`, `<button class="pill sm" data-act="go" data-v="fees" style="margin-left:auto">${FEEADMIN ? 'Change Fees' : 'View Fees'}</button>`, 'tc-fee tc-v2'); }
+  function vFees() { const d = FEE.d;
+    const head = ph('Trading Fees', 'What FundedSky Trade charges on each fill, as a share of the position value, with one pair for crypto and one for stocks, indices and commodities. The taker fee is for orders that fill at once (market orders, and limit orders that cross the book); the maker fee is for limit orders that rest on the book first. A change applies to the next fill; fills already made never change.', '<button class="pill sm" data-act="reload">Refresh</button>');
+    if (!d) return `${head}${FEE.err ? `<p class="note tc-err" role="alert">${esc(FEE.err)}</p><button class="pill sm" data-act="reload">Try Again</button>` : '<div class="card m0"><div class="empty">Loading…</div></div>'}`;
+    const x = feeDraft(); const dirty = feeDirty(); const off = !FEEADMIN;
+    const last = d.history[0]; const who = last ? `Last changed by ${esc(last.by || 'an admin')} · ${esc(F.when(last.at))}` : `Not changed yet: these are the defaults (${bpsF(d.defaults.takerBps)} and ${bpsF(d.defaults.makerBps)} bps for both).`;
+    const inp = (k, id, label) => { const v = feeIn(k); const n = /^\s*\d+(\.\d+)?\s*$/.test(v) ? parseFloat(v) : null; const cur = d[k];
+      return `<div class="fl"><label for="${id}">${label}</label><div class="tc-feein"><input id="${id}" data-live="fee.${k}" data-key="${id}" value="${esc(v)}" inputmode="decimal" maxlength="6" autocomplete="off" ${off ? 'disabled' : ''} aria-describedby="${id}h"><span>bps</span></div><span class="hint" id="${id}h">${n != null ? `${fpct(n)} per side` : 'Basis points: 1 bps is 0.01%'}${n != null && n !== cur ? ` · now ${bpsF(cur)} bps` : ''}</span></div>`; };
+    const pair = (p) => `<div class="tc-feepair"><h4 class="tc-h">${p.name}</h4><p class="hint">${esc(p.eg)}.</p><div class="two">${inp(p.t, 'fee' + p.id + 't', 'Taker Fee')}${inp(p.m, 'fee' + p.id + 'm', 'Maker Fee')}</div>
+      <p class="tc-feeex" aria-live="polite">${x.err[p.id] ? `<span class="tc-err">${esc(x.err[p.id])}</span>` : feeExample(x.v[p.t], x.v[p.m])}</p></div>`;
+    const form = `${off ? '<p class="hint tc-only">Only admins can change trading fees. You can see the current values here.</p>' : ''}${FEE_PAIRS.map(pair).join('')}
+      <p class="hint">From 0 to ${bpsF(d.maxBps)} bps per side; in each pair the maker fee cannot be above the taker fee. ${who}</p>
+      ${off ? '' : `<div class="il tc-v2foot"><button type="button" class="pill pri" data-act="feeSave" ${dirty && !x.bad ? '' : 'disabled'}>Save Fees</button>${dirty ? '<button type="button" class="pill" data-act="feeUndo">Discard</button><span class="hint">Not saved yet</span>' : ''}</div>`}`;
+    const E2 = d.engine || {}; const nx = E2.next; const MODE = { off: 'Off', staff: 'Staff Only', all: 'Everyone' };
+    const engRows = (E2.accounts || []).map((a) => [`${bpsF(a.takerBps)} bps`, `${bpsF(a.makerBps)} bps`, num(a.n)]);
+    const eng = card('External Trading Engine', 'Read Only', `<div class="cb">${kv([['New Engine Accounts Get', nx ? `Taker ${bpsF(nx.takerBps)} bps · Maker ${bpsF(nx.makerBps)} bps` : '—'], ['Rates Sent to the Engine', nx ? `<span class="mono">${esc(nx.takerFeeRate)} / ${esc(nx.makerFeeRate)}</span>` : '—'], ['New Accounts on the Engine', esc(MODE[E2.mode] || 'Off')]])}
+      <p class="hint">The engine is told an account's fees once, when the account opens there, and they cannot change after that. It takes the <b>crypto</b> pair above and charges it on every market (it has no separate rate for stocks, indices and commodities). A change here applies to <b>new engine accounts only</b>; open engine accounts keep the fees they opened with.</p>
+      <h4 class="tc-h">Open Engine Accounts by Fee</h4>${table(['Taker', 'Maker', ['Accounts', 'num']], engRows, { empty: 'No open accounts on the engine.' })}</div>`, '', 'tc-mt tc-v2');
+    const chg = (r, p) => { const f = r.from || {}; const t = r.to || {}; return f[p.t] === t[p.t] && f[p.m] === t[p.m] ? `<span class="hint nw">${pairTxt(t, p)}</span>` : `<span class="nw">${pairTxt(f, p)} → <b>${pairTxt(t, p)}</b></span>`; };
+    const hist = card('Fee Changes', '', table(['When', 'Who', 'Crypto (Taker / Maker)', 'Stocks, Indices, Commodities', 'Reason'], d.history.map((r) => [`<span class="hint nw">${esc(F.when(r.at))}</span>`, esc(r.by || '—'), chg(r, FEE_PAIRS[0]), chg(r, FEE_PAIRS[1]), `<span class="hint">${esc(r.reason)}</span>`]), { cls: 'wrapc', empty: 'No fee changes yet.' }), '', 'tc-mt');
+    return `${head}${card('FundedSky Trade Fees', off ? 'Read Only' : '', `<div class="cb fg">${form}</div>`, '', 'tc-fee tc-v2')}${eng}${hist}`; }
+  function feeSave() {
+    const d = FEE.d; if (!d || !FEEADMIN) return; const x = feeDraft(); if (x.bad) { render(); return; } const v = x.v;
+    const moved = FEE_PAIRS.filter((p) => v[p.t] !== d[p.t] || v[p.m] !== d[p.m]);
+    const one = moved.length === 1 ? moved[0] : null;
+    const says = moved.map((p) => `${p.name}: a $10,000 market order pays ${feeOf(v[p.t], 10000)} each way (now ${feeOf(d[p.t], 10000)}), a resting limit order ${feeOf(v[p.m], 10000)} (now ${feeOf(d[p.m], 10000)}).`).join(' ');
+    ask({ title: 'Change Trading Fees', change: one ? [one.name + ' (Taker / Maker)', pairTxt(d, one), pairTxt(v, one)] : ['Crypto · Stocks, Indices, Commodities', `${pairTxt(d, FEE_PAIRS[0])} · ${pairTxt(d, FEE_PAIRS[1])}`, `${pairTxt(v, FEE_PAIRS[0])} · ${pairTxt(v, FEE_PAIRS[1])}`],
+      intro: `From the next fill: ${says} Fills already made keep their fees.${moved.some((p) => p.id === 'c') ? ' New external-engine accounts get the new crypto pair; open engine accounts keep theirs.' : ''}`,
+      warn: ['Traders pay the new fees from their next fill.', 'This covers every evaluation, funded, competition and practice account on FundedSky Trade. The order ticket shows the new rates within a few seconds.'], ok: 'Save Fees' }).then((r0) => { if (!r0) return;
+      return F.api('/trade/fees', Object.assign({}, v, { reason: r0.reason, confirm: true })).then((r) => { FEE.d = r; S.fee = {}; toast(r.changed ? 'Trading fees saved' : 'Nothing changed'); }); }).catch((e) => toast(e.message));
+  }
   function haltCard() { const H = (C && C.halt) || {}; const on = H.all === true; const w = WRITE();
     const who = H.byName ? ` by ${esc(H.byName)}` : ''; const when = H.at ? ` · ${esc(F.when(H.at))}` : '';
     return `<div class="kill tc-kill ${on ? 'on' : ''}"><div><b>${on ? 'All Markets Are Halted' : 'Trading Is On'}</b><p class="hint" style="margin:4px 0 0">${on ? `No orders and no fills on any market. Rule checks and the day roll wait; nothing is closed at a stale price.${H.reason ? ` Reason: ${esc(H.reason)}.` : ''}${who}${when}` : `Each market follows its own status below.${H.at && H.all === false ? ` Last resumed${who}${when}.` : ''}`}</p></div>
       ${on ? `<button class="pill pri" data-act="resumeAll" ${w ? '' : 'disabled'}>Resume Trading</button>` : `<button class="pill dng" data-act="haltAll" ${w ? '' : 'disabled'}>Halt All Markets</button>`}</div>${w ? '' : `<p class="hint tc-only">${NOWRITE}</p>`}`; }
   // the Paper Trading Engine's own page (rollout, webhook, engine accounts): AdminEngine.dc.html is /admin/engine on the live site
   const engineLink = '<a class="pill sm" href="AdminEngine.dc.html">Trading Engine</a>';
-  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.', engineLink)}${loading()}${v2Card()}`; const n = counts(); const fd = C.feed || {};
+  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.', engineLink)}${loading()}${v2Card()}${feeSummary()}`; const n = counts(); const fd = C.feed || {};
     return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `${engineLink}<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
       ${haltCard()}
       ${v2Card()}
+      ${feeSummary()}
       ${tiles([['Markets', numQ(n.all), fd.on ? 'Listed on the price feed' : 'Price feed is off', '', 'markets'], ['Close Only', numQ(n.co), 'Closing orders only', n.co ? 'warn' : '', 'markets'], ['Halted', numQ(n.h), C.halt && C.halt.all ? 'Halt All is on' : 'No orders, checks wait', n.h || (C.halt && C.halt.all) ? 'bad' : '', 'markets'], ['Stale Prices', fd.on ? numQ(n.stale) : '—', fd.on ? `No good price for ${Math.round((fd.staleMs || 20000) / 1000)}s` : 'Price feed is off', n.stale ? 'warn' : '', 'feed']])}
       ${card('Recent Control Changes', '', table(['When', 'Who', 'Change', 'Detail', 'Reason'], (C.recent || []).map((r) => [`<span class="hint nw">${esc(F.when(r.at))}</span>`, esc(r.by || '—'), `<b>${esc(ACTION_NAME[r.action] || r.action)}</b>`, actDetail(r), `<span class="hint">${esc((r.meta && r.meta.reason) || '')}</span>`]), { cls: 'wrapc', empty: 'No changes yet. Halts, close-only markets, open-interest caps and staff account actions show here.' }))}`; }
   function vMarkets() { if (!C) return `${ph('Markets', 'Every market on FundedSky Trade.')}${loading()}`; const q = S.mq.trim().toLowerCase(); const w = WRITE(); const all = C.halt && C.halt.all;
@@ -274,14 +329,16 @@ function startBoard(root) {
     search: (q) => (C ? C.markets.filter((m) => (m.label + ' ' + m.name).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map((m) => [m.label + ' · ' + (m.name || m.id), STN[m.status], 'findM', m.label]) : []),
     stats: () => { const n = counts(); const all = C && C.halt && C.halt.all; return [['Trading', !C ? '—' : all ? 'Halted' : 'On', all ? 'warnt' : ''], ['Halted Markets', C ? n.h : '—', n.h ? 'warnt' : ''], ['Stale Prices', C && C.feed.on ? n.stale : '—', n.stale ? 'warnt' : ''], ['Waiting to Be Funded', HAND.length]]; },
     areas: [{ h: 'FundedSky Trade' }, { id: 'ov', n: 'Overview', b: () => (C && C.halt && C.halt.all ? '!' : null), bad: true, tabs: [['overview', 'Overview']] }, { id: 'mk', n: 'Markets', b: () => (C ? counts().h + counts().co || null : null), tabs: [['markets', 'Markets'], ['feed', 'Feed Health', () => (C ? counts().stale || null : null), 1]] },
-      { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
+      { id: 'fee', n: 'Trading Fees', tabs: [['fees', 'Trading Fees']] }, { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
       { h: 'Earlier' }, { id: 'old', n: 'Futures Platforms', tabs: [['legacy', 'Read Only']] }],
-    views: { overview: vOverview, markets: vMarkets, feed: vFeed, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
+    views: { overview: vOverview, markets: vMarkets, feed: vFeed, fees: vFees, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
     route: (hv, P) => { if (hv === 'accounts' && P.q) S.aq = P.q; if (hv === 'markets' && P.m) S.mq = P.m; if (hv === 'trade') tradeLink(P); },
     tick: () => { if (!['overview', 'markets', 'feed'].includes(S.view) || S.drawer || document.querySelector('.fsask') || Date.now() - CAT < 5500) return; const ae = document.activeElement; if (ae && root.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return; loadC(); },
     click: (a, el, id, k) => { switch (a) {
       case 'findM': F.markFrom(S.view); S.view = 'markets'; F.mark('markets', true); S.mq = id; S.mf = 'all'; S.gq = ''; return 1;
-      case 'reload': CAT = 0; V2.err = ''; loadC(); loadV2(); return 0;
+      case 'reload': CAT = 0; V2.err = ''; loadC(); loadV2(); loadFees(); return 0;
+      case 'feeSave': feeSave(); return 0;
+      case 'feeUndo': S.fee = {}; return 1;
       case 'v2mode': S.v2.mode = k; S.v2.err = ''; return 1;
       case 'v2add': v2Add(); return 0;
       case 'v2del': S.v2.beta = v2Beta().filter((u) => u.id !== +id); return 1;
@@ -380,6 +437,7 @@ function startBoard(root) {
   // FundedSky Trade controls: admins, risk and finance (the server refuses other roles)
   loadC();
   loadV2();
+  loadFees();
   render();
 
 }

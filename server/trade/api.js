@@ -211,7 +211,7 @@ function mount(app, { h, limit }) {
   const mstat = (id) => ENG().statusNow(id);
   // A market row. c: the engine's trade.cfg (fees, minimum order); s24: { high, low } over 24 h when known (else null).
   // pxDec / tick: Hyperliquid's price rule at the current mark (5 significant figures, at most 6 - szDec decimals), so they change
-  // as the price crosses a power of ten; sizeStep 10^-szDec. takerFee / makerFee are fractions of notional (4.5 bps -> 0.00045).
+  // as the price crosses a power of ten; sizeStep 10^-szDec. takerFee / makerFee are fractions of notional (4.5 bps -> 0.00045), the pair for the market's class (engine.feesFor).
   // mmr: the maintenance rate the engine liquidates on (engine.mmrOf: half the initial margin at Hyperliquid's max leverage, which is
   // Hyperliquid's own rule for its first margin tier; its higher tiers for very large positions are not modelled).
   // oi is in coins (Hyperliquid's openInterest); openInterest is the same in USD at the mark.
@@ -219,7 +219,7 @@ function mount(app, { h, limit }) {
     return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev: ENG().marketMaxLev(ins), thin: !!ENG().thinOf(ins), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm || 0), funding: q.funding, halted: !!q.halted || st === 'halted', status: st,
       mark: q.mark != null ? q.mark : null, oracle: q.oracle != null ? q.oracle : null, oi: q.oi != null ? q.oi : null, openInterest: q.oi > 0 && px > 0 ? Math.round(q.oi * px) : null,
       high24: s.high != null && Number.isFinite(s.high) ? s.high : null, low24: s.low != null && Number.isFinite(s.low) ? s.low : null,
-      pxDec: INS.pxDecimals(px, ins.szDec), tick: INS.tickOf(px, ins.szDec), sizeStep: INS.sizeStepOf(ins.szDec), minNotional: C.minNotional, takerFee: C.takerBps / 1e4, makerFee: C.makerBps / 1e4,
+      pxDec: INS.pxDecimals(px, ins.szDec), tick: INS.tickOf(px, ins.szDec), sizeStep: INS.sizeStepOf(ins.szDec), minNotional: C.minNotional, takerFee: require('./engine').feesFor(C, ins).taker / 1e4, makerFee: require('./engine').feesFor(C, ins).maker / 1e4,
       mmr: require('./engine').mmrOf(ins), hours: INS.hoursOf(ins) }; };
   // 24-hour high / low for the whole list, rebuilt at most every 10 s (feed.stats24 reads the cached hourly bars; it fetches only
   // for a market someone is watching, so this never reads Hyperliquid once per market)
