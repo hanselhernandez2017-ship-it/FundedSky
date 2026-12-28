@@ -9,6 +9,8 @@ const STAFF = ['platform', 'reviewer'];
 const TRADE = ['platform', 'trader'];
 const ok = (body, status = 200) => ({ status, body });
 const bad = (m) => new Fail(400, 'BAD_REQUEST', m);
+// instrument logo fields the fake passes through (the names server/pte/logos.js reads)
+const LOGO_FIELDS = ['logoUrl', 'logo', 'iconUrl', 'icon', 'image', 'imageUrl'];
 
 function int(q, name, fallback, max) {
   const v = q.get(name);
@@ -54,6 +56,7 @@ module.exports = function rest(route, state) {
   route('GET', '/v1/instruments', ALL, () => ok(state.instruments.map((i) => ({
     instrumentId: i.instrumentId, base: i.base, quote: i.quote || 'USDT', kind: i.kind || 'PERPETUAL_LINEAR', tickSize: i.tickSize, stepSize: i.stepSize,
     minQty: i.minQty, maxLeverage: i.maxLeverage, maintenanceMarginTiers: [{ upTo: null, rate: '0.005' }], status: i.listStatus || i.status, markPrice: dec(i.price),
+    ...Object.fromEntries(LOGO_FIELDS.filter((k) => i[k] != null).map((k) => [k, i[k]])),
   }))));
 
   route('POST', '/v1/accounts', PLATFORM, (c) => state.createAccount(c.body));
@@ -138,8 +141,9 @@ module.exports = function rest(route, state) {
   // { refuse: ['source', ...] } answers 400 when a candle request carries any of those params; { status: 500 } fails every candle
   // read; {} puts both back. state.candleReads counts candle requests.
   fake('candles', (b) => { state.candleRefuse = Array.isArray(b.refuse) ? b.refuse.map(String) : null; state.candleStatus = Number(b.status) || 0; state.candleReads = 0; });
-  // { instrumentId, base, quote?, kind?, listStatus?, tickSize?, stepSize?, minQty?, maxLeverage?, price? }: add an instrument as listed
-  fake('instrument', (b) => { const p = Number(b.price) || 100; state.instruments.push({ instrumentId: String(b.instrumentId), base: b.base, quote: b.quote, kind: b.kind, listStatus: b.listStatus, tickSize: b.tickSize || '0.01', stepSize: b.stepSize || '0.01', minQty: b.minQty || '0.01', maxLeverage: b.maxLeverage || 20, price: p, open: p, high: p, low: p, depth: null, feed: 'LIVE', status: 'TRADING' }); });
+  // { instrumentId, base, quote?, kind?, listStatus?, tickSize?, stepSize?, minQty?, maxLeverage?, price?, logoUrl? (or logo, iconUrl,
+  // icon, image, imageUrl: sent as given) }: add an instrument as listed
+  fake('instrument', (b) => { const p = Number(b.price) || 100; state.instruments.push(Object.assign({ instrumentId: String(b.instrumentId), base: b.base, quote: b.quote, kind: b.kind, listStatus: b.listStatus, tickSize: b.tickSize || '0.01', stepSize: b.stepSize || '0.01', minQty: b.minQty || '0.01', maxLeverage: b.maxLeverage || 20, price: p, open: p, high: p, low: p, depth: null, feed: 'LIVE', status: 'TRADING' }, Object.fromEntries(LOGO_FIELDS.filter((k) => b[k] != null).map((k) => [k, b[k]])))); });
   fake('mark', (b) => ({ instrumentId: b.instrumentId, mark: dec(state.setMark(b.instrumentId, Number(b.price))) }));
   fake('walk', (b) => state.walk(Math.min(Number(b.steps) || 1, 10000)));
   fake('depth', (b) => { state.instrument(b.instrumentId).depth = b.qty === null || b.qty === undefined ? null : Number(b.qty); });

@@ -10,6 +10,8 @@
      hours         '24/7'
    TODO (tickers, all markets): mark, oracle, open interest, 24h high and low are only known for markets opened this visit. */
 
+import { logoOf } from '../../core/coins.js';
+
 const ENERGY = ['CL', 'BRENTOIL', 'NATGAS'];
 const DEFAULTS = { minNotional: 10, takerFee: 0.00045, makerFee: 0.00015 };
 
@@ -52,6 +54,8 @@ export function toMarket(row) {
     fundingIntervalH: 1,
     hours: row.hours || '24/7',
     status,
-    statusReason: statusReasonOf(status)
+    statusReason: statusReasonOf(status),
+    /* the trading engine's logo, through our own server only (core/coins.js); null when there is none */
+    logo: logoOf(row.logo)
   };
 }

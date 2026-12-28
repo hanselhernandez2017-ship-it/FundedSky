@@ -1,6 +1,8 @@
-/* Asset logos. coinIcon(market | base, size?) returns an HTML string: the coin's logo for crypto (cryptocurrency-icons,
-   CC0-1.0, owner approved 2026-12-26) or a drawn FundedSky glyph for stocks, indices, commodities and coins the set does
-   not have. No company logos.
+/* Asset logos. coinIcon(market | base, size?) returns an HTML string, first of:
+   1. for crypto, the coin's logo from cryptocurrency-icons (CC0-1.0, owner approved 2026-12-26);
+   2. the trading engine's logo for the market (owner, Dec 28 2026), served by our own server at /api/trade/logo/<id>
+      (server/pte/logos.js; the market list row's logo, remembered here by setLogo so a bare id finds it too);
+   3. a drawn FundedSky glyph (stocks, indices, commodities and coins with neither).
    The top coins are inline (core/coins/logos.js, no wait). The others are files in web/trade2/coins, fetched from our own
    server only when a row shows them, and laid over the letter glyph, which stays visible until then or if the file fails. Every area shows asset logos through this one function. size in px (default 20); a caller's
    CSS may override it with --ci. The glyph colours come from core/coins.css, so they only paint inside the page. */
@@ -43,6 +45,33 @@ export function coinBase(raw) {
 
 const own = (o, k) => (Object.prototype.hasOwnProperty.call(o, k) ? o[k] : null);
 
+/* engine logos by market id, from the market list (engine/live/channels.js). Only our own route is accepted. */
+const LOGO_RE = /^\/api\/trade\/logo\/[A-Za-z0-9-]{1,60}\?v=[0-9a-f]{6,40}$/;
+const EXT = new Map();
+/* addresses that loaded (a redrawn row starts with its glyph hidden, no flash) or failed (not asked for again this visit) */
+const LOADED = new Set();
+const FAILED = new Set();
+export const logoOf = (v) => (typeof v === 'string' && LOGO_RE.test(v) ? v : null);
+export function setLogo(id, url) {
+  const u = logoOf(url);
+  if (u) EXT.set(String(id), u);
+  else EXT.delete(String(id));
+}
+/* An engine logo lies over its glyph like a logo file; once it has loaded the glyph is hidden behind a plain disc (logos with a
+   transparent background), and one that fails is removed so the glyph shows. One listener for the whole page (load and error do
+   not bubble, so it listens in the capture phase). */
+if (typeof document !== 'undefined' && document.addEventListener) {
+  const on = (ok) => (e) => {
+    const img = e.target;
+    if (!img || img.tagName !== 'IMG' || !img.classList.contains('ext') || !img.parentNode || !img.parentNode.classList) return;
+    const src = img.getAttribute('src');
+    if (ok) { LOADED.add(src); img.parentNode.classList.add('ld'); }
+    else { FAILED.add(src); img.remove(); }
+  };
+  document.addEventListener('load', on(true), true);
+  document.addEventListener('error', on(false), true);
+}
+
 export function coinIcon(m, size = 20) {
   const obj = m && typeof m === 'object' ? m : null;
   const id = typeof m === 'string' ? m : (obj && obj.id) || '';
@@ -58,7 +87,13 @@ export function coinIcon(m, size = 20) {
     cls = ' g ci-' + g[0];
     svg = '<svg viewBox="0 0 32 32" focusable="false"><circle cx="16" cy="16" r="16"/>' + g[1] + '</svg>';
     const file = own(ALIAS, coin) || coin;
+    let ext = logoOf(obj && obj.logo) || EXT.get(id) || null;
+    if (FAILED.has(ext)) ext = null;
     if (crypto && FILES.has(file)) svg += '<img src="/static/coins/' + file.toLowerCase() + '.svg?v=' + VER + '" alt="" loading="lazy" decoding="async">';
+    else if (ext) {
+      svg += '<img class="ext" src="' + esc(ext) + '" alt="" loading="lazy" decoding="async">';
+      if (LOADED.has(ext)) cls += ' ld';
+    }
   }
   return '<span class="coin-ic' + cls + '" style="width:var(--ci,' + size + 'px);height:var(--ci,' + size + 'px)" data-coin="' + esc(base) + '" aria-hidden="true">' + svg + '</span>';
 }

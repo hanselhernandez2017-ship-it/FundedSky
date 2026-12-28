@@ -26,6 +26,8 @@ const { fmtK, stepsOf, displayName } = require('../catalog');
 // hands the row to server/pte/tradeapi.js (loaded only when such an account is asked for)
 const PTE = () => require('../pte/tradeapi');
 const isPte = (a) => !!a && a.engine === 'pte';
+// market logos from the engine's instrument list (memory only, filled when server/pte/market.js reads the list; no engine call here)
+const LOGOS = () => require('../pte/logos');
 // a saved keyboard shortcut map, or null when it is not one: at most 40 actions, each a short name and '' (off) or a binding of
 // the shape web/trade2/src/shell/hotkeys.js accepts (the same pattern as its VALID; the tools test compares them)
 const BINDING = /^(Ctrl\+)?(Shift\+)?(Alt\+)?(F[0-9]{1,2}|Home|End|PageUp|PageDown|Insert|Space|[^+\s]|\+)$/;
@@ -228,7 +230,7 @@ function mount(app, { h, limit }) {
       mark: q.mark != null ? q.mark : null, oracle: q.oracle != null ? q.oracle : null, oi: q.oi != null ? q.oi : null, openInterest: q.oi > 0 && px > 0 ? Math.round(q.oi * px) : null,
       high24: s.high != null && Number.isFinite(s.high) ? s.high : null, low24: s.low != null && Number.isFinite(s.low) ? s.low : null,
       pxDec: INS.pxDecimals(px, ins.szDec), tick: INS.tickOf(px, ins.szDec), sizeStep: INS.sizeStepOf(ins.szDec), minNotional: C.minNotional, takerFee: require('./engine').feesFor(C, ins).taker / 1e4, makerFee: require('./engine').feesFor(C, ins).maker / 1e4,
-      mmr: require('./engine').mmrOf(ins), hours: INS.hoursOf(ins) }; };
+      mmr: require('./engine').mmrOf(ins), hours: INS.hoursOf(ins), ...(LOGOS().url(ins.id) ? { logo: LOGOS().url(ins.id) } : {}) }; };
   // 24-hour high / low for the whole list, rebuilt at most every 10 s (feed.stats24 reads the cached hourly bars; it fetches only
   // for a market someone is watching, so this never reads Hyperliquid once per market)
   let H24 = { t: 0, m: new Map(), p: null };
@@ -241,6 +243,16 @@ function mount(app, { h, limit }) {
   const quoteOut = (id, q) => { if (!q) return q; const st = mstat(id); return Object.assign({}, q, { status: st }, st === 'halted' && !q.halted ? { halted: true, haltWhy: 'halted by FundedSky' } : {}); };
   app.get('/api/trade/markets', h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().markets(); } pub(res, 2); const F = FEED(); const E = ENG(); await E.controls(); const [c, hl] = await Promise.all([E.config(), highLow()]);
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: F.list().map((i) => marketRow(i, c, hl.get(i.id))), trending: F.trending(), feed: F.name, haltAll: E.marketStatus().all }; }));
+  // GET /api/trade/logo/:id: the market's logo from the engine's instrument list, read and checked by our server (server/pte/logos.js:
+  // https to public hosts only, size and type limits, SVG without script, cached a day). Public; 404 when there is none. The
+  // headers keep an SVG opened on its own from running anything.
+  app.get('/api/trade/logo/:id', limit(300, 60000, 'trade-logo'), async (req, res) => {
+    res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", 'Cross-Origin-Resource-Policy': 'same-site' });
+    const id = clean(req.params.id, 60); let r = null;
+    try { r = INS.ID_RE.test(id) ? await LOGOS().serve(id) : null; } catch (e) { r = null; }
+    if (!r) return res.status(404).set('Cache-Control', 'public, max-age=300').type('text/plain').send('No logo for this market.');
+    res.set('Cache-Control', 'public, max-age=86400').type(r.type).send(r.body);
+  });
   app.get('/api/trade/ticker', P, h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().ticker(clean(req.query.m, 60)); } const ins = mkt(req.query.m); pub(res, 2); const F = FEED(); await ENG().controls(); const q = quoteOut(ins.id, F.quote(ins.id)); const s = await F.stats24(ins.id).catch(() => ({}));
     const next = Math.ceil(Date.now() / 3600e3) * 3600e3; return { market: marketRow(ins, await ENG().config(), s), q, high: s.high, low: s.low, nextFunding: next }; }));
   // book and trades from memory only (the stream keeps them current for a watched market); never a Hyperliquid read per request
