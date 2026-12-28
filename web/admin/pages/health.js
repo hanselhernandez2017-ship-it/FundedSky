@@ -99,7 +99,9 @@ function startBoard(root) {
   const CHARTS = {};
   const nice = (v) => { if (v <= 0) return 1; const e = Math.pow(10, Math.floor(Math.log10(v))); const f = v / e; return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((s) => f <= s) * e; };
   function lineChart(id, labels, sers, fmt, opt = {}) {
-    const H = opt.h || 220; const vals = sers.flatMap((s) => s.v.filter((x) => x != null)); const max = nice(Math.max(...vals, 0) * 1.08); const n = labels.length;
+    const H = opt.h || 220; const vals = sers.flatMap((s) => s.v.filter((x) => x != null)); 
+    // opt.int: counts, so the top is a multiple of the four steps and every label is a whole number
+    const top = nice(Math.max(...vals, 0) * 1.08); const max = opt.int ? Math.max(1, Math.ceil(top / 4)) * 4 : top; const n = labels.length;
     const X = (i) => (n === 1 ? 50 : i / (n - 1) * 100); const Y = (v) => 100 - v / max * 100; CHARTS[id] = { labels, sers, fmt };
     const path = (v) => v.map((y, i) => (y == null ? null : `${X(i).toFixed(2)},${Y(y).toFixed(2)}`)).filter(Boolean).join(' ');
     const xt = Array.from({ length: Math.min(n, 6) }, (_, k) => Math.round(k * (n - 1) / Math.max(1, Math.min(n, 6) - 1)));
@@ -164,12 +166,14 @@ function startBoard(root) {
       ${card('Queues', '', table(['Queue', ['Waiting', 'num'], ['Running', 'num'], ['Failed', 'num'], 'Last Run', ['Done Today', 'num']], Object.entries(by).map(([k, v]) => [`<b>${esc(NM[k] || k)}</b>`, '0', '0', v.fail ? `<span class="neg">${v.fail}</span>` : '0', `<span class="hint">${F.ago(v.last)}</span>`, num(v.done)]), { empty: 'No jobs have run yet.' }))}
       <div class="two mt14">${card('Jobs Done', 'Today, every 2 hours', cb(vbars(per, (v) => num(v) + ' jobs', { h: 170 })))}
       ${card('Failed Jobs', `${FAILED.length}`, `<div>${FAILED.slice(0, 12).map((f) => `<div class="srow pad fj"><span><b>${esc(NM[f.job] || f.job)}</b><small class="hint" style="display:block;margin-top:2px">${esc(f.detail || '')} · ${F.ago(f.created_at)}</small></span></div>`).join('') || '<div class="empty">No failed jobs.</div>'}</div>`)}</div>`; }
+  // Trading engine rows keep the account and event ids as JSON in detail (admins only)
+  const pteRef = (h) => { if (h.provider !== 'pte') return ''; let d; try { d = JSON.parse(h.detail); } catch (e) { return ''; } const t = d ? [d.account, d.event].filter(Boolean).join(' · ') : ''; return t ? `<small class="hint mono" style="display:block;margin-top:2px;overflow-wrap:anywhere">${esc(t)}</small>` : ''; };
   function vHooks() { const w = wait(); if (w) return ph('Webhooks', '') + w; const by = {}; HD.hooks.forEach((h) => { by[h.provider] = by[h.provider] || { n: 0, ok: 0, ev: new Set() }; by[h.provider].n++; if (h.ok) by[h.provider].ok++; by[h.provider].ev.add(h.event); });
     const fails = F.series(HD.hooks.filter((h) => !h.ok), 'created_at', null, 30);
     return `${ph('Webhooks', `Messages coming in from payment processors, identity checks and payouts. Addresses to give each provider are in ${XL('Settings', 'hooks', 'Settings')}.`)}
-      <div class="two">${card('Failed to Process', 'Last 30 days', cb(lineChart('hkb', days30, [{ name: 'Failed', v: fails }], (v) => num(v), { h: 200 })))}
+      <div class="two">${card('Failed to Process', 'Last 30 days', cb(lineChart('hkb', days30, [{ name: 'Failed', v: fails }], (v) => num(v), { h: 200, int: true })))}
       ${card('Coming In', '', table(['From', 'What', ['Received', 'num'], ['Failed', 'num'], 'Delivered'], Object.entries(by).map(([k, v]) => [`<b>${esc(k)}</b>`, `<span class="hint">${esc([...v.ev].slice(0, 3).join(', '))}</span>`, num(v.n), v.n - v.ok ? `<span class="neg">${v.n - v.ok}</span>` : '0', meter(v.ok / v.n * 100, v.ok / v.n < 0.98 ? 'var(--wa)' : 'var(--ok)')]), { empty: 'Nothing received yet. Webhooks arrive once providers are connected.' }))}</div>
-      <div class="card mt14">${table(['When', 'From', 'Event', 'Result'], HD.hooks.slice(0, 50).map((h) => [F.when(h.created_at), esc(h.provider), `<span class="mono">${esc(h.event)}</span>`, h.ignored ? b(/old/.test(h.event) ? 'Old Event Ignored' : 'Repeat Ignored', 'plain') : h.ok ? b('OK', 'live') : b(String(h.detail || 'Failed').slice(0, 60), 'err')]), { empty: 'None yet.' })}</div>`; }
+      <div class="card mt14">${table(['When', 'From', 'Event', 'Result'], HD.hooks.slice(0, 50).map((h) => [F.when(h.created_at), esc(h.provider), `<span class="mono">${esc(h.event)}</span>${pteRef(h)}`, h.ignored ? b(/old/.test(h.event) ? 'Old Event Ignored' : 'Repeat Ignored', 'plain') : h.ok ? b('OK', 'live') : b(String(h.detail || 'Failed').slice(0, 60), 'err')]), { empty: 'None yet.' })}</div>`; }
   function vErrors() { const w = wait(); if (w) return ph('API Errors', '') + w; const hs = Array.from({ length: 24 }, (_, i) => new Date(Date.now() - (23 - i) * 36e5).toISOString().slice(0, 13)); const hrs = hs.map((h) => { const d = new Date(h + ':00:00Z'); const x = F.et(d).getHours(); return `${x % 12 || 12}${x < 12 ? 'a' : 'p'}`; });
     const EP = Object.keys(HD.routes || {}).sort((a, c) => Object.values(HD.routes[c]).reduce((s2, x) => s2 + x, 0) - Object.values(HD.routes[a]).reduce((s2, x) => s2 + x, 0)).slice(0, 8);
     const m = EP.map((e) => hs.map((h) => (HD.routes[e] || {})[h] || 0)); const common = {}; HD.errors.forEach((e) => { const k = (e.msg || '').slice(0, 80); common[k] = common[k] || [k, e.path, 0, e.created_at]; common[k][2]++; });

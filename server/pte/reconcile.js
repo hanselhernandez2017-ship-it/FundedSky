@@ -1,6 +1,6 @@
 'use strict';
-// Paper Trading Engine (PTE) reconciliation (plan /tmp/team/pte/plan.md 1.8, lane 18). Reads only: it never fixes anything; it
-// reports and alerts, and staff decide. Money and account status: reviewer sign-off before deploy.
+// Paper Trading Engine (PTE) reconciliation (plan /tmp/team/pte/plan.md 1.8, lane 18). It reports and alerts, and staff decide;
+// the one thing it does itself is have the ingester read the journal for an account whose mirror lags (lagCheck). Money and account status: reviewer sign-off before deploy.
 //
 // Every 5 minutes (tick(), started from server/automations.js start()), one instance at a time (lease pte.reconcile, kept for its
 // interval so two instances do not both run):
@@ -11,6 +11,9 @@
 //                account the ingester follows. An account still behind the same engine sequence lagGraceMs (2 minutes) later is
 //                lagging: one 'risk' alert per account and cursor (auto_sent pte.lag.<ext>.<cursor>), with this instance's
 //                ingest.status() for that account and whether any instance holds the ingester's lease (kv pte.ingest).
+//                Each lagging account is first caught up from the engine's journal (ingest.repair: nothing is done while another
+//                instance holds the lease or the account is being applied), at most repairMax accounts a check and one try per
+//                account every repairEveryMs. Accounts the ingester is already retrying after failures are left to it.
 //   nightly()    once a UTC day after 03:00 (auto_sent pte.reconcile.<day>): per PTE account, our mirror vs the engine:
 //                status (trade_accounts.status, ext_status, accounts.phase), balance, cursor, fills count (engine fills up to our
 //                cursor vs our mirrored trade_fills) and payouts (per payoutId: status and amount); the engine's pending payouts and
@@ -34,7 +37,7 @@ const REPORT_KEY = 'pte.reconcile.report';
 const LEASE_KEY = 'pte.reconcile';
 const opts = {
   everyMs: 5 * 60 * 1000, firstMs: 60 * 1000, leaseStaleSec: 280, lagGraceMs: 120 * 1000, payStuckMin: 15, provStuckMin: 10,
-  nightlyHourUtc: 3, closedGraceMin: 10, pageLimit: 500, maxPages: 200, fillPage: 1000, fillPages: 50, payQuietMin: 15, keepDiffs: 200,
+  repairMax: 20, repairEveryMs: 4 * 60 * 1000, nightlyHourUtc: 3, closedGraceMin: 10, pageLimit: 500, maxPages: 200, fillPage: 1000, fillPages: 50, payQuietMin: 15, keepDiffs: 200,
   ingestStaleSec: 120, tol: 0.005, now: () => Date.now()
 };
 const deps = {
@@ -123,6 +126,21 @@ function ingestNote(ext) {
   const f = (st.failing || []).find((x) => x.id === ext); const h = (st.held || []).find((x) => x.id === ext); const r = (st.refused || []).find((x) => x.id === ext);
   return [f ? `failing ${plural(f.tries, 'time')}: ${String(f.error || '').slice(0, 120)}` : '', h ? `${plural(h.events, 'event')} held for a gap` : '', r ? `subscribe refused (${r.code})` : ''].filter(Boolean).join(', ');
 }
+const repairedAt = new Map(); // ext -> when a catch-up was last tried
+// Read the journal for lagging accounts; sets l.healed on those now up to the engine's sequence
+async function repair(lagging) {
+  let tried = 0; let failing = new Set();
+  try { failing = new Set(((deps.ingest().status() || {}).failing || []).map((x) => x.id)); } catch (e) { /* no status: try them all */ }
+  for (const l of lagging) {
+    if (stopped || tried >= opts.repairMax) break;
+    if (failing.has(l.ext) || opts.now() - (repairedAt.get(l.ext) || -Infinity) < opts.repairEveryMs) continue;
+    repairedAt.set(l.ext, opts.now()); tried++;
+    try {
+      const r = await deps.ingest().repair(l.ext);
+      if (r && r.cursor >= l.engine) { l.healed = true; console.log(`[pte reconcile] ${l.ext}: caught up from the journal (${l.cursor} -> ${r.cursor})`); }
+    } catch (e) { console.error('[pte reconcile] catch up', l.ext, errText(e)); }
+  }
+}
 async function lagCheck() {
   const followed = await db.all(`SELECT id, ext_id, ext_seq, fs_account FROM trade_accounts WHERE engine='pte' AND ext_id IS NOT NULL
     AND (status <> 'closed' OR closed_at IS NULL OR closed_at > now() - make_interval(mins => $1)) ORDER BY id`, [opts.closedGraceMin]);
@@ -137,12 +155,17 @@ async function lagCheck() {
   const now = new Map((await db.all('SELECT ext_id, ext_seq FROM trade_accounts WHERE ext_id = ANY($1)', [behind.map((x) => x.r.ext_id)])).map((x) => [x.ext_id, Number(x.ext_seq)]));
   const lagging = behind.filter((x) => (now.get(x.r.ext_id) ?? 0) < x.target).map((x) => ({ ext: x.r.ext_id, fs: x.r.fs_account, cursor: now.get(x.r.ext_id) ?? 0, engine: x.target }));
   out.lagging = lagging.length; out.accounts = lagging;
+  // the lease is read before the catch-up, which may hold it for a moment
+  const up = lagging.length ? await ingestLease() : false;
+  await repair(lagging);
+  out.healed = lagging.filter((l) => l.healed).length;
   const fresh = [];
   for (const l of lagging) if (await once('pte.lag.' + l.ext + '.' + l.cursor)) fresh.push(l);
   if (fresh.length) {
-    const up = await ingestLease();
+    const behindStill = fresh.filter((l) => !l.healed).length;
+    const after = behindStill ? `Balances, fills and rule results for ${behindStill === fresh.length ? 'these accounts' : behindStill + ' of them'} are out of date until it catches up.` : 'Read from the engine\'s journal: now up to date.';
     const who = up ? '' : ' No instance holds the ingester lease (pte.ingest): the ingester is not running.';
-    await say(`:warning: Trading Engine: the mirror is more than ${Math.round(opts.lagGraceMs / 60000)} minutes behind on ${plural(fresh.length, 'account')}: ${fresh.slice(0, 8).map((l) => { const n = ingestNote(l.ext); return `${l.ext} (${l.fs || '-'}; applied ${l.cursor} of ${l.engine}${n ? '; ' + n : ''})`; }).join('; ')}${fresh.length > 8 ? `; and ${fresh.length - 8} more` : ''}.${who} Balances, fills and rule results for these accounts are out of date until it catches up.`,
+    await say(`:warning: Trading Engine: the mirror is more than ${Math.round(opts.lagGraceMs / 60000)} minutes behind on ${plural(fresh.length, 'account')}: ${fresh.slice(0, 8).map((l) => { const n = ingestNote(l.ext); return `${l.ext} (${l.fs || '-'}; applied ${l.cursor} of ${l.engine}${n ? '; ' + n : ''}${l.healed ? '; caught up now' : ''})`; }).join('; ')}${fresh.length > 8 ? `; and ${fresh.length - 8} more` : ''}.${who} ${after}`,
       { engine: 'pte', check: 'lag', accounts: fresh.map((l) => l.ext), ingester: up });
   }
   return out;

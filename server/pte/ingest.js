@@ -46,6 +46,8 @@
 // Single runner: server/lease.js key pte.ingest (Railway can run two instances during a deploy). Only the holder streams, sweeps
 //   and applies; kick() on another instance does nothing (the holder's sweep picks the row up). Two holders for a moment still
 //   cannot apply an event twice: the cursor is checked under the row lock.
+// New accounts are followed as soon as provision.js says they are open (start() listens to its 'active'), not only every
+//   followEveryMs; a subscribe refused with NOT_FOUND is retried after newRetryMs (1, 2, 5, 10 s).
 // Off unless the 'pte' integration is configured (client.wsUrl() resolves); the stream connects only once a PTE account exists.
 //
 // Contracts:
@@ -54,6 +56,7 @@
 //   events.on('applied', fn({ acctId, extId, userId, cursor, kinds }))  after each committed batch (live UI refresh)
 //   status()                                           Back Office health (leader, sockets, refused, failing, held)
 //   apply(extId, events), catchUp(extId), sweepInbox(), handleZero(ev)   exported for tests and staff scripts
+//   repair(extId)                                      server/pte/reconcile.js: catch up one lagging account under the lease
 
 const EventEmitter = require('events');
 const db = require('../db');
@@ -65,7 +68,7 @@ const PLATFORM_AS = { role: 'platform', subject: ids.PLATFORM };
 const opts = {
   batchMax: 200, pageLimit: 1000, pagesPerRun: 20, gapWaitMs: 300, peekLimit: 50,
   followEveryMs: 30000, sweepEveryMs: 5000, leaseEveryMs: 15000, leaseStaleSec: 60, refusedBaseMs: 30000, refusedMaxMs: 300000,
-  closedGraceMs: 600000, inboxMaxTries: 20, failBaseMs: 1000, failMaxMs: 300000, failAlertTries: 5, orderCache: 2000, staffReasonSec: 900,
+  closedGraceMs: 600000, newRetryMs: [1000, 2000, 5000, 10000], retryTickMs: 1000, inboxMaxTries: 20, failBaseMs: 1000, failMaxMs: 300000, failAlertTries: 5, orderCache: 2000, staffReasonSec: 900,
   log: (s) => console.log(s), warn: (s) => console.error(s)
 };
 // Replaceable in tests: the REST client, the stream factory, the lease, the bridge, alerts, the payouts module
@@ -75,6 +78,7 @@ const deps = {
   lease: () => require('../lease'),
   bridge: () => require('../trade/bridge'),
   alert: (text) => require('../integrations').alert('risk', text),
+  provision: () => require('./provision'),
   payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); }
 };
 function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
@@ -191,6 +195,25 @@ async function catchUp(extId) {
     if (p + 1 === opts.pagesPerRun) { const h = setTimeout(() => { if (leader) db.job(() => catchUp(extId)).catch((e) => opts.warn('[pte ingest] ' + extId + ' catch-up: ' + errMsg(e))); }, 0); if (h.unref) h.unref(); }
   }
   return { applied, cursor: cur };
+}
+
+// A catch-up asked for from outside the runner (server/pte/reconcile.js lagCheck: events the stream dropped on a quiet account).
+// Only the lease holder applies: when this instance is not it, the lease is taken for the one read, and left alone when another
+// instance holds it. The account's queue is marked busy meanwhile, so it is never worked twice at once.
+// -> { applied, cursor } or { skipped: 'busy' | 'ingester elsewhere' }. Throws as catchUp does.
+async function repair(extId) {
+  if (!ids.valid(extId)) throw new TypeError('PTE ingest: bad account id');
+  let own = null;
+  if (!leader) {
+    own = await deps.lease().acquire(LEASE_KEY, { staleSec: opts.leaseStaleSec, maxSec: 600 });
+    if (!own) return { skipped: 'ingester elsewhere' };
+  }
+  try {
+    const s = qOf(extId);
+    if (s.running) return { skipped: 'busy' };
+    s.running = catchUp(extId);
+    try { return await s.running; } finally { s.running = null; s.again = false; if (s.pending.size && leader) schedule(extId, 0); }
+  } finally { if (own) await own.release(); }
 }
 
 // ---------- prepare a batch (engine reads, before the transaction) ----------
@@ -338,7 +361,8 @@ const RULE = { DAILY_LOSS: 'dll', MAX_DRAWDOWN: 'maxLoss', TRAILING_DRAWDOWN: 'm
 function breachMsg(ruleName, rb) {
   const rule = RULE[ruleName] || 'other';
   const v = rb ? num(rb.value) : null; const l = rb ? num(rb.limit) : null; const both = v !== null && l !== null;
-  const how = both ? (v < l ? 'below' : 'reaching') : '';
+  // compared as shown (cents): 'below' only when the two printed amounts differ
+  const how = both ? (v < l && usd(v) !== usd(l) ? 'below' : 'reaching') : '';
   if (rule === 'dll') return both ? `Daily loss limit: equity fell to ${usd(v)}, ${how} today's line of ${usd(l)}` : 'Daily loss limit reached';
   if (rule === 'maxLoss') return both ? `Max loss: equity fell to ${usd(v)}, ${how} the ${ruleName === 'TRAILING_DRAWDOWN' ? 'trailing ' : ''}max loss line of ${usd(l)}` : 'Max loss reached';
   if (rule === 'margin') return both ? `Margin: equity fell to ${usd(v)}, ${how} the maintenance margin of ${usd(l)}` : 'Maintenance margin reached';
@@ -670,6 +694,7 @@ function kick(ev) {
 let lease = null; let stream = null; let streamStarted = false; const timers = []; let tickBusy = false; let startTimer = null;
 const followed = new Set();
 const refused = new Map(); // extId -> { n, nextAt, code }
+const resubscribed = new Map(); // extId -> { n, at }: the count of the refusals before the last resubscribe
 
 async function configured() { try { await deps.client().wsUrl(); return true; } catch (e) { return false; } }
 async function tick() {
@@ -703,7 +728,7 @@ async function lead() {
   const every = (ms, fn) => { const h = setInterval(() => { if (leader) db.job(fn).catch((e) => opts.warn('[pte ingest] ' + errMsg(e))); }, ms); if (h.unref) h.unref(); timers.push(h); };
   every(opts.followEveryMs, followAll);
   every(opts.sweepEveryMs, () => sweepInbox());
-  every(Math.max(1000, Math.floor(opts.refusedBaseMs / 3)), retryRefused);
+  every(opts.retryTickMs, retryRefused);
   await followAll();
   await sweepInbox();
 }
@@ -714,7 +739,7 @@ function resign(why) {
   for (const h of timers) clearInterval(h);
   timers.length = 0;
   if (stream) { try { stream.stop(); } catch (e) { /* closing */ } }
-  stream = null; streamStarted = false; followed.clear(); refused.clear();
+  stream = null; streamStarted = false; followed.clear(); refused.clear(); resubscribed.clear();
   for (const s of Q.values()) { clearTimeout(s.timer); s.pending.clear(); }
   const L = lease; lease = null;
   if (L && !L.lost && L.release) L.release().catch(() => {});
@@ -735,6 +760,24 @@ async function followAll() {
   for (const id of [...followed]) if (!want.has(id)) { stream.unfollow(id); followed.delete(id); refused.delete(id); }
   if (followed.size && !streamStarted) { streamStarted = true; stream.start(); }
 }
+// An account was just opened on the engine (provision.js 'active'): follow it now instead of at the next followAll, and drop a
+// refusal from a subscribe that came before the engine had it. Only the runner; another instance's followAll picks it up.
+async function followNow(extId) {
+  if (!leader || !stream || !ids.valid(extId)) return;
+  const cur = await cursorOf(extId);
+  if (cur === null || !stream) return;
+  if (refused.delete(extId) && followed.delete(extId)) stream.unfollow(extId);
+  if (!followed.has(extId) && stream.follow(extId, cur)) followed.add(extId);
+  if (followed.size && !streamStarted) { streamStarted = true; stream.start(); }
+}
+const onActive = (a) => { db.job(() => followNow(a && a.extId)).catch((e) => opts.warn('[pte ingest] follow new account: ' + errMsg(e))); };
+// How long after the n-th earlier refusal to try again. An account the engine does not have yet is normally there within seconds
+// (newRetryMs); other refusals (limits, permissions) start at refusedBaseMs. Both then double up to refusedMaxMs.
+function refusedWait(code, n) {
+  const isNew = /^(NOT_FOUND|UNKNOWN_ACCOUNT)$/.test(String(code || ''));
+  if (isNew && n < opts.newRetryMs.length) return opts.newRetryMs[n];
+  return Math.min(opts.refusedMaxMs, opts.refusedBaseMs * 2 ** Math.min(10, isNew ? n - opts.newRetryMs.length : n));
+}
 function onStreamEvent(ev) {
   if (!leader || !wellFormed(ev)) return;
   if (ev.sequence === 0) { db.job(() => handleZero(ev)).catch((e) => opts.warn('[pte ingest] sequence-0 ' + ev.type + ': ' + errMsg(e))); return; }
@@ -748,8 +791,11 @@ function onWarn(w) {
     if (w && w.code && w.code !== 'GAP') opts.warn('[pte ingest] stream: ' + w.code + ' ' + clip(w.message, 200));
     return;
   }
-  const r = refused.get(w.accountId) || { n: 0 };
-  r.code = w.code; r.nextAt = Date.now() + Math.min(opts.refusedMaxMs, opts.refusedBaseMs * 2 ** Math.min(10, r.n));
+  // a refusal straight after a resubscribe carries on the same count
+  const last = resubscribed.get(w.accountId);
+  const r = refused.get(w.accountId) || { n: last && Date.now() - last.at < opts.refusedBaseMs ? last.n : 0 };
+  resubscribed.delete(w.accountId);
+  r.code = w.code; r.nextAt = Date.now() + refusedWait(r.code, r.n);
   refused.set(w.accountId, r);
   opts.warn('[pte ingest] subscribe refused for ' + w.accountId + ' (' + w.code + '); retry in ' + Math.round((r.nextAt - Date.now()) / 1000) + ' s');
 }
@@ -762,11 +808,11 @@ async function retryRefused() {
     try {
       await catchUp(id);
       const cur = await cursorOf(id);
-      refused.delete(id);
+      refused.delete(id); resubscribed.set(id, { n: r.n + 1, at: Date.now() });
       stream.unfollow(id); followed.delete(id);
       if (cur !== null && stream.follow(id, cur)) followed.add(id);
     } catch (e) {
-      r.n++; r.nextAt = Date.now() + Math.min(opts.refusedMaxMs, opts.refusedBaseMs * 2 ** Math.min(10, r.n));
+      r.n++; r.nextAt = Date.now() + refusedWait(r.code, r.n);
       if (e && e.code !== 'NOT_FOUND' && e.code !== 'UNKNOWN_ACCOUNT') opts.warn('[pte ingest] ' + id + ' retry: ' + errMsg(e));
     }
   }
@@ -775,11 +821,13 @@ async function retryRefused() {
 function start() {
   if (running) return;
   running = true;
+  deps.provision().on('active', onActive);
   startTimer = setInterval(() => db.job(tick).catch(() => {}), opts.leaseEveryMs); if (startTimer.unref) startTimer.unref();
   const h = setTimeout(() => db.job(tick).catch(() => {}), 2000); if (h.unref) h.unref();
 }
 async function stop() {
   running = false;
+  deps.provision().off('active', onActive);
   clearInterval(startTimer); startTimer = null;
   resign('shutdown');
   await Promise.allSettled([...Q.values()].map((s) => s.running).filter(Boolean));
@@ -796,5 +844,5 @@ function status() {
 function _lead(v) { leader = !!v; running = !!v; }
 function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); leader = false; running = false; }
 
-module.exports = { start, stop, kick, status, events, apply, catchUp, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
-  _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _tick: tick, _refused: refused, _followed: followed };
+module.exports = { start, stop, kick, status, events, apply, catchUp, repair, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
+  _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _followNow: followNow, _refusedWait: refusedWait, _tick: tick, _refused: refused, _followed: followed };

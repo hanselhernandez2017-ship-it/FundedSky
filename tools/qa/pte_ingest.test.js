@@ -252,6 +252,21 @@ test('subscribe refused (engine has no such account yet) -> retried over REST, t
   assert.equal((await db.one('SELECT count(*)::int n FROM trade_fills WHERE acct_id=$1', [D.taId])).n, 1, 'live events arrive after the resubscribe');
 });
 
+test('a refusal for an account not on the engine yet is retried within seconds; other refusals wait longer', () => {
+  assert.deepEqual([0, 1, 2, 3].map((n) => I._refusedWait('NOT_FOUND', n)), [1000, 2000, 5000, 10000]);
+  assert.equal(I._refusedWait('NOT_FOUND', 4), 60e3);
+  assert.equal(I._refusedWait('RATE_LIMITED', 0), 60e3);
+});
+
+test('followNow (provisioning done): followed at once, an earlier refusal dropped, without waiting for followAll', async () => {
+  const E = await makeAccount(90);
+  assert.equal(I._followed.has(E.ext), false);
+  I._refused.set(E.ext, { n: 1, nextAt: Date.now() + 1e9, code: 'NOT_FOUND' });
+  await I._followNow(E.ext);
+  assert.equal(I._followed.has(E.ext), true); assert.equal(I._refused.has(E.ext), false);
+  await until(async () => Number((await db.one('SELECT ext_seq FROM trade_accounts WHERE id=$1', [E.taId])).ext_seq) >= 1, 5000, 'its journal applied from the stream');
+});
+
 test('webhook inbox: journal row past a gap applied via REST and marked done; repeat row done; RISK_FLAG stored by engine id; unknown account waits; kick off the runner does nothing', async () => {
   await I.stop();
   const E = await makeAccount(5);
@@ -395,6 +410,7 @@ test('static evaluation: the line is initialBalance - rate x limitBase (unchange
 test('breach sentence for each engine rule', () => {
   assert.equal(I.breachMsg('MAX_DRAWDOWN', { value: '23400', limit: '23500' }), 'Max loss: equity fell to $23,400.00, below the max loss line of $23,500.00');
   assert.equal(I.breachMsg('TRAILING_DRAWDOWN', { value: '23500', limit: '23500' }), 'Max loss: equity fell to $23,500.00, reaching the trailing max loss line of $23,500.00');
+  assert.equal(I.breachMsg('DAILY_LOSS', { value: '9699.999999', limit: '9700' }), "Daily loss limit: equity fell to $9,700.00, reaching today's line of $9,700.00");
   assert.equal(I.breachMsg('MAINTENANCE_MARGIN', null), 'Maintenance margin reached');
   assert.equal(I.breachMsg('INACTIVITY', null), 'Account rule broken (INACTIVITY)');
 });

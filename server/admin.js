@@ -393,7 +393,7 @@ function router(h) {
     const methods = await db.all('SELECT * FROM payout_methods WHERE id IN (SELECT id FROM payout_methods ORDER BY created_at DESC LIMIT 2000) OR user_id = ANY($1::int[]) ORDER BY created_at DESC', [[...new Set(wantU.concat(payouts.filter((p) => core.OPEN_PAY.includes(p.status)).map((p) => p.user_id)))]]);
     const integrations = (await I.list()).map((x) => ({ id: x.id, name: x.name, cat: x.cat, enabled: x.enabled, status: x.status, lastError: x.lastError, lastCheck: x.lastCheck, note: x.note || undefined }));
     // Outgoing webhook addresses and delivery details are for admins only; other staff see that a delivery happened and whether it worked
-    const hooks = (await db.all("SELECT provider, event, ok, created_at, CASE WHEN provider LIKE 'out:%' THEN detail ELSE '' END detail FROM webhook_log ORDER BY id DESC LIMIT 200")).map((x) => (req.user.role === 'admin' ? x : Object.assign({}, x, { provider: /^out:/.test(x.provider) ? 'out' : x.provider, detail: '' })));
+    const hooks = (await db.all("SELECT provider, event, ok, created_at, CASE WHEN provider LIKE 'out:%' OR provider='pte' THEN detail ELSE '' END detail FROM webhook_log ORDER BY id DESC LIMIT 200")).map((x) => (req.user.role === 'admin' ? x : Object.assign({}, x, { provider: /^out:/.test(x.provider) ? 'out' : x.provider, detail: '' })));
     const live = await db.one(`SELECT
       (SELECT count(DISTINCT s.user_id) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.role='trader' AND s.seen_at > now() - interval '5 minutes')::int online,
       (SELECT count(*) FROM orders WHERE status='pending' AND created_at > now() - interval '30 minutes')::int checkout,

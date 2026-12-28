@@ -159,9 +159,8 @@ test('lag: behind for longer than the grace -> one alert per account and cursor,
   assert.equal(alerts.length, 1);
   assert.match(alerts[0], new RegExp('behind on 1 account: ' + A.ext));
   assert.match(alerts[0], /No instance holds the ingester lease/);
-  r = await RC.lagCheck();
-  assert.equal(r.lagging, 1); assert.equal(alerts.length, 1, 'same account and cursor: alerted once');
-  await mirror(A);
+  assert.equal(r.healed, 1); assert.match(alerts[0], /now up to date/);
+  assert.equal(Number((await db.one('SELECT ext_seq FROM trade_accounts WHERE id=$1', [A.taId])).ext_seq), r.accounts[0].engine);
   r = await RC.lagCheck();
   assert.equal(r.behind, 0); assert.equal(alerts.length, 1);
   // caught up during the grace: no alert
@@ -170,6 +169,29 @@ test('lag: behind for longer than the grace -> one alert per account and cursor,
   await new Promise((res) => setTimeout(res, 30)); await mirror(A);
   r = await p;
   assert.equal(r.behind, 1); assert.equal(r.lagging, 0); assert.equal(alerts.length, 1);
+});
+
+test('lag on a quiet account: caught up from the journal; left alone while another instance holds the ingester lease or within the retry gap', async () => {
+  const cursor = async () => Number((await db.one('SELECT ext_seq FROM trade_accounts WHERE id=$1', [A.taId])).ext_seq);
+  const L = require(path.join(ROOT, 'server', 'lease'));
+  alerts.length = 0; I._lead(false); RC.configure({ repairEveryMs: 0 });
+  try {
+    order(A, 'SELL', 0.01);
+    const held = await L.acquire(I.LEASE_KEY, { staleSec: 60 });
+    const before = await cursor();
+    let r = await RC.lagCheck();
+    assert.equal(r.lagging, 1); assert.equal(r.healed, 0); assert.equal(await cursor(), before);
+    assert.match(alerts[0], /out of date until it catches up/);
+    await held.release();
+    RC.configure({ repairEveryMs: 3600000 });
+    r = await RC.lagCheck();
+    assert.equal(r.healed, 0, 'tried a moment ago'); assert.equal(await cursor(), before);
+    RC.configure({ repairEveryMs: 0 });
+    r = await RC.lagCheck();
+    assert.equal(r.healed, 1); assert.equal(await cursor(), r.accounts[0].engine); assert.equal(alerts.length, 1);
+    assert.equal(await db.one('SELECT 1 FROM kv WHERE k=$1', [I.LEASE_KEY]), null, 'the lease is given back');
+    assert.ok(Math.abs(Number((await db.one('SELECT balance FROM accounts WHERE id=$1', [A.fsId])).balance) - Number(acct(A.ext).balance)) < 0.01);
+  } finally { I._lead(true); RC.configure({ repairEveryMs: 4 * 60 * 1000 }); }
 });
 
 test('not configured: lag check skips the engine; nightly reports the engine could not be read', async () => {
