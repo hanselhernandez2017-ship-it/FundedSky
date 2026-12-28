@@ -144,12 +144,17 @@ export function newIndicator(type, list) {
   return ind;
 }
 
+/* a saved colour is only ever what a colour input writes: it goes into style attributes */
+export const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
+
 /* Saved instances from older versions lack newer inputs: fill them, and drop unknown types. */
 export function cleanList(list) {
   return (list || []).filter((x) => x && DEFS[x.type]).map((x) => {
     const out = { ...x };
     for (const p of DEFS[x.type].inputs) if (out[p[0]] === undefined) out[p[0]] = p[2];
     if (x.type === 'vwap' && !out.anchor) out.anchor = 'session';
+    out.id = String(out.id || x.type).replace(/[^\w-]/g, '');
+    if (out.colors) out.colors = Object.fromEntries(Object.entries(out.colors).filter((c) => isHex(c[1])));
     return out;
   });
 }

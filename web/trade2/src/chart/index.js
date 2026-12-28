@@ -28,7 +28,7 @@ import { inFrame } from '../core/env.js';
 import * as calc from './calc.js';
 import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, setOwner, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
 import { createIndicators } from './indicators.js';
-import { DEFS, ORDER, SOURCES, MAX_PANES, MAX_INDICATORS, newIndicator, cleanList, plotColor, label as indLabel } from './ind/registry.js';
+import { DEFS, ORDER, SOURCES, MAX_PANES, MAX_INDICATORS, newIndicator, cleanList, isHex, plotColor, label as indLabel } from './ind/registry.js';
 import { createAux } from './feed.js';
 import { createBreaks } from './breaks.js';
 import { mountArea } from './multi.js';
@@ -164,7 +164,7 @@ function mountChart(el, ctx, opts) {
     else prefs.ind = list;
     persist();
   }
-  const candleColors = () => ({ up: prefs.colors.up || t.ok, down: prefs.colors.down || t.no });
+  const candleColors = () => ({ up: isHex(prefs.colors.up) ? prefs.colors.up : t.ok, down: isHex(prefs.colors.down) ? prefs.colors.down : t.no });
   const aux = createAux({ engine: ctx.engine, onReady: () => { if (alive) { indicators.setBars(bars, true); paintLegendSoon(); } } });
   let alive = true;
   /* time of a logical index past the last bar (the Ichimoku cloud) */
@@ -354,7 +354,7 @@ function mountChart(el, ctx, opts) {
     const ph = st.mode === 'phone' && !st.land;
     const vals = indicators.values(0, m, compactVol);
     const main0 = vals.filter((v) => v.pane === 0 && v.ind.type !== 'vol');
-    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + v.ind.id + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv" data-v></span>'
+    const row = (v) => '<div class="ch-lr' + (v.ind.hidden ? ' off' : '') + '" data-ind="' + esc(v.ind.id) + '"><span class="ch-ln">' + esc(indLabel(v.ind)) + '</span><span class="ch-lv" data-v></span>'
       + (ph ? '' : '<span class="ch-lc"><button data-li="eye" aria-label="' + (v.ind.hidden ? 'Show ' : 'Hide ') + esc(indLabel(v.ind)) + '" title="' + (v.ind.hidden ? 'Show' : 'Hide') + '">' + (v.ind.hidden ? CI.eyeoff : CI.eye) + '</button><button data-li="gear" aria-label="Settings For ' + esc(indLabel(v.ind)) + '" title="Settings">' + CI.gear + '</button><button data-li="x" aria-label="Remove ' + esc(indLabel(v.ind)) + '" title="Remove">' + CI.close + '</button></span>') + '</div>';
     const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
     const shownRows = more ? main0.slice(0, 3) : main0;
@@ -884,7 +884,7 @@ function mountChart(el, ctx, opts) {
     const drawOn = () => {
       const list = indList();
       right.innerHTML = '<h3 class="ch-ih">On Chart</h3>' + (list.length ? '' : '<p class="ch-none">No Indicators Yet</p>')
-        + list.map((x) => '<div class="ch-ion" data-id="' + x.id + '"><div class="ch-ionr"><span class="ch-sw2" style="background:' + hexOf(plotColor(x, DEFS[x.type].plots[0])) + '"></span><b>' + esc(indLabel(x)) + '</b><button class="ch-ib" data-li="eye" aria-label="' + (x.hidden ? 'Show ' : 'Hide ') + esc(indLabel(x)) + '" title="' + (x.hidden ? 'Show' : 'Hide') + '">' + (x.hidden ? CI.eyeoff : CI.eye) + '</button><button class="ch-ib" data-li="gear" aria-expanded="' + (open === x.id) + '" aria-label="Settings For ' + esc(indLabel(x)) + '" title="Settings">' + CI.gear + '</button><button class="ch-ib" data-li="x" aria-label="Remove ' + esc(indLabel(x)) + '" title="Remove">' + CI.trash + '</button></div>' + (open === x.id ? '<div class="ch-ionf"></div>' : '') + '</div>').join('')
+        + list.map((x) => '<div class="ch-ion" data-id="' + esc(x.id) + '"><div class="ch-ionr"><span class="ch-sw2" style="background:' + esc(hexOf(plotColor(x, DEFS[x.type].plots[0]))) + '"></span><b>' + esc(indLabel(x)) + '</b><button class="ch-ib" data-li="eye" aria-label="' + (x.hidden ? 'Show ' : 'Hide ') + esc(indLabel(x)) + '" title="' + (x.hidden ? 'Show' : 'Hide') + '">' + (x.hidden ? CI.eyeoff : CI.eye) + '</button><button class="ch-ib" data-li="gear" aria-expanded="' + (open === x.id) + '" aria-label="Settings For ' + esc(indLabel(x)) + '" title="Settings">' + CI.gear + '</button><button class="ch-ib" data-li="x" aria-label="Remove ' + esc(indLabel(x)) + '" title="Remove">' + CI.trash + '</button></div>' + (open === x.id ? '<div class="ch-ionf"></div>' : '') + '</div>').join('')
         + '<label class="ch-ck ch-own"><input type="checkbox" data-own' + (prefs.own[mkt().id] ? ' checked' : '') + '><span>Separate Setup For ' + esc(pairName(mkt().id)) + '</span></label>'
         + (withChartSettings ? '<h3 class="ch-ih">Chart Settings</h3>' + settingsHtml() : '');
       const f = right.querySelector('.ch-ionf');

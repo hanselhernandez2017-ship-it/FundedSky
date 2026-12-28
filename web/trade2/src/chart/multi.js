@@ -131,6 +131,9 @@ export function mountArea(mountChart, el, ctx, opts) {
     const set = (p) => { c.store.set(p); save(saved); };
     const off0 = c.store.watch(['market', 'tf'], () => save(saved));
     const node = add();
+    /* a timeframe typed on this chart (shell/keys.js) */
+    const typed = (e) => set({ tf: e.detail });
+    node.addEventListener('t2-tf', typed);
     const off = mountChart(node, c, {
       ...opts,
       bus,

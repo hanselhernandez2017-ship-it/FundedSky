@@ -13,6 +13,10 @@ function load(file) {
 }
 const m = load('ind/math.js');
 const calc = load('calc.js');
+const reg = (() => {
+  const src = fs.readFileSync(path.join(__dirname, '../../web/trade2/src/chart/ind/registry.js'), 'utf8').replace(/^import .*$/m, '').replace(/^export /gm, '');
+  return new Function('m', src + '\nreturn { cleanList };')(m);
+})();
 
 let pass = 0;
 let fail = 0;
@@ -201,6 +205,17 @@ test('Timeframes: every one buckets, aggregates and ends where the next begins',
   });
   finish();
 })();
+
+test('Saved indicators from the old list keep their settings; bad colours and ids are dropped', () => {
+  const old = [{ id: 'vol', type: 'vol' }, { id: 'ma1', type: 'ma', len: 50, src: 'hl2', c: 1 }, { id: 'ema1', type: 'ema', len: 9, src: 'close', c: 2 }, { id: 'vw', type: 'vwap' },
+    { id: 'b', type: 'bb', len: 30, mult: 2.5, src: 'open', basis: false }, { id: 'r', type: 'rsi', len: 7, src: 'close' }, { id: 'm', type: 'macd', fast: 5, slow: 35, sig: 5, src: 'close', hidden: true }];
+  const got = reg.cleanList(old);
+  assert.strictEqual(got.length, old.length);
+  old.forEach((x, i) => { for (const k of Object.keys(x)) assert.strictEqual(got[i][k], x[k], x.type + '.' + k); });
+  const [bad] = reg.cleanList([{ id: 'a"><img src=x>', type: 'ma', colors: { ma: 'red" onload="x', x: '#AbC123' } }]);
+  assert.strictEqual(bad.id, 'aimgsrcx');
+  assert.deepStrictEqual(bad.colors, { x: '#AbC123' });
+});
 
 function finish() {
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
