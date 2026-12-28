@@ -3,12 +3,12 @@
    The trader can change the keys (hotkeys.js, shortcuts.js).
    Trading keys (feature 4, trade-keys.js): only with prefs.tradeKeys on, only with Shift or Alt, never while typing. */
 
-import { TIMEFRAMES } from '../engine/adapter.js';
+import { TFS } from '../chart/calc.js';
 import { openShortcuts, loadHotkeys } from './shortcuts.js';
 import { combo, bindings, actionFor } from './hotkeys.js';
 import { initTradeKeys } from './trade-keys.js';
 
-const TF = { '1': '1m', '5': '5m', '15': '15m', '60': '1h', '240': '4h', '1440': '1d', '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', 'd': '1d', 'h': '1h' };
+const TF = { '1': '1m', '5': '5m', '15': '15m', '60': '1h', '240': '4h', '1440': '1d', '1m': '1m', '5m': '5m', '15m': '15m', '1h': '1h', '4h': '4h', '1d': '1d', 'd': '1d', 'h': '1h', '3': '3m', '30': '30m', '120': '2h', '480': '8h', '720': '12h', '3m': '3m', '30m': '30m', '2h': '2h', '8h': '8h', '12h': '12h', '3d': '3d', '1w': '1w' };
 
 export function initKeys(root, ctx) {
   let buf = '';
@@ -70,12 +70,12 @@ export function initKeys(root, ctx) {
     if (buf && e.key === 'Enter') {
       e.preventDefault();
       const tf = TF[buf.toLowerCase()];
-      if (tf && TIMEFRAMES.includes(tf)) ctx.store.set({ tf });
+      if (tf && TFS[tf]) ctx.store.set({ tf });
       else ctx.toast({ title: 'No Such Timeframe', body: buf, tone: 'wa' });
       clear();
     } else if (buf && e.key === 'Escape') clear();
     else if (buf && e.key === 'Backspace') { e.preventDefault(); buf = buf.slice(0, -1); if (buf) show(); else clear(); }
-    else if (/^[0-9]$/.test(e.key) || (buf && /^[mhd]$/i.test(e.key))) {
+    else if (/^[0-9]$/.test(e.key) || (buf && /^[mhdw]$/i.test(e.key))) {
       if (buf.length < 4) { buf += e.key; show(); }
     } else if (!buf && /^[a-z]$/i.test(e.key) && ctx.store.get().layout !== 'phone') {
       e.preventDefault();

@@ -101,6 +101,20 @@ They are described at the top of `core/store.js`. Saved keys: `accountId tf favs
 - **CSV export** (`portfolio/csv.js`, `portfolio/export.js`): history tabs and the Portfolio screen.
 - **Status bar** (`shell/statusbar.js`): in the desktop footer.
 
+## Chart (`src/chart/`)
+The maths and data are kept apart from the drawing, so a move to the TradingView library keeps them.
+| File | What | Touches the chart library |
+|---|---|---|
+| `ind/math.js` | indicator formulas (tests: `node tools/qa/chart_indicators.test.js`) | No |
+| `ind/registry.js` | the indicator catalogue: inputs, plots, compute | No |
+| `calc.js` | timeframes (1m to 1M; unserved ones are built from smaller bars), aggregation, Heikin Ashi | No |
+| `feed.js` | extra candles indicators need (daily bars for pivots, the start of a VWAP period) | No |
+| `indicators.js`, `drawings.js`, `breaks.js`, `overlay.js`, `scale.js` | rendering | Yes |
+| `multi.js` | the 1 / 2 / 4 chart layout (desktop). Extra charts send no orders; their last bar comes from the stream mids (`live.js`), history only on change or bar close | No |
+
+Saved in localStorage: `fs.t2.chart` (settings, indicators, favourite timeframes), `fs.t2.draw.<market>`,
+`fs.t2.chartLayout`. A `.u<id>` suffix is added when `session.user` has a `tid` or `id`.
+
 ## One Gate For Every Order
 `src/ticket/confirm.js` `confirmOrder` decides for the ticket, the chart, the positions table and hotkeys whether an order asks
 first (One-Click and its safeguards), and `setOneClick` is the only way to turn One-Click on. Close All always has its own confirm;

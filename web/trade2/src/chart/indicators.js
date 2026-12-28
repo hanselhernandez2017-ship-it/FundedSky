@@ -1,62 +1,21 @@
-/* Indicators (spec §5.5): Volume, MA, EMA, VWAP, Bollinger Bands (overlays) and RSI, MACD (own panes, at most 3).
-   Colours are existing tokens only: MA / EMA rotate --sky, --wa, --t2, then the same dashed (one shared counter).
-   The list is plain data ({ id, type, len, src, ... , c, hidden }) kept in the chart prefs; this module turns it into
-   series. Any change to the list rebuilds the indicator series (rare); ticks only update each series' last point. */
+/* Draws the indicators of chart/ind/registry.js on Lightweight Charts: overlays on the price pane, the rest in their own
+   panes (at most MAX_PANES). The list is plain data ({ id, type, inputs..., colors, c, hidden }) kept in the chart prefs.
+   Any change to the list rebuilds the series (rare). Ticks update only each series' last point, except for plots shifted in
+   time (Ichimoku), which are set again. The maths is not here (chart/ind/math.js). */
 
-import * as calc from './calc.js';
+import { DEFS, MAX_PANES, plotColor } from './ind/registry.js';
 import { alpha } from './ui.js';
 
-export const DEFS = {
-  vol: { name: 'Volume', short: 'Vol', where: 'Overlay', params: [] },
-  ma: { name: 'Moving Average (MA)', short: 'MA', where: 'Overlay', params: [['len', 'Length', 20, 1, 500], ['src', 'Source', 'close']] },
-  ema: { name: 'Exponential MA (EMA)', short: 'EMA', where: 'Overlay', params: [['len', 'Length', 21, 1, 500], ['src', 'Source', 'close']] },
-  vwap: { name: 'VWAP', short: 'VWAP', where: 'Overlay', params: [] },
-  bb: { name: 'Bollinger Bands', short: 'BB', where: 'Overlay', params: [['len', 'Length', 20, 2, 500], ['mult', 'Std Dev', 2, 0.5, 5, 0.5], ['src', 'Source', 'close'], ['basis', 'Show Basis', false]] },
-  rsi: { name: 'Relative Strength (RSI)', short: 'RSI', where: 'New Pane', pane: true, params: [['len', 'Length', 14, 2, 200], ['src', 'Source', 'close']] },
-  macd: { name: 'MACD', short: 'MACD', where: 'New Pane', pane: true, params: [['fast', 'Fast', 12, 1, 200], ['slow', 'Slow', 26, 2, 300], ['sig', 'Signal', 9, 1, 100], ['src', 'Source', 'close']] }
-};
-export const ORDER = ['vol', 'ma', 'ema', 'vwap', 'bb', 'rsi', 'macd'];
-export const SOURCES = [['close', 'Close'], ['open', 'Open'], ['high', 'High'], ['low', 'Low'], ['hl2', 'HL2'], ['hlc3', 'HLC3']];
-export const MAX_PANES = 3;
+const TOKENS = { sky: 'sky', wa: 'wa', t2: 't2', no: 'no', ok: 'ok', mu: 'mu' };
 
-/* A new instance with default inputs and the next free colour slot. */
-export function newIndicator(type, list) {
-  const d = DEFS[type];
-  const ind = { id: type + Math.random().toString(36).slice(2, 7), type };
-  for (const p of d.params) ind[p[0]] = p[2];
-  if (type === 'ma' || type === 'ema') {
-    const used = new Set(list.filter((x) => x.type === 'ma' || x.type === 'ema').map((x) => x.c));
-    let c = 0;
-    while (used.has(c)) c++;
-    ind.c = c;
-    if (type === 'ma' && list.some((x) => x.type === 'ma') && !list.some((x) => x.type === 'ma' && x.len === 50)) ind.len = 50;
-  }
-  return ind;
-}
-
-export function lineColor(ind, t) {
-  const rot = [t.sky, t.wa, t.t2];
-  return rot[(ind.c || 0) % 3];
-}
-
-export function label(ind) {
-  const d = DEFS[ind.type];
-  if (!d) return ind.type;
-  if (ind.type === 'ma' || ind.type === 'ema' || ind.type === 'rsi') return d.short + ' ' + ind.len + (ind.type !== 'rsi' && ind.src !== 'close' ? ' ' + ind.src : ind.type !== 'rsi' ? ' close' : '');
-  if (ind.type === 'bb') return 'BB ' + ind.len + ' ' + ind.mult;
-  if (ind.type === 'macd') return 'MACD ' + ind.fast + ' ' + ind.slow + ' ' + ind.sig;
-  return d.short;
-}
-
-/* Fills between two lines (Bollinger) or two fixed levels (RSI 70 / 30), drawn behind the series. */
+/* Fills between two lines or two fixed levels, drawn behind the series. For a cloud the colour follows which line is on top. */
 class BandFill {
   constructor(get) {
     this.get = get;
-    this.color = 'transparent';
     const self = this;
     this.view = { zOrder: () => 'bottom', renderer: () => ({ draw: (target) => self.draw(target) }) };
   }
-  attached(p) { this.chart = p.chart; this.series = p.series; this.request = p.requestUpdate; }
+  attached(p) { this.chart = p.chart; this.series = p.series; }
   detached() { this.series = null; }
   paneViews() { return [this.view]; }
   updateAllViews() {}
@@ -65,11 +24,11 @@ class BandFill {
     const g = this.get();
     if (!g) return;
     target.useMediaCoordinateSpace(({ context: c, mediaSize }) => {
-      c.fillStyle = this.color;
       if (g.levels) {
         const a = this.series.priceToCoordinate(g.levels[0]);
         const b = this.series.priceToCoordinate(g.levels[1]);
         if (a == null || b == null) return;
+        c.fillStyle = g.color;
         c.fillRect(0, Math.min(a, b), mediaSize.width, Math.abs(b - a));
         return;
       }
@@ -78,111 +37,101 @@ class BandFill {
       if (!r) return;
       const from = Math.max(0, Math.floor(r.from) - 1);
       const to = Math.min(g.up.length - 1, Math.ceil(r.to) + 1);
-      const top = [];
-      const bot = [];
+      let top = [];
+      let bot = [];
+      let side = 0;
+      const flush = () => {
+        if (top.length > 1) {
+          c.fillStyle = side < 0 ? g.color2 : g.color;
+          c.beginPath();
+          top.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
+          for (let i = bot.length - 1; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
+          c.closePath();
+          c.fill();
+        }
+        top = [];
+        bot = [];
+      };
       for (let i = from; i <= to; i++) {
         const u = g.up[i];
         const l = g.lo[i];
-        if (!u || u.value == null || l.value == null) continue;
+        if (u == null || l == null) { flush(); continue; }
         const x = ts.logicalToCoordinate(i);
-        const yu = this.series.priceToCoordinate(u.value);
-        const yl = this.series.priceToCoordinate(l.value);
+        const yu = this.series.priceToCoordinate(u);
+        const yl = this.series.priceToCoordinate(l);
         if (x == null || yu == null || yl == null) continue;
+        const s = g.color2 && u < l ? -1 : 1;
+        if (side && s !== side) { top.push([x, yu]); bot.push([x, yl]); flush(); }
+        side = s;
         top.push([x, yu]);
         bot.push([x, yl]);
       }
-      if (top.length < 2) return;
-      c.beginPath();
-      top.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])));
-      for (let i = bot.length - 1; i >= 0; i--) c.lineTo(bot[i][0], bot[i][1]);
-      c.closePath();
-      c.fill();
+      flush();
     });
   }
 }
 
-/* Soft shading under the volume bars so the volume zone reads as its own layer (bottom 18% of the main pane). */
-class VolumeShade {
-  constructor() {
-    this.color = 'transparent';
-    const self = this;
-    this.view = { zOrder: () => 'bottom', renderer: () => ({ draw: (target) => self.draw(target) }) };
-  }
-  attached(p) { this.request = p.requestUpdate; }
-  paneViews() { return [this.view]; }
-  updateAllViews() {}
-  draw(target) {
-    target.useMediaCoordinateSpace(({ context: c, mediaSize }) => {
-      const y0 = mediaSize.height * 0.8;
-      const gr = c.createLinearGradient(0, y0, 0, mediaSize.height);
-      gr.addColorStop(0, 'rgba(0,0,0,0)');
-      gr.addColorStop(1, this.color);
-      c.fillStyle = gr;
-      c.fillRect(0, y0, mediaSize.width, mediaSize.height - y0);
-    });
-  }
-}
-
-/* createIndicators({ chart, LWC, tokens: () => t, fmtPrice }) */
-export function createIndicators({ chart, LWC, tokens, fmtPrice }) {
+/* createIndicators({ chart, LWC, tokens: () => t, fmtPrice, timeAt(i), feed: () => aux }) */
+export function createIndicators({ chart, LWC, tokens, fmtPrice, timeAt, feed }) {
   let list = [];
   let built = [];
   let bars = [];
+  let skipped = 0;
 
   function removeAll() {
-    for (const b of built) for (const s of b.series) { try { chart.removeSeries(s); } catch (e) { /* already gone */ } }
+    for (const b of built) for (const s of Object.values(b.series)) { try { chart.removeSeries(s); } catch (e) { /* already gone */ } }
     built = [];
     const panes = chart.panes();
     for (let i = panes.length - 1; i >= 1; i--) { try { chart.removePane(i); } catch (e) { /* ignore */ } }
   }
 
-  const lineOpts = (color, extra) => ({ color, lineWidth: 1.5, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false, ...extra });
+  const colour = (ind, plot) => {
+    const c = plotColor(ind, plot);
+    const t = tokens();
+    if (!TOKENS[c]) return c;
+    return c === 'sky' ? t.skytx : t[c];
+  };
+  const dark = () => tokens().bg === '#08080A';
 
   function build() {
     removeAll();
     const t = tokens();
     let pane = 0;
+    skipped = 0;
     for (const ind of list) {
-      const b = { ind, series: [], data: null };
+      const def = DEFS[ind.type];
+      const b = { ind, def, series: {}, out: null, pane: 0 };
       const vis = !ind.hidden;
-      if (ind.type === 'vol') {
-        const s = chart.addSeries(LWC.HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false, visible: vis }, 0);
-        s.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-        b.shade = new VolumeShade();
-        b.shade.color = alpha(t.sky, t.bg === '#08080A' ? 0.05 : 0.06);
-        s.attachPrimitive(b.shade);
-        b.series.push(s);
-      } else if (ind.type === 'ma' || ind.type === 'ema' || ind.type === 'vwap') {
-        const color = ind.type === 'vwap' ? t.t2 : lineColor(ind, t);
-        const dashed = ind.type === 'vwap' || (ind.c || 0) >= 3;
-        b.series.push(chart.addSeries(LWC.LineSeries, lineOpts(color, { lineStyle: dashed ? 2 : 0, visible: vis }), 0));
-      } else if (ind.type === 'bb') {
-        const band = alpha(t.mu, 0.55);
-        const up = chart.addSeries(LWC.LineSeries, lineOpts(band, { lineWidth: 1, visible: vis }), 0);
-        const lo = chart.addSeries(LWC.LineSeries, lineOpts(band, { lineWidth: 1, visible: vis }), 0);
-        const mid = chart.addSeries(LWC.LineSeries, lineOpts(alpha(t.sky, 0.7), { lineWidth: 1, visible: vis && !!ind.basis }), 0);
-        b.fill = new BandFill(() => (b.data && !ind.hidden ? { up: b.data.up, lo: b.data.lo } : null));
-        b.fill.color = alpha(t.sky, 0.07);
-        up.attachPrimitive(b.fill);
-        b.series.push(up, lo, mid);
-      } else if (ind.type === 'rsi' || ind.type === 'macd') {
-        if (pane >= MAX_PANES) continue;
-        pane++;
-        b.pane = pane;
-        if (ind.type === 'rsi') {
-          const s = chart.addSeries(LWC.LineSeries, lineOpts(t.skytx, { lastValueVisible: true, visible: vis, priceFormat: { type: 'price', precision: 2, minMove: 0.01 }, autoscaleInfoProvider: () => ({ priceRange: { minValue: 0, maxValue: 100 }, margins: { above: 6, below: 6 } }) }), pane);
-          s.createPriceLine({ price: 70, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
-          s.createPriceLine({ price: 30, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' });
-          b.fill = new BandFill(() => (ind.hidden ? null : { levels: [70, 30] }));
-          b.fill.color = alpha(t.sky, 0.06);
-          s.attachPrimitive(b.fill);
-          b.series.push(s);
-        } else {
-          const hist = chart.addSeries(LWC.HistogramSeries, { lastValueVisible: false, priceLineVisible: false, visible: vis }, pane);
-          const line = chart.addSeries(LWC.LineSeries, lineOpts(t.sky, { visible: vis }), pane);
-          const sig = chart.addSeries(LWC.LineSeries, lineOpts(t.wa, { visible: vis }), pane);
-          b.series.push(hist, line, sig);
-        }
+      if (def.pane) {
+        if (pane >= MAX_PANES) { skipped++; continue; }
+        b.pane = ++pane;
+      }
+      for (const plot of def.plots) {
+        const [key, , , o = {}] = plot;
+        const color = colour(ind, plot);
+        let s;
+        const base = { lastValueVisible: false, priceLineVisible: false, visible: vis };
+        const fmt = def.digits != null ? { priceFormat: { type: 'price', precision: def.digits, minMove: 0.01 } } : def.volumeFmt ? { priceFormat: { type: 'volume' } } : {};
+        if (def.noScale) fmt.autoscaleInfoProvider = () => null;
+        if (def.range) fmt.autoscaleInfoProvider = () => ({ priceRange: { minValue: def.range[0], maxValue: def.range[1] }, margins: { above: 6, below: 6 } });
+        if (def.volume) {
+          const extra = key === 'v' ? {} : { lineWidth: 1, color, crosshairMarkerVisible: false };
+          s = chart.addSeries(key === 'v' ? LWC.HistogramSeries : LWC.LineSeries, { ...base, ...extra, priceScaleId: 'vol', priceFormat: { type: 'volume' } }, 0);
+          s.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+        } else if (o.type === 'hist') s = chart.addSeries(LWC.HistogramSeries, { ...base, ...fmt }, b.pane);
+        else if (o.type === 'dots') s = chart.addSeries(LWC.LineSeries, { ...base, color, lineVisible: false, pointMarkersVisible: true, pointMarkersRadius: 1.6, crosshairMarkerVisible: false }, b.pane);
+        else s = chart.addSeries(LWC.LineSeries, { ...base, ...fmt, color, lineWidth: o.width || 1.5, lineStyle: o.dash ? 2 : 0, lastValueVisible: !!def.pane && key === def.plots[0][0], crosshairMarkerVisible: false }, b.pane);
+        b.series[key] = s;
+      }
+      const first = b.series[def.plots[0][0]];
+      if (def.levels) {
+        const lv = def.levels(ind);
+        lv.forEach((price) => first.createPriceLine({ price, color: t.mu, lineWidth: 1, lineStyle: 2, axisLabelVisible: false, title: '' }));
+        first.attachPrimitive(new BandFill(() => (ind.hidden ? null : { levels: lv, color: alpha(t.sky, 0.06) })));
+      }
+      if (def.fill) {
+        const [a, z] = def.fill;
+        b.series[a].attachPrimitive(new BandFill(() => (b.out && !ind.hidden ? { up: b.out[a], lo: b.out[z], color: def.cloud ? alpha(t.ok, 0.1) : alpha(t.sky, 0.06), color2: def.cloud ? alpha(t.no, 0.1) : null } : null)));
       }
       built.push(b);
     }
@@ -192,65 +141,71 @@ export function createIndicators({ chart, LWC, tokens, fmtPrice }) {
     compute(true);
   }
 
+  /* Places a plot's values at their bars (shift moves them forward or back). */
+  function shifted(v, by) {
+    if (!by) return v;
+    if (by > 0) return new Array(by).fill(null).concat(v);
+    return v.slice(-by);
+  }
+
+  function point(b, plot, v, colors, i) {
+    const time = i < bars.length ? bars[i].time : timeAt(i);
+    const x = v[i];
+    if (x == null) return { time };
+    const p = { time, value: x };
+    if (colors && colors[i]) p.color = alpha(tokens()[colors[i]], b.def.volume ? (dark() ? 0.35 : 0.3) : 0.55);
+    else if (b.def.breaks && (i === 0 || v[i - 1] == null || (b.out.period && b.out.period[i] !== b.out.period[i - 1]))) p.color = 'rgba(0,0,0,0)';
+    return p;
+  }
+
+  /* full: set every point; else update the last one. */
   function compute(full) {
-    const t = tokens();
     const n = bars.length;
+    const aux = feed();
     for (const b of built) {
-      const ind = b.ind;
-      let sets;
-      if (ind.type === 'vol') {
-        const up = alpha(t.ok, t.bg === '#08080A' ? 0.35 : 0.3);
-        const dn = alpha(t.no, t.bg === '#08080A' ? 0.35 : 0.3);
-        sets = [bars.map((x) => ({ time: x.time, value: x.volume, color: x.close >= x.open ? up : dn }))];
-      } else if (ind.type === 'ma') sets = [calc.sma(bars, ind.len, ind.src)];
-      else if (ind.type === 'ema') sets = [calc.ema(bars, ind.len, ind.src)];
-      else if (ind.type === 'vwap') sets = [calc.vwap(bars)];
-      else if (ind.type === 'bb') {
-        const r = calc.bollinger(bars, ind.len, ind.mult, ind.src);
-        b.data = r;
-        sets = [r.up, r.lo, r.mid];
-      } else if (ind.type === 'rsi') sets = [calc.rsi(bars, ind.len, ind.src)];
-      else if (ind.type === 'macd') {
-        const r = calc.macd(bars, ind.fast, ind.slow, ind.sig, ind.src);
-        const up = alpha(t.ok, 0.5);
-        const dn = alpha(t.no, 0.5);
-        sets = [r.hist.map((p) => (p.value == null ? p : { ...p, color: p.value >= 0 ? up : dn })), r.line, r.sig];
+      const out = n ? b.def.compute(bars, b.ind, aux) : {};
+      const shift = out.shift || {};
+      b.out = { period: out.period };
+      for (const plot of b.def.plots) {
+        const key = plot[0];
+        const v = shifted(out[key] || [], shift[key]);
+        b.out[key] = v;
+        const s = b.series[key];
+        const colors = out.colors && out.colors[key];
+        const m = shift[key] ? v.length : n;
+        if (full || !n || shift[key]) {
+          const data = [];
+          for (let i = 0; i < m; i++) data.push(point(b, plot, v, colors, i));
+          s.setData(data);
+        } else if (v[n - 1] != null) s.update(point(b, plot, v, colors, n - 1));
       }
-      b.sets = sets;
-      sets.forEach((d, i) => {
-        const s = b.series[i];
-        if (!s) return;
-        if (full || !n) s.setData(d);
-        else if (d[n - 1] && d[n - 1].value != null) s.update(d[n - 1]);
-      });
     }
   }
 
   return {
     setList(l) { list = l.filter((x) => DEFS[x.type]); build(); },
-    setBars(b, full) { bars = b; compute(full); },
+    setBars(x, full) { bars = x; compute(full); },
     rebuild: build,
+    skipped: () => skipped,
     /* Legend values at bar index i: [{ ind, pane, items: [{ text, color }] }] */
-    values(i, mkt) {
-      const t = tokens();
+    values(i, mkt, compact) {
       return built.map((b) => {
-        const ind = b.ind;
-        const v = (k) => (b.sets && b.sets[k] && b.sets[k][i] ? b.sets[k][i].value : null);
-        const f = (x) => (x == null ? '\u2013' : fmtPrice(x, mkt));
-        let items = [];
-        if (ind.type === 'vol') items = [];
-        else if (ind.type === 'ma' || ind.type === 'ema') items = [{ text: f(v(0)), color: lineColor(ind, t) === t.sky ? t.skytx : lineColor(ind, t) }];
-        else if (ind.type === 'vwap') items = [{ text: f(v(0)), color: t.t2 }];
-        else if (ind.type === 'bb') items = [{ text: f(v(0)), color: t.mu }, { text: f(v(1)), color: t.mu }];
-        else if (ind.type === 'rsi') items = [{ text: v(0) == null ? '\u2013' : v(0).toFixed(2), color: t.skytx }];
-        else if (ind.type === 'macd') {
-          const h = v(0);
-          items = [{ text: f(v(1)), color: t.skytx }, { text: f(v(2)), color: t.wa }, { text: f(h), color: h == null ? t.mu : h >= 0 ? t.ok : t.no }];
+        const items = [];
+        for (const plot of b.def.plots) {
+          const key = plot[0];
+          const x = b.out && b.out[key] ? b.out[key][i] : null;
+          if (x == null) continue;
+          let text;
+          if (b.def.volume || b.def.volumeFmt) text = compact(x);
+          else if (b.def.digits != null) text = x.toFixed(b.def.digits);
+          else text = fmtPrice(x, mkt);
+          let color = colour(b.ind, plot);
+          if (key === 'v' || key === 'hist') color = key === 'v' ? tokens().t2 : x >= 0 ? tokens().ok : tokens().no;
+          items.push({ text, color });
         }
-        return { ind, pane: b.pane || 0, items };
+        return { ind: b.ind, pane: b.pane, items: items.length ? items : [{ text: '\u2013', color: tokens().mu }] };
       });
     },
-    paneOf(id) { const b = built.find((x) => x.ind.id === id); return b ? b.pane || 0 : 0; },
     destroy: removeAll
   };
 }
