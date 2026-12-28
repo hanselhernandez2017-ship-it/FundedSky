@@ -668,7 +668,10 @@ async function useCard(user, cardUid, body) {
   // engine's transaction (trade_accounts locked first, then accounts), with the card marked used in that same transaction
   const pre = await db.one('SELECT data FROM user_cards WHERE id=$1 AND user_id=$2', [rowId(cardUid), user.id]); const pd = (pre && pre.data) || {};
   const tgt = clean(body && body.account, 40); let ta = null;
-  const viaEngine = !!pre && !['checkout', 'new'].includes(pd.on) && (pd.fx || {}).t === 'balance' && !!tgt && !!(await PW.tradeOf(tgt));
+  const ta0 = pre && !['checkout', 'new'].includes(pd.on) && (pd.fx || {}).t === 'balance' && tgt ? await PW.tradeOf(tgt) : null;
+  // a Paper Trading Engine account: the boost is a balance adjustment on the engine (server/pte/adjust.js), sent after the commit
+  if (ta0 && ta0.engine === 'pte') return useCardPte(user, cardUid, tgt);
+  const viaEngine = !!ta0;
   const run = viaEngine ? (fn) => PW.eng().withFs(tgt, (t, x) => { ta = x; return fn(t); }) : (fn) => db.tx(fn);
   return run(async (c) => {
     const uc = await c.one('SELECT * FROM user_cards WHERE id=$1 AND user_id=$2 FOR UPDATE', [rowId(cardUid), user.id]);
@@ -770,6 +773,65 @@ async function useCard(user, cardUid, body) {
     await core.audit(user.id, 'card.use', String(uc.id), Object.assign({ card: cd.id, name: cd.name, on: usedOn }, coupon ? { code: coupon } : {}, extraAudit));
     return Object.assign({ ok: true, usedOn, msg: done }, extra);
   });
+}
+
+// The Balance Card on a Paper Trading Engine account (plan lane 17). One transaction (trade_accounts, then accounts, then the card,
+// the same lock order as engine.withFs) checks the card and the account, marks the card used, puts it on the account's perks and
+// records the adjustment intent (id fs-card-<user_cards.id>, mode kv pte.cardMode); after the commit it is sent once
+// (pte/adjust.send). Applied: done. Unconfirmed (timeout, 202): the card stays used and the adjustment is looked up, never resent; the
+// balance follows when the engine's BALANCE_ADJUSTED arrives. Refused: the card goes back to the collection (pteCardBack).
+async function useCardPte(user, cardUid, tgt) {
+  const ADJ = require('./pte/adjust'); const ids = require('./pte/ids');
+  const usd = (v) => '$' + Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const it = await db.tx(async (c) => {
+    const ta = await c.one('SELECT * FROM trade_accounts WHERE fs_account=$1 FOR UPDATE', [tgt]);
+    const a = await c.one('SELECT * FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [tgt, user.id]);
+    const uc = await c.one('SELECT * FROM user_cards WHERE id=$1 AND user_id=$2 FOR UPDATE', [rowId(cardUid), user.id]);
+    if (!uc) bad('Card not found', 404); if (uc.status === 'revoked') bad('This card was removed from your collection.'); if (uc.status !== 'ready') bad('This card has already been used.');
+    if (!uc.revealed_at) bad('Flip this card over first. Its pack is waiting on the Packs page.');
+    const cd = uc.data || {}; const fx = cd.fx || {};
+    if (fx.t !== 'balance' || ['checkout', 'new'].includes(cd.on)) bad('This card cannot be used yet.');
+    if (!a) bad('Pick one of your accounts.');
+    if (prizeOrComp(a)) bad(`${a.id} is a competition ${a.comp ? '' : 'prize '}account, so cards can't be used on it. Keep the card for an account from a paid evaluation.`);
+    if (!eligible(cd.on, a)) bad('This card does not work on that account.');
+    if (!ta || ta.engine !== 'pte' || ta.user_id !== user.id || ta.fs_account !== a.id) bad('This account changed while the card was being used. Try again.', 409);
+    const amt = num(fx.amt); if (!(amt > 0)) bad('This card cannot be used yet.');
+    const why = ADJ.refusal(ta); if (why) bad(`${why} Your card stays in your collection.`, 409);
+    const mode = await ADJ.cardMode(c);
+    const r = await ADJ.intent(c, ta, { adjustmentId: ids.card(uc.id), kind: 'card', amount: amt, mode, reason: 'Card: ' + (cd.name || 'Balance Card'), actor: user.id, ref: { card: uc.id, user: user.id, name: cd.name || 'Balance Card' } });
+    const perks = Object.assign({}, a.perks || {}); const used = perks.cards || [];
+    LA().capPerk(perks, cd);
+    used.push({ card: cd.id, name: cd.name, at: new Date().toISOString(), uc: uc.id }); perks.cards = used;
+    await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]);
+    await c.q("UPDATE user_cards SET status='used', used_on=$2, used_at=now(), coupon=NULL WHERE id=$1", [uc.id, a.id]);
+    await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [user.id, `Used ${cd.name}`, 'card', a.id]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [user.id, 'card.use', String(uc.id), JSON.stringify({ card: cd.id, name: cd.name, on: a.id, engine: 'pte', adjustmentId: r.id, mode, amount: amt })]);
+    return { id: r.id, acct: a.id, amt, name: cd.name || 'This card' };
+  });
+  const out = await ADJ.send(it.id, { sync: true });
+  if (out.state === 'applied') return { ok: true, usedOn: it.acct, msg: `${usd(it.amt)} added to ${it.acct}.` };
+  if (out.state === 'pending') return { ok: true, usedOn: it.acct, pending: true, msg: `${usd(it.amt)} is being added to ${it.acct}. The balance updates as soon as the trading engine confirms it.` };
+  if (out.state === 'refused') bad(`${it.name} was not added: ${String(out.message || 'the trading engine refused it.').replace(/\.?$/, '.')} Your card stays in your collection.`, 409);
+  bad(`We could not confirm ${it.name} on ${it.acct}. Our team has been alerted and will sort it out; the card is on hold until then.`, 409);
+}
+// A Balance Card adjustment the engine refused (pte/adjust 'refused' outcome): the card is ready again and comes off the account's
+// perks, once (only while it is still used on that account). quiet: the trader was told in the answer to their request.
+async function pteCardBack(m, o = {}) {
+  const ref = m.ref || {}; if (!ref.card) return { none: true };
+  const r = await db.tx(async (c) => {
+    const a = await c.one('SELECT id, perks FROM accounts WHERE id=$1 FOR UPDATE', [m.account]);
+    const uc = await c.one("SELECT id, user_id, data FROM user_cards WHERE id=$1 AND status='used' AND used_on=$2 FOR UPDATE", [ref.card, m.account]);
+    if (!uc) return null;
+    await c.q("UPDATE user_cards SET status='ready', used_on=NULL, used_at=NULL WHERE id=$1", [uc.id]);
+    if (a) { const perks = Object.assign({}, a.perks || {}); const L = perks.cards || []; const i = L.map((x) => x && x.uc).lastIndexOf(uc.id);
+      if (i >= 0) { L.splice(i, 1); perks.cards = L; await c.q('UPDATE accounts SET perks=$2 WHERE id=$1', [a.id, JSON.stringify(perks)]); } }
+    const nm = (uc.data || {}).name || ref.name || 'Your card';
+    await c.q('INSERT INTO points_log(user_id,label,delta,kind,ref) VALUES($1,$2,0,$3,$4)', [uc.user_id, `${nm} returned to your collection`, 'card', m.account]);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['card.use.undone', String(uc.id), JSON.stringify({ on: m.account, engine: 'pte', why: o.why || null })]);
+    if (!o.quiet) await core.notify(c, uc.user_id, `${nm} is back in your collection`, `It could not be added to ${m.account}${o.why ? ': ' + String(o.why).replace(/\.$/, '') : ''}. You can use it again.`, 'packs');
+    return { back: uc.id };
+  });
+  return r || { none: true };
 }
 
 // ---------- checkout free packs ----------
@@ -932,7 +994,7 @@ async function reverseUsed(c, o, cards) {
       res.closed.push(...shut); if (!shut.length) res.flags.push({ card: nm, on, what: 'Free account was already closed (check whether it paid out)' });
     } else if (fx.t === 'balance' && /^FS-/.test(on)) {
       const amt = num(fx.amt); const tb = await PW.tradeOf(on, c);
-      if (tb) { if (tb.user_id === o.user_id && ['active', 'paused'].includes(tb.status) && amt > 0) { res.later.push({ op: 'take', id: on, card: nm, amt, key: `refund:${o.code}:card:${x.id}`, reason: `Order ${o.code} refunded: balance boost from ${nm} taken back` }); res.balance += amt; res.accounts.push(on); } else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its loss limit)` }); continue; }
+      if (tb) { if (tb.user_id === o.user_id && ['active', 'paused'].includes(tb.status) && amt > 0) { res.later.push({ op: 'take', id: on, card: nm, cardId: x.id, amt, key: `refund:${o.code}:card:${x.id}`, reason: `Order ${o.code} refunded: balance boost from ${nm} taken back` }); res.balance += amt; res.accounts.push(on); } else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its loss limit)` }); continue; }
       const a = await c.one('SELECT id, balance, floor, phase FROM accounts WHERE id=$1 AND user_id=$2 FOR UPDATE', [on, o.user_id]);
       if (a && ['active', 'passed', 'review'].includes(a.phase) && amt > 0 && Number(a.balance) - amt > Number(a.floor)) { await c.q('UPDATE accounts SET balance=balance-$2 WHERE id=$1', [a.id, amt]); res.balance += amt; res.accounts.push(a.id); }
       else res.flags.push({ card: nm, on, what: `Balance boost of $${fmt(amt)} could not be taken back (account closed or too near its floor)` });
@@ -1000,7 +1062,11 @@ async function perpsLater(o, later, opt = {}) {
   for (const j of later) {
     try {
       if (j.op === 'close') await PW.close(j.id, { key: j.key, reason: j.reason });
-      else if (j.op === 'take') {
+      else if (j.op === 'take' && (await PW.tradeOf(j.id) || {}).engine === 'pte') {
+        // Paper Trading Engine: a reversal of the card's own adjustment (fs-card-<id>:back), once; only when the boost was applied
+        const r = await ptePackTake(j);
+        if (r) flags.push({ card: j.card, on: j.id, what: r });
+      } else if (j.op === 'take') {
         const r = await PW.eng().withFs(j.id, async (t, ta) => {
           const R = require('./rules'); const max = R.perpsLines(ta.rules || {}, null).max;
           if (!['active', 'paused'].includes(ta.status) || (max != null && Number(ta.balance) - j.amt <= max)) return { skipped: true };
@@ -1017,6 +1083,26 @@ async function perpsLater(o, later, opt = {}) {
     await db.q(`UPDATE orders SET meta = jsonb_set(meta, '{refundFlags}', COALESCE(meta->'refundFlags', jsonb_build_object('at', now()::text, 'chargeback', $3::boolean, 'accounts', '[]'::jsonb)) || jsonb_build_object('items', COALESCE(meta->'refundFlags'->'items', '[]'::jsonb) || $2::jsonb)) WHERE id=$1`, [o.id, JSON.stringify(flags), !!opt.chargeback]);
     await core.audit(null, 'packs.refund_perps', o.code, { flags });
   }
+}
+
+// A refunded order's Balance Card on a Paper Trading Engine account: reverse the card's adjustment (same mode, opposite amount),
+// sent once by server/pte/adjust.js. -> '' when done or on its way, else the words for the order's refundFlags.
+async function ptePackTake(j) {
+  const ADJ = require('./pte/adjust'); const ids = require('./pte/ids'); const orig = ids.card(j.cardId);
+  const st = await ADJ.load(orig);
+  if (!st.outcome || st.outcome.action !== 'pte.adjust.applied') return `Balance boost of $${fmt(j.amt)} could not be taken back (the trading engine has not confirmed the boost yet): check ${orig} and take it back by hand`;
+  const it = await db.tx(async (t) => {
+    const ta = await t.one('SELECT * FROM trade_accounts WHERE fs_account=$1 FOR UPDATE', [j.id]);
+    const max = require('./rules').perpsLines((ta && ta.rules) || {}, null).max;
+    if (!ta || ADJ.refusal(ta) || (max != null && Number(ta.balance) - j.amt <= max)) return null;
+    const back = await ADJ.load(orig + ':back', t);
+    if (back.intent && (!back.outcome || back.outcome.action === 'pte.adjust.applied')) return { id: orig + ':back' };
+    return ADJ.intent(t, ta, { adjustmentId: orig + ':back', kind: 'refund', reverses: orig, reason: j.reason, ref: { card: j.cardId, key: j.key } });
+  });
+  if (!it) return `Balance boost of $${fmt(j.amt)} could not be taken back (account closed or too near its loss limit)`;
+  const r = await ADJ.send(it.id);
+  if (r.state === 'applied' || r.state === 'pending') return '';
+  return `Balance boost of $${fmt(j.amt)} could not be taken back (${String(r.message || r.state).slice(0, 120)})`;
 }
 
 // ---------- reads ----------
@@ -1222,5 +1308,5 @@ async function revokePack(actor, packId, reason) {
   });
 }
 
-module.exports = { RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
+module.exports = { pteCardBack, _ptePackTake: ptePackTake, RN, DEF, RETIRED_FX, SPLIT_MAX, migrateDollarNames, migratePerps, config, saveConfig, normalize, enabled, setEnabled, credit, buy, openOwned, useCard, ladderFor, ladderLine, grantForOrder, createCreditsOrder, fulfilCredits, onRefund, traderData, publicLadder, publicCredits, adminData, findTrader, traderAdmin, grant, revokeCard, eligible, drawOne };
 Object.assign(module.exports, { PER_PACK, rowId, need, pub, takeable, prizeOrComp, SHOP_OFF, ON_KINDS, numbering, checkInput, paidIds, capOf, FREE_CAP, freeCapOf, fullStack, KEY, ADDON_OF, migrateAplus, migrateKinds, KINDS_MIGR, APLUS_MIGR, PRE_APLUS, APLUS_IDS, reveal, revokePack, refundInfo, refundPlan, payGuard, history, customMax, capLeft, gText, withCatalog, PACKS_MIGR, migrateOdds, halveMythic, OLD_ODDS, ODDS_MIGR });
