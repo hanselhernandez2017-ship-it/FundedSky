@@ -127,7 +127,8 @@ export function createOverlay(o) {
       out.push({ key: 'pos', price: pos.entryPrice, color: sideCol, style: 0, drag: false, close: !ro, pos, text: sideWord + ' ' + ctx.fmt.size(pos.size, m), pnl: pos.unrealizedPnl, short: sideWord, q: ctx.fmt.size(pos.size, m) });
       const pnlAt = (px) => (px - pos.entryPrice) * pos.size * dir;
       if (pos.tp) out.push({ key: 'tp', kind: 'tp', price: pos.tp, color: t.ok, style: 2, drag: !ro, close: !ro, pos, text: 'TP', pnl: pnlAt(pos.tp), pnlAt, short: 'TP', q: 'TP' });
-      if (pos.sl) out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro, close: !ro, pos, text: 'SL', pnl: pnlAt(pos.sl), pnlAt, short: 'SL', q: 'SL' });
+      /* a trailing stop: the engine moves the line, so it is not dragged (it can still be removed) */
+      if (pos.sl) { const tr = !!pos.slTrail; out.push({ key: 'sl', kind: 'sl', price: pos.sl, color: t.no, style: 2, drag: !ro && !tr, close: !ro, pos, text: tr ? 'Trailing SL' : 'SL', pnl: pnlAt(pos.sl), pnlAt, short: tr ? 'Trail' : 'SL', q: tr ? 'Trailing SL' : 'SL', qs: tr ? 'Trail' : 'SL' }); }
       /* a liquidation price on the winning side of the position (an engine glitch) is not drawn */
       const refPx = ticker && ticker.mark ? ticker.mark : pos.markPrice || pos.entryPrice;
       if (shownLiq(pos.liqPrice, refPx) && (pos.side === 'long' ? pos.liqPrice < refPx : pos.liqPrice > refPx)) out.push({ key: 'liq', price: pos.liqPrice, color: t.wa, style: 1, drag: false, close: false, text: 'Liq. ' + fp(pos.liqPrice), short: 'Liq.', q: 'Liq.' });
@@ -139,6 +140,14 @@ export function createOverlay(o) {
       }
     }
     for (const od of payload.orders || []) {
+      /* a take profit level (TP1-3, its own order): drag moves its trigger, x cancels it; the PnL is for its own size */
+      if (od.market === m.id && od.leg && od.type === 'take-profit' && od.status !== 'waiting' && pos) {
+        const left = (od.size || 0) - (od.filled || 0);
+        const lp = (px) => (pos.side === 'long' ? 1 : -1) * (px - pos.entryPrice) * left;
+        const nm = 'TP' + od.leg.no;
+        out.push({ key: 'o:' + od.id, kind: 'tpl', order: od, price: od.triggerPrice, color: t.ok, style: 2, drag: !ro && !od.triggered, close: !ro && !o.readOnly, pos, text: nm, pnl: lp(od.triggerPrice), pnlAt: lp, short: nm, q: nm + ' ' + ctx.fmt.size(left, m), qs: nm });
+        continue;
+      }
       if (od.market !== m.id || /^(tp|sl):/.test(od.id) || od.type === 'take-profit' || od.type === 'stop-loss') continue;
       const stop = od.type === 'stop-market' || od.type === 'stop-limit';
       const left = od.size - (od.filled || 0);
@@ -160,9 +169,9 @@ export function createOverlay(o) {
     const pnl = d.pnl != null ? '<b data-pnl' + (d.key === 'pos' ? ' class="' + (d.pnl >= 0 ? 'up' : 'dn') + '"' : '') + '>' + esc(ctx.fmt.usd(d.pnl, { sign: true })) + '</b>' : '';
     let tx = '';
     if (d.key === 'pos') tx = ph ? pnl : esc(d.short) + ' \u00b7 ' + pnl;
-    else if (d.kind === 'tp' || d.kind === 'sl') tx = pnl;
+    else if (d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl') tx = pnl;
     else if (d.order) tx = esc(ph ? d.ts : d.tl);
-    const x = !ph && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '" title="' + (d.key === 'pos' ? 'Close At Market' : d.kind === 'tp' || d.kind === 'sl' ? 'Remove' : 'Cancel') + '">' + CI.close + '</button>' : '';
+    const x = !ph && d.close ? '<button class="ch-olx" data-x aria-label="' + (d.key === 'pos' ? 'Close Position At Market' : d.kind === 'tp' || d.kind === 'tpl' ? 'Remove Take Profit' : d.kind === 'sl' ? 'Remove Stop Loss' : 'Cancel Order') + '" title="' + (d.key === 'pos' ? 'Close At Market' : d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl' ? 'Remove' : 'Cancel') + '">' + CI.close + '</button>' : '';
     return '<span class="ch-olq">' + esc(ph && d.qs ? d.qs : d.q) + '</span>' + (tx ? '<span class="ch-olt">' + tx + '</span>' : '') + x;
   }
 
@@ -281,7 +290,7 @@ export function createOverlay(o) {
      position goes first, then liquidation, TP / SL, orders, the floor and alerts, so the important ones move least. */
   const LAB_GAP = 4;
   const rectOf = (r) => ({ x0: r.left || 0, x1: r.right, y0: r.top, y1: r.bottom });
-  const rank = (d) => (d.key === 'pos' ? 0 : d.key === 'liq' ? 1 : d.kind === 'tp' || d.kind === 'sl' ? 2 : d.order ? 3 : d.key === 'floor' ? 4 : 5);
+  const rank = (d) => (d.key === 'pos' ? 0 : d.key === 'liq' ? 1 : d.kind === 'tp' || d.kind === 'sl' || d.kind === 'tpl' ? 2 : d.order ? 3 : d.key === 'floor' ? 4 : 5);
 
   function findSpot(w, want, base, pw, ph, blocks, marks, order, last) {
     const maxX = Math.max(8, pw - w - 8);
@@ -578,6 +587,11 @@ export function createOverlay(o) {
       return null;
     }
     const od = d.order;
+    if (d.kind === 'tpl' && mark != null) {
+      const long = d.pos.side === 'long';
+      if (long ? px <= mark : px >= mark) return 'Take Profit must be ' + (long ? 'above' : 'below') + ' the mark price (' + fp(mark) + ').';
+      return null;
+    }
     if (d.kind === 'limit' && drag && drag.book) {
       const { bid, ask } = drag.book;
       if (od.side === 'buy' && ask != null && px >= ask) return 'A buy limit at or above the best ask (' + fp(ask) + ') would fill now.';
@@ -781,7 +795,7 @@ export function createOverlay(o) {
     sync();
     layout();
     let r;
-    const word = d.kind === 'tp' ? 'Take Profit' : d.kind === 'sl' ? 'Stop Loss' : d.kind === 'stop' ? 'Stop Order' : 'Limit Order';
+    const word = d.kind === 'tp' ? 'Take Profit' : d.kind === 'tpl' ? 'Take Profit ' + d.order.leg.no : d.kind === 'sl' ? 'Stop Loss' : d.kind === 'stop' ? 'Stop Order' : 'Limit Order';
     try {
       if (d.kind === 'tp' || d.kind === 'sl') r = await ctx.engine.setPositionTpSl({ accountId: s.accountId, market: m.id, [d.kind]: px });
       else if (d.kind === 'limit') r = await ctx.engine.modifyOrder({ accountId: s.accountId, orderId: d.order.id, price: px });
@@ -831,7 +845,7 @@ export function createOverlay(o) {
     } catch (e) {
       r = { ok: false, message: 'No connection. Check your positions and open orders before trying again.' };
     }
-    if (r && r.ok) ctx.toast({ title: d.kind === 'tp' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? pairName(m.id) : d.text, tone: '' });
+    if (r && r.ok) ctx.toast({ title: d.kind === 'tp' || d.kind === 'tpl' ? 'Take Profit Removed' : d.kind === 'sl' ? 'Stop Loss Removed' : 'Order Cancelled', body: d.kind === 'tp' || d.kind === 'sl' ? pairName(m.id) : d.text, tone: '' });
     else ctx.toast({ title: 'Not Changed', body: (r && r.message) || '', tone: 'no' });
   }
 

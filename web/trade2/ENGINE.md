@@ -47,7 +47,8 @@ The UI hides a feature the adapter's `capabilities` leave out, for example isola
 | | `modifyOrder({ accountId, orderId, size?, price?, triggerPrice? })` | like `placeOrder`. The mock replaces the order with a new id; a real engine may keep it. |
 | | `closePosition({ accountId, market, size?, type = 'market', price? })` · `closeAll({ accountId })` | like `placeOrder` / `{ ok, results }` |
 | | `getLeverage({ accountId, market })` · `setLeverage({ accountId, market, leverage, marginMode })` | `{ leverage, marginMode, max }` / `{ ok }` |
-| | `setPositionTpSl({ accountId, market, tp?, sl? })` | `{ ok }`. `null` removes one; leaving it out keeps it. |
+| | `setPositionTpSl({ accountId, market, tp?, sl?, trail? })` | `{ ok }`. `null` removes one; leaving it out keeps it. `trail: { by: 'px' \| 'pct', value, activation? }` sets a trailing stop as the stop loss (only when `capabilities.trailingStop`); Position.slTrail / Order.trail / Order.slTrail describe it (`{ by, value, activation, from, best, active }`). |
+| | `placeOrder({ …, tps?, beAfterTp1?, trailAfterTp1? })` | Take profit levels (only when `capabilities.tpLevels`): `tps: [{ price, pct }]` (up to 3, TP1 nearest, the last share is the rest) instead of `tp`; Position.tps `[{ id, no, price, size, filled }]`, Order.leg `{ no, pct }`, Order.then `{ breakEven, trail }`, a resting entry's Order.tps `[{ no, price, pct }]`. |
 | | `resetPractice({ accountId })` | `{ ok }`. Practice accounts only. |
 
 ## Channels

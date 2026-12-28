@@ -21,6 +21,10 @@ const FRESH_MS = 1500;
 const PAGE = 500;
 const CID = /^[A-Za-z0-9_-]{8,64}$/;
 const TPSL_ID = /^(tp|sl):(.+)$/;
+/* the server's sentences (server/trade/engine.js TRAIL_FIXED, api.js noTrail) */
+const TRAIL_FIXED = 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.';
+const TRAIL_NO = 'Trailing stops are not available on this account yet.';
+const LEVELS_NO = 'Take profit levels are not available on this account yet.';
 const RANGE_MS = { '1D': 86400e3, '1W': 7 * 86400e3, '1M': 30 * 86400e3, '3M': 91 * 86400e3, '1Y': 365 * 86400e3 };
 const HIST_PATH = { orders: 'orders', fills: 'fills', funding: 'funding' };
 
@@ -351,8 +355,18 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (body.type === 'limit') body.px = req.price;
     if (body.type === 'stop-market') body.trigger = req.triggerPrice;
     if (req.tif && req.tif !== 'gtc') body.tif = req.tif;
-    if (req.tp != null) body.tp = req.tp;
-    if (req.sl != null) body.sl = req.sl;
+    /* take profit levels instead of one take profit (our engine only), with TP1's break-even / trailing options */
+    if (req.tps && req.tps.length) {
+      if (!caps.tpLevels) return refuse(ERR.NOT_SUPPORTED, LEVELS_NO);
+      body.tps = req.tps.map((x) => ({ px: x.price != null ? x.price : x.px, pct: x.pct }));
+      if (req.beAfterTp1) body.beAfterTp1 = true;
+      if (req.trailAfterTp1) body.trailAfterTp1 = req.trailAfterTp1;
+    } else if (req.tp != null) body.tp = req.tp;
+    /* a trailing stop instead of a stop loss price (our engine only; engine accounts do not offer it) */
+    if (req.trail) {
+      if (!caps.trailingStop) return refuse(ERR.NOT_SUPPORTED, TRAIL_NO);
+      body.trail = req.trail;
+    } else if (req.sl != null) body.sl = req.sl;
     const r = await act(sid, '/api/trade/order', body);
     if (r.ok === false) return r;
     /* pending: the engine has not confirmed it (it may still run, or never): read the account again as the answer may come in */
@@ -360,10 +374,13 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup, pending: !!r.pending };
   }
 
-  async function setPositionTpSl({ accountId, market, tp, sl } = {}) {
+  async function setPositionTpSl({ accountId, market, tp, sl, trail } = {}) {
     const body = { market };
     if (tp !== undefined) body.tp = tp;
-    if (sl !== undefined) body.sl = sl;
+    if (trail) {
+      if (!capsOf(serverId(accountId)).trailingStop) return refuse(ERR.NOT_SUPPORTED, TRAIL_NO);
+      body.trail = trail;
+    } else if (sl !== undefined) body.sl = sl;
     const r = await act(serverId(accountId), '/api/trade/tpsl', body);
     if (r.ok === false) return r;
     /* saved, but an old take profit / stop loss order could not be cancelled and can still fill (the server also rings the bell) */
@@ -388,6 +405,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (m) {
       if (size != null || price != null) return refuse(ERR.BAD_TPSL, 'Only the trigger price of a ' + (m[1] === 'tp' ? 'take profit' : 'stop loss') + ' can be changed.');
       if (triggerPrice == null) return refuse(ERR.BAD_TRIGGER, 'Enter a new trigger price.');
+      /* a trailing stop is never turned into a fixed one by a drag (the server refuses moving it by its own id) */
+      const c = full.get(serverId(accountId));
+      if (m[1] === 'sl' && c && toBook(c.st, null).positions.some((p) => p.market === m[2] && p.slTrail)) return refuse(ERR.BAD_TPSL, TRAIL_FIXED);
       const r = await setPositionTpSl({ accountId, market: m[2], [m[1]]: triggerPrice });
       return r.ok === false ? r : { ok: true, order: null, fills: [] };
     }

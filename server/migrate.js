@@ -5,7 +5,7 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
   await db.q(fs.readFileSync(path.join(__dirname, 'mk_schema.sql'), 'utf8')); // Marketing board tables (additive, idempotent)
   await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
-  await db.q(fs.readFileSync(path.join(__dirname, 'trade', 'schema.sql'), 'utf8')); // FundedSky X: simulated perps (additive, idempotent)
+  await tradeSchema(); // FundedSky X: simulated perps (additive, idempotent)
   await pteSchema();
   await qtyNumeric();
   const c = await db.one('SELECT id FROM catalog WHERE id=1');
@@ -91,6 +91,18 @@ async function migrate() {
 // with 55P03 instead of queueing writes, and is tried again PTE_SCHEMA.tries times. Still busy: the boot fails (engine.js reads
 // trade_accounts.engine, so serving without it is not safe) and Railway keeps the old instance. Once applied it takes no table locks.
 const PTE_SCHEMA = { tries: 3, gapMs: 2000 };
+// server/trade/schema.sql the same way: its trade_orders columns (trailing stops, take profit levels) are added under lock_timeout 5 s the
+// first time; a busy table (55P03) is tried again, then the boot fails and Railway keeps the old instance. Once applied it takes no lock there.
+async function tradeSchema() {
+  const sql = fs.readFileSync(path.join(__dirname, 'trade', 'schema.sql'), 'utf8');
+  for (let i = 1; ; i++) {
+    try { await db.q(sql); return; } catch (e) {
+      if (!e || e.code !== '55P03' || i >= PTE_SCHEMA.tries) throw e;
+      console.log(`[migrate] trade schema: trade_orders is busy (no lock in 5 s), try ${i} of ${PTE_SCHEMA.tries}`);
+      await new Promise((r) => setTimeout(r, PTE_SCHEMA.gapMs));
+    }
+  }
+}
 async function pteSchema() {
   const sql = fs.readFileSync(path.join(__dirname, 'pte', 'schema.sql'), 'utf8');
   for (let i = 1; ; i++) {

@@ -40,9 +40,19 @@ const nearLiq = (r) => !!r.liqPrice && Math.abs(r.markPrice - r.liqPrice) / r.ma
 const hasLiq = (r) => shownLiq(r.liqPrice, r.markPrice) != null;
 const liqHtml = (r, m) => (hasLiq(r) ? num(price(r.liqPrice, m), 'wa' + (nearLiq(r) ? ' tb-near' : '')) : '<span class="fa" title="No liquidation price in a reachable range">\u2014</span>');
 const fundNote = (r) => 'Funding so far: ' + usd(r.fundingPaid, { sign: true }) + ' (already in your balance)';
-const tpslText = (r, m) => (r.tp ? price(r.tp, m) : '\u2014') + ' / ' + (r.sl ? price(r.sl, m) : '\u2014');
-/* the TP / SL waiting on a resting order: "TP 93,800 / SL 89,900"; narrow tables put the two under each other */
-const attached = (r, m, sep) => [r.tp ? 'TP ' + price(r.tp, m) : '', r.sl ? 'SL ' + price(r.sl, m) : ''].filter(Boolean).join(sep);
+/* a trailing stop (engine-moved stop loss): its distance, "1%" or "$250" */
+export const trailDist = (t, m) => (t.by === 'pct' ? String(+t.value) + '%' : price(t.value, m));
+/* a position's SL: where it is now, "(Trailing)" when the engine moves it */
+const slNow = (r, m) => (r.sl ? price(r.sl, m) + (r.slTrail ? ' (Trailing)' : '') : '\u2014');
+/* a position's TP: its whole-position take profit, or its nearest take profit level and how many more ("TP1 105 +1"); the TP / SL
+   editor and Open Orders list every level */
+const tpNow = (r, m) => (r.tps && r.tps.length ? 'TP' + r.tps[0].no + ' ' + price(r.tps[0].price, m) + (r.tps.length > 1 ? ' +' + (r.tps.length - 1) : '') : r.tp ? price(r.tp, m) : '\u2014');
+const tpslText = (r, m) => tpNow(r, m) + ' / ' + slNow(r, m);
+/* the TP / SL waiting on a resting order: "TP 93,800 / SL 89,900"; narrow tables put the two under each other. A trailing stop
+   waiting for its entry has no price yet (it is measured from the fill): "Trailing SL 1%". */
+const attached = (r, m, sep) => [r.tps && r.tps.length ? r.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + String(+x.pct) + '%)').join(sep) : r.tp ? 'TP ' + price(r.tp, m) : '', r.slTrail ? 'Trailing SL ' + trailDist(r.slTrail, m) : r.sl ? 'SL ' + price(r.sl, m) : ''].filter(Boolean).join(sep);
+/* an order's type; a trailing stop is a stop loss the engine moves */
+const typeOf = (r) => (r.trail ? 'Trailing Stop' : r.leg ? 'Take Profit ' + r.leg.no : TYPE_LABEL[r.type] || r.type);
 const roleText = (r) => (r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || cap(r.kind)));
 const dirText = (r) => r.direction || sideWord(r.side);
 const filledPct = (r) => (r.wholePosition || !r.size ? DASH : Math.round(r.filled / r.size * 100) + '%');
@@ -69,8 +79,10 @@ function editable(field, text, can, label) {
 export function editFields(r) {
   const out = [];
   if (hasPrice(r)) out.push('price');
-  if (isTrigger(r) && !r.triggered) out.push('triggerPrice');
-  if (!r.wholePosition) out.push('size');
+  /* a trailing stop moves by itself: its trigger is not edited */
+  if (isTrigger(r) && !r.triggered && !r.trail) out.push('triggerPrice');
+  /* a take profit level keeps the size the engine gives it (re-sized from its entry's fills) */
+  if (!r.wholePosition && !r.leg) out.push('size');
   return out;
 }
 
@@ -85,7 +97,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
   const market = (sticky) => col('market', 'Market', (r) => r.market, marketBtn, { left: true, stick: sticky });
   const time = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => when(r[key]), { left: true });
   const side = col('side', 'Side', (r) => r.side, (r) => sidePill(r.side === 'buy', sideWord(r.side)), { left: true });
-  const type = col('type', 'Type', (r) => r.type, (r) => esc(TYPE_LABEL[r.type] || r.type) + (r.wholePosition ? ' ' + pill('Position') : ''), { left: true });
+  const type = col('type', 'Type', (r) => r.type, (r) => esc(typeOf(r)) + (r.wholePosition ? ' ' + pill('Position') : ''), { left: true });
 
   if (tab === 'positions') {
     const pnl = col('pnl', 'Unrealized PnL', (r) => r.unrealizedPnl, (r) => '<span title="' + esc(fundNote(r)) + '">' + two(num(usd(r.unrealizedPnl, { sign: true }), tone(r.unrealizedPnl)), num(pct(r.roe), tone(r.unrealizedPnl))) + '</span>');
@@ -99,7 +111,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     const liq = col('liq', 'Liq. Price', (r) => r.liqPrice || 0, (r) => liqHtml(r, M(r)));
     const margin = col('margin', 'Margin', (r) => r.margin, (r) => two(num(usd(r.margin)), r.marginMode === 'cross' ? 'Cross' : 'Isolated'));
     /* narrow: TP over SL */
-    const tpslCell = (r, m) => (narrow ? two(r.tp ? price(r.tp, m) : '\u2014', r.sl ? price(r.sl, m) : '\u2014') : tpslText(r, m));
+    const tpslCell = (r, m) => (narrow ? two(tpNow(r, m), slNow(r, m)) : tpslText(r, m));
     const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + (stack ? '<span class="sh-row">' : '') + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r) + (stack ? '</span></span>' : ''), { left: true, stick: true });
     /* A narrow panel (about 1024-1279px wide screens): Since Entry goes, Mark sits under Entry and the market's pill under its
        name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
@@ -130,11 +142,12 @@ export function columns(ctx, tab, perms, spark, narrow) {
   const stacked = (a, b) => (b ? two(a, b) : a);
   const timeSplit = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => { const [d, t] = dateTimeUtc(r[key]).split(', '); return '<span class="num mu">' + two(d, t) + '</span>'; }, { left: true });
   const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
-  const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(TYPE_LABEL[r.type] || r.type), r.wholePosition ? pill('Position') : ''), { left: true });
+  const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(typeOf(r)), r.wholePosition ? pill('Position') : ''), { left: true });
   const orderPrice = (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'));
-  const priceTpsl = (r, sep) => (r.tp || r.sl ? two(orderPrice(r), num(attached(r, M(r), sep), 'tb-attach')) : orderPrice(r));
-  const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
-  const orderTrigger = (r) => (isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
+  const priceTpsl = (r, sep) => (r.tp || r.sl || r.slTrail || (r.tps && r.tps.length) ? two(orderPrice(r), num(attached(r, M(r), sep), 'tb-attach')) : orderPrice(r));
+  const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : r.leg ? num(size(r.size, M(r))) : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
+  /* a trailing stop's trigger moves by itself: shown, never edited */
+  const orderTrigger = (r) => (r.trail && !r.triggered ? num(triggerText(r, M(r))) + ' <span class="mu">' + esc('Trail ' + trailDist(r.trail, M(r))) + '</span>' : isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
   const reduce = col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true });
   const cancel = col('act', '', null, (r) => (perms.canCancel && !r.noCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true });
   if (tab === 'orders' && narrow) return [
@@ -255,17 +268,17 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
     const cells = [['Price', hasPrice(r) ? num(price(r.price, m)) : 'Market'], ['Size', r.wholePosition ? sizeText(r, m) : num(sizeText(r, m))], ['Filled', num(filledPct(r))]];
     if (isTrigger(r)) cells.push(['Trigger', num(r.triggered ? 'Triggered' : triggerText(r, m))]);
     cells.push(['Reduce Only', r.reduceOnly ? 'Yes' : 'No']);
-    if (r.tp || r.sl) cells.push(['TP / SL', num(tpslText(r, m))]);
+    if (r.tp || r.sl || r.slTrail || (r.tps && r.tps.length)) cells.push(['TP / SL', num(r.slTrail || (r.tps && r.tps.length) ? attached(r, m, ' / ') : tpslText(r, m))]);
     const can = perms.canClose && editFields(r).length;
     const actions = (can ? btn('edit', 'Edit') : '') + (perms.canCancel && !r.noCancel ? btn('cancel', 'Cancel', 'tb-red') : '');
     const swipe = [];
     if (can) swipe.push(['edit', 'Edit', 'sk', PENCIL]);
     if (perms.canCancel && !r.noCancel) swipe.push(['cancel', 'Cancel', 'no', ICON.close]);
-    return { parts: [['tb-hd', headRow(r.market, sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + (r.wholePosition ? pill('Position') : ''), when(r.createdAt, true))], ['tb-grid', kv(cells)], ['tb-act', actions]], swipe };
+    return { parts: [['tb-hd', headRow(r.market, sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + typeOf(r)) + (r.wholePosition ? pill('Position') : ''), when(r.createdAt, true))], ['tb-grid', kv(cells)], ['tb-act', actions]], swipe };
   }
   const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at, true))], ['tb-grid', kv(cells)]], swipe: [] });
   if (tab === 'history') {
-    return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + (TYPE_LABEL[r.type] || r.type)) + statusPill(r), r.updatedAt,
+    return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + typeOf(r)) + statusPill(r), r.updatedAt,
       [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);
   }
   if (tab === 'fills') {

@@ -99,6 +99,23 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-ck input:disabled+span{color:var(--fa)}
 .tk-tpsl{display:flex;flex-direction:column;gap:var(--sp-8)}
 .tk-tpsl .tk-help{margin:-4px 0 0}
+.tk-trail{display:flex;flex-direction:column;gap:var(--sp-8)}
+.tk-trail .tk-pair{grid-template-columns:minmax(0,1fr)}
+.tk-trail [data-f="trd"] .tk-sel select{width:60px}
+.tk-lvls{display:flex;flex-direction:column;gap:var(--sp-8)}
+.tk-lvls[hidden],.tk-lvl[hidden],.tk-tr1[hidden]{display:none}
+.tk-lvl{display:grid;grid-template-columns:minmax(0,1fr) 84px 28px;gap:var(--sp-8);align-items:center}
+.tk-lvl .tk-in{gap:var(--sp-4);padding:0 var(--sp-12)}
+.tk-lvl .tk-in label{font-size:11px}
+.tk-lp{padding:0 var(--sp-8)!important}
+.tk-lp[aria-readonly=true] input{color:var(--mu)}
+.tk-lvx{height:32px;border-radius:8px;color:var(--mu);font-size:16px}
+.tk-lvx:hover{color:var(--no)}
+.tk-lvx[hidden]{visibility:hidden;display:block}
+.tk-addlvl{position:relative;align-self:flex-start;font-size:12px;margin-top:-2px}
+.tk-tr1{grid-template-columns:minmax(0,1fr)}
+.tk-sheet .tk-lvl{grid-template-columns:minmax(0,1fr) 96px 44px}
+.tk-sheet .tk-lvx{height:44px}
 .tk-pair{display:grid;grid-template-columns:minmax(0,1fr) 144px;gap:var(--sp-8)}
 .tk-pc .tk-sel select{width:60px}
 .tk-pair .tk-in{gap:var(--sp-4);padding:0 var(--sp-12)}

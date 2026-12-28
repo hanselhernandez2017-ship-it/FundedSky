@@ -25,11 +25,25 @@ export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, '
 /* What an account without `caps` can do: no stop entries, IOC / Post Only or isolated margin, leverage can be changed. */
 const CAPS = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'] };
 
-/* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value */
+/* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value.
+   trailingStop, tpLevels: our own engine has them (an account without `caps`); an engine (PTE) account only when its caps say so. */
 export function toCaps(caps) {
   const c = caps || {};
   const list = (k) => (Array.isArray(c[k]) && c[k].length ? c[k].slice() : CAPS[k].slice());
-  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false };
+  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true, tpLevels: caps ? c.tpLevels === true : true };
+}
+
+/* TP1's options from the server ({ be, trail: { by, value } }) -> { breakEven, trail } */
+export function toThen(t) {
+  if (!t || typeof t !== 'object') return null;
+  const tr = t.trail && (t.trail.by === 'px' || t.trail.by === 'pct') && n(t.trail.value) > 0 ? { by: t.trail.by, value: n(t.trail.value) } : null;
+  return t.be || tr ? { breakEven: !!t.be, trail: tr } : null;
+}
+
+/* a server trailing stop (order.trail) -> { by 'px' | 'pct', value, activation, from, best, active } (null when not trailing) */
+export function toTrail(t) {
+  if (!t || (t.by !== 'px' && t.by !== 'pct') || !(n(t.value) > 0)) return null;
+  return { by: t.by, value: n(t.value), activation: n(t.activation), from: n(t.from), best: n(t.best), active: !!t.active };
 }
 
 /* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
@@ -173,6 +187,11 @@ export function toOrder(o, accountId, extra = {}) {
     tp: null,
     sl: null,
     triggered: isTpSl && n(o.filled) > 0,
+    /* a stop loss whose trigger the engine moves (trailing stop); triggerPrice is where it is now */
+    trail: o.type === 'sl' ? toTrail(o.trail) : null,
+    /* a take profit level of an entry order: { no (1-3), pct (share of the entry) }; then: TP1's break-even / trailing after it fills */
+    leg: o.type === 'tp' && o.leg && n(o.leg.no) ? { no: n(o.leg.no), pct: n(o.leg.pct) } : null,
+    then: o.type === 'tp' && o.leg && o.then ? toThen(o.then) : null,
     status: orderStatus(o),
     reason: o.reason || '',
     avgFillPrice: n(o.avg),
@@ -215,12 +234,28 @@ export function toBook(st, accountId) {
   const idx = new Map(orders.map((o) => [o.id, o]));
   for (const k of kids) {
     const parent = idx.get(String(k.parent));
-    if (parent) parent[k.type] = n(k.trig);
+    if (parent && k.type === 'tp' && k.leg) {
+      /* take profit levels waiting for their entry: Order.tps [{ no, price, pct }], TP1's options on Order.then */
+      (parent.tps = parent.tps || []).push({ no: n(k.leg.no), price: n(k.trig), pct: n(k.leg.pct) });
+      parent.tps.sort((x, y) => x.no - y.no);
+      if (k.then) parent.then = toThen(k.then);
+    } else if (parent) {
+      parent[k.type] = n(k.trig);
+      /* a trailing stop waiting for its entry: its distance (the trigger is measured from the first fill) */
+      if (k.type === 'sl' && toTrail(k.trail)) parent.slTrail = toTrail(k.trail);
+    }
   }
   const tpsl = [];
   for (const [k, o] of own) {
     const p = pos.get(o.market);
     tpsl.push(toOrder(o, accountId, { id: k, size: Math.abs(n(p.sz)), wholePosition: true, serverId: String(o.id) }));
+  }
+  /* each position's open take profit levels (from any entry order), nearest first: { id, no, price, size, filled } */
+  const lv = new Map();
+  for (const o of open) {
+    if (o.type !== 'tp' || !o.leg || o.status !== 'open') continue;
+    if (!lv.has(o.market)) lv.set(o.market, []);
+    lv.get(o.market).push({ id: String(o.id), no: n(o.leg.no), price: n(o.trig), size: n(o.sz), filled: n(o.filled) || 0 });
   }
   const positions = S.positions.map((p) => {
     const tp = own.get('tp:' + p.market);
@@ -230,7 +265,7 @@ export function toBook(st, accountId) {
       accountId, market: p.market, side: n(p.sz) > 0 ? 'long' : 'short', size: Math.abs(n(p.sz)),
       entryPrice: n(p.entry), markPrice: n(p.mark), notional, leverage: n(p.lev), marginMode: 'cross', margin: n(p.margin),
       maintenanceMargin: n(p.maint) != null ? n(p.maint) : null, maintenanceRate: n(p.mmr), unrealizedPnl: n(p.upnl) || 0, roe: n(p.roe) || 0,
-      liqPrice: n(p.liqPx), tp: tp ? n(tp.trig) : null, sl: sl ? n(sl.trig) : null, fundingPaid: n(p.funding) || 0, realizedPnl: n(p.realized) || 0,
+      liqPrice: n(p.liqPx), tp: tp ? n(tp.trig) : null, sl: sl ? n(sl.trig) : null, slTrail: sl ? toTrail(sl.trail) : null, tps: (lv.get(p.market) || []).sort((x, y) => (n(p.sz) > 0 ? x.price - y.price : y.price - x.price)), fundingPaid: n(p.funding) || 0, realizedPnl: n(p.realized) || 0,
       openedAt: ms(p.openedAt), status: p.status || 'open'
     };
   });

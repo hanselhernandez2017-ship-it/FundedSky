@@ -20,7 +20,7 @@ import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from 
 
 /* What the trader last chose, so reopening the phone sheet keeps it. */
 /* unit: null follows the saved Default Size Unit; the ticket's own switch lasts until that setting changes */
-const memo = { type: 'market', stop: 'stop-market', tpsl: false, punit: 'roi', unit: null, def: null };
+const memo = { type: 'market', stop: 'stop-market', tpsl: false, punit: 'roi', unit: null, def: null, trail: false, trunit: 'pct', lv: 1, be1: false, tr1: false, tr1u: 'pct' };
 
 const MINUS = '\u2212';
 const DASH = '\u2014';
@@ -43,7 +43,7 @@ function mountTicket(el, ctx, opts) {
   const first = opts.type || memo.type;
   const st = {
     type: first === 'stop' || first.startsWith('stop') ? 'stop' : first, stop: first.startsWith('stop-') ? first : memo.stop,
-    side: opts.side || ctx.store.get().ticketSide || 'buy', unit: unitNow(), ro: false, tpsl: memo.tpsl,
+    side: opts.side || ctx.store.get().ticketSide || 'buy', unit: unitNow(), ro: false, tpsl: memo.tpsl, trail: memo.trail, lv: memo.lv, be1: memo.be1, tr1: memo.tr1,
     pct: null, bbo: false, seeded: false, src: { tp: 'price', sl: 'price' }, busy: false, lev: null, autoSide: false
   };
   const head = phone && opts.headerSlot ? opts.headerSlot : null;
@@ -67,7 +67,7 @@ function mountTicket(el, ctx, opts) {
   /* what a preview label says when pressed or hovered, beyond the fixed text */
   let extra = {};
   const tipText = (k) => TIPS[k] + (extra[k] ? ' ' + extra[k] : '');
-  const PRICE_KEYS = ['price', 'trig', 'tp', 'sl'];
+  const PRICE_KEYS = ['price', 'trig', 'tp', 'sl', 'tra', 'lv1', 'lv2', 'lv3'];
   /* thousands separators while a field is not being typed in; prices also take the market's decimals */
   function tidy(x) {
     const n = parseNum(x.value);
@@ -109,6 +109,8 @@ function mountTicket(el, ctx, opts) {
     input('unit').value = st.unit;
     if (input('tif')) input('tif').value = caps.tif.includes(prefs().tif) ? prefs().tif : 'gtc';
     if (input('tpsl')) input('tpsl').checked = st.tpsl;
+    if (input('trail')) { input('trail').checked = st.trail; input('trunit').value = memo.trunit; }
+    if (input('be1')) { input('be1').checked = st.be1; input('tr1').checked = st.tr1; input('tr1u').value = memo.tr1u; } else st.lv = 1;
     qa('[data-in="punit"]').forEach((x) => { x.value = memo.punit; });
     paintShape();
     takeBookPrice();
@@ -182,9 +184,11 @@ function mountTicket(el, ctx, opts) {
     let qty = 0;
     let riskUsd = 0;
     let riskStop = null;
+    /* a trailing stop: risk, Max Size Inside Limits and the warnings use where it starts */
+    const tr = tpslOk && st.tpsl ? trailOf(ref, long, m, t, px) : null;
     if (risk) {
       riskUsd = has ? (st.unit === 'riskp' ? typed / 100 * (a ? a.balance : 0) : typed) : 0;
-      riskStop = tpslOk && st.tpsl ? tpslPrice({ m, ref, lev, long, qty: 0 }, 'sl') : null;
+      riskStop = tpslOk && st.tpsl ? (tr ? tr.start : tpslPrice({ m, ref, lev, long, qty: 0 }, 'sl')) : null;
       if (riskUsd > 0 && riskStop) {
         const args = { riskUsd, stop: riskStop, step: m.sizeStep, side: st.side, fee: m.takerFee, slip, funding };
         qty = sizeForRisk({ ...args, entry: entryFor(0) }) || 0;
@@ -204,8 +208,11 @@ function mountTicket(el, ctx, opts) {
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
     const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
-    d.tp = tpslOk && st.tpsl ? tpslPrice(d, 'tp') : null;
-    d.sl = risk ? riskStop : tpslOk && st.tpsl ? tpslPrice(d, 'sl') : null;
+    /* take profit levels take the place of the one take profit */
+    d.lvls = tpslOk && st.tpsl && st.lv > 1 ? levelsOf(d) : null;
+    d.tp = tpslOk && st.tpsl && !d.lvls ? tpslPrice(d, 'tp') : null;
+    d.trail = tr;
+    d.sl = risk ? riskStop : tpslOk && st.tpsl ? (tr ? tr.start : tpslPrice(d, 'sl')) : null;
     d.safe = safeFor(d, entryFor, slip, funding);
     return d;
   }
@@ -251,6 +258,66 @@ function mountTicket(el, ctx, opts) {
     }
     const p = read(kind);
     return p != null && p > 0 ? roundTo(p, d.m.tick) : null;
+  }
+
+  /* The trailing stop typed in the ticket (null when it is off): T is what the engine gets ({ by, value, activation? }), start
+     where it starts (measured from ref here; from the fill price on the server), bad the first problem with it. */
+  function trailOf(ref, long, m, t, px) {
+    if (!caps.trailingStop || !st.trail || !input('trd')) return null;
+    const v = read('trd');
+    if (!(v > 0)) return { T: null, start: null, bad: '' };
+    const by = input('trunit').value === 'px' ? 'px' : 'pct';
+    const act = read('tra');
+    const dist = by === 'pct' ? ref * v / 100 : v;
+    const start = ref > 0 ? roundTo(long ? ref - dist : ref + dist, m.tick) : null;
+    const pct = by === 'pct' ? v : ref > 0 ? v / ref * 100 : null;
+    const what = t === 'market' ? 'mark price' : px ? 'limit price' : 'trigger price';
+    let bad = '';
+    if (pct != null && (pct < 0.1 - 1e-9 || pct > 50 + 1e-9)) bad = 'The trailing distance must be between 0.1% and 50%' + (by === 'px' && ref > 0 ? ' of the price (' + fmtPrice(ref * 0.001, m) + ' to ' + fmtPrice(ref * 0.5, m) + ')' : '') + '.';
+    else if (act > 0 && ref > 0 && (long ? act <= ref : act >= ref)) bad = 'The activation price must be ' + (long ? 'above' : 'below') + ' the ' + what + ' (' + fmtPrice(ref, m) + ') for a ' + (long ? 'long' : 'short') + '.';
+    return { T: { by, value: v, ...(act > 0 ? { activation: act } : {}) }, start: start > 0 ? start : null, bad };
+  }
+
+  /* The take profit levels typed in the ticket: L [{ price, pct }] (TP1 first; the last level's share is the rest), sizes at this
+     order's size, missing (a price not typed yet), bad (the first problem), trail (after TP1: { by, value }), trBad. */
+  function levelsOf(d) {
+    const m = d.m;
+    const n = Math.min(3, st.lv);
+    const L = [];
+    let used = 0;
+    let missing = false;
+    for (let i = 1; i <= n; i++) {
+      const p = read('lv' + i);
+      const price = p != null && p > 0 ? roundTo(p, m.tick) : null;
+      if (price == null) missing = true;
+      const pct = i < n ? read('lp' + i) : Math.round((100 - used) * 100) / 100;
+      if (i < n && pct > 0) used += pct;
+      L.push({ price, pct });
+    }
+    const what = d.t === 'market' ? 'mark price' : d.px ? 'limit price' : 'trigger price';
+    let bad = '';
+    for (let i = 0; i < n && !bad; i++) {
+      const x = L[i];
+      if (x.price != null && d.ref && (d.long ? x.price <= d.ref : x.price >= d.ref)) bad = 'Take profit ' + (i + 1) + ' must be ' + (d.long ? 'above' : 'below') + ' the ' + what + ' (' + fmtPrice(d.ref, m) + ') for a ' + (d.long ? 'long' : 'short') + '.';
+      else if (i > 0 && x.price != null && L[i - 1].price != null && (d.long ? x.price <= L[i - 1].price : x.price >= L[i - 1].price)) bad = 'Take profit levels must go from the nearest to the farthest (TP1 nearest).';
+    }
+    if (!bad && L.slice(0, n - 1).some((x) => !(x.pct > 0))) bad = 'Enter a size above 0% for each take profit level.';
+    if (!bad && !(L[n - 1].pct > 0)) bad = 'The take profit levels must add up to 100% of the order.';
+    const sizes = [];
+    let left = d.qty || 0;
+    for (let i = 0; i < n; i++) { const z = i === n - 1 ? Math.max(0, Math.round(left / m.sizeStep) * m.sizeStep) : floorStep((d.qty || 0) * (L[i].pct || 0) / 100, m.sizeStep); sizes.push(z); left -= z; }
+    if (!bad && d.qty > 0) { const k = sizes.findIndex((z) => !(z > 0)); if (k >= 0) bad = 'Take profit ' + (k + 1) + ' is too small: ' + num(L[k].pct, 2).replace(/\.?0+$/, '') + '% of ' + fmtSize(d.qty, m) + ' ' + m.base + ' is below the smallest size (' + num(m.sizeStep, m.sizeDecimals) + ').'; }
+    let trail = null;
+    let trBad = '';
+    if (st.tr1 && input('tr1d')) {
+      const v = read('tr1d');
+      const by = input('tr1u').value === 'px' ? 'px' : 'pct';
+      const pct = by === 'pct' ? v : d.ref > 0 && v != null ? v / d.ref * 100 : null;
+      if (!(v > 0)) trBad = 'Enter a trailing distance above zero.';
+      else if (pct != null && (pct < 0.1 - 1e-9 || pct > 50 + 1e-9)) trBad = 'The trailing distance must be between 0.1% and 50%' + (by === 'px' && d.ref > 0 ? ' of the price (' + fmtPrice(d.ref * 0.001, m) + ' to ' + fmtPrice(d.ref * 0.5, m) + ')' : '') + '.';
+      else trail = { by, value: v };
+    }
+    return { L, sizes, missing, bad, trail, trBad, be: !!st.be1 };
   }
 
   function wrongSide(d, kind) {
@@ -304,6 +371,15 @@ function mountTicket(el, ctx, opts) {
       if (d.long ? d.tg <= d.mark : d.tg >= d.mark) return { ...out, label: 'Fix Trigger Price To Continue', help: { trig: 'A ' + (d.long ? 'buy stop must be above' : 'sell stop must be below') + ' the mark price (' + fmtPrice(d.mark, m) + ').' } };
     }
     if (d.t === 'limit' && input('tif') && input('tif').value === 'post-only' && d.crosses) return { ...out, label: 'Post Only Would Fill Now', help: { price: 'At ' + fmtPrice(d.px, m) + ' this order would fill at once. ' + (d.long ? 'Lower the price below the best ask.' : 'Raise the price above the best bid.') } };
+    if (d.lvls) {
+      if (d.lvls.missing) return { ...out, label: 'Enter TP Prices' };
+      if (d.lvls.bad) return { ...out, label: 'Fix Take Profit Levels To Continue', help: { lvls: d.lvls.bad } };
+      if (d.lvls.trBad) return { ...out, label: 'Fix Trailing After TP1 To Continue', help: { tr1: d.lvls.trBad } };
+    }
+    if (d.trail && d.tpslOk && st.tpsl) {
+      if (!d.trail.T) return { ...out, label: 'Enter A Trailing Distance' };
+      if (d.trail.bad) return { ...out, label: 'Fix Trailing Stop To Continue', help: { trail: d.trail.bad } };
+    }
     const bt = d.tpslOk && st.tpsl ? wrongSide(d, 'tp') : '';
     const bs = d.tpslOk && st.tpsl ? wrongSide(d, 'sl') : '';
     if (bs || bt) return { ...out, label: 'Fix ' + (bs ? 'Stop Loss' : 'Take Profit') + ' To Continue', help: { tp: bt, sl: bs } };
@@ -398,8 +474,8 @@ function mountTicket(el, ctx, opts) {
     if (bbo) bbo.setAttribute('aria-pressed', String(st.bbo));
 
     /* field errors */
-    ['price', 'trig', 'size', 'tp', 'sl'].forEach((k) => {
-      const f = q('[data-f="' + k + '"]');
+    ['price', 'trig', 'size', 'tp', 'sl', 'trail', 'lvls', 'tr1'].forEach((k) => {
+      const f = q('[data-f="' + ({ trail: 'trd', tr1: 'tr1d' }[k] || k) + '"]');
       if (f) f.classList.toggle('bad', !!r.help[k]);
       if (k === 'size') return;
       const h = q('[data-help="' + k + '"]');
@@ -475,7 +551,7 @@ function mountTicket(el, ctx, opts) {
      for `side`; an order on the other side must not reuse them. */
   let lastPub = 'null';
   function publishSize(d) {
-    const v = d.a && signedIn() && d.qty > 0 ? { market: d.m.id, accountId: d.a.id, side: st.side, size: d.qty, reduceOnly: d.ro, tp: d.tp != null ? d.tp : null, sl: d.sl != null ? d.sl : null } : null;
+    const v = d.a && signedIn() && d.qty > 0 ? { market: d.m.id, accountId: d.a.id, side: st.side, size: d.qty, reduceOnly: d.ro, tp: d.tp != null ? d.tp : null, sl: d.sl != null ? d.sl : null, trail: d.trail && d.trail.T && !d.trail.bad ? d.trail.T : null, levels: levelsReq(d) } : null;
     const k = JSON.stringify(v);
     if (k === lastPub) return;
     lastPub = k;
@@ -528,6 +604,8 @@ function mountTicket(el, ctx, opts) {
     const open = st.tpsl && d.tpslOk;
     q('.tk-tpsl').hidden = !open;
     if (!open) return;
+    paintTrail(d);
+    paintLevels(d);
     const unit = memo.punit;
     for (const kind of ['tp', 'sl']) {
       const p = d[kind];
@@ -541,6 +619,62 @@ function mountTicket(el, ctx, opts) {
       input(kind + 'p').placeholder = unit === 'pnl' && !d.qty ? 'Size First' : kind === 'tp' ? 'Gain' : 'Loss';
     }
   }
+
+  /* take profit levels: the rows in use, the last one's share (the rest, read only), each level's size, TP1's options */
+  function paintLevels(d) {
+    const box = q('.tk-lvls');
+    if (!box) return;
+    const n = d.lvls ? Math.min(3, st.lv) : 0;
+    box.hidden = !n;
+    q('[data-row="tprow"]').hidden = !!n;
+    const add = q('[data-act="addlvl"]');
+    add.hidden = n >= 3;
+    add.textContent = n ? '+ Add TP3' : '+ Add TP Level';
+    for (let i = 1; i <= 3; i++) {
+      const row = q('[data-lvl="' + i + '"]');
+      row.hidden = i > n;
+      const last = i === n;
+      const pi = input('lp' + i);
+      pi.readOnly = last;
+      pi.closest('.tk-lp').setAttribute('aria-readonly', String(last));
+      if (last && d.lvls) { const v = d.lvls.L[i - 1].pct; const t = v > 0 ? num(v, 2).replace(/\.?0+$/, '') : '0'; if (pi.value !== t) pi.value = t; }
+    }
+    const note = q('[data-k="lvlnote"]');
+    const text = d.lvls && d.qty > 0 && !d.lvls.bad ? d.lvls.sizes.map((z, i) => 'TP' + (i + 1) + ' closes ' + fmtSize(z, d.m) + ' ' + d.m.base).join(' · ') + '.' : '';
+    setText(note, text);
+    note.hidden = !text;
+    if (input('tr1')) q('.tk-tr1').hidden = !st.tr1;
+  }
+  /* what the order sends for its levels (null without them, or while they are not valid) */
+  function levelsReq(d) {
+    const v = d.lvls;
+    if (!v || v.missing || v.bad || v.trBad) return null;
+    return { tps: v.L.map((x) => ({ price: x.price, pct: x.pct })), beAfterTp1: v.be || undefined, trailAfterTp1: v.trail || undefined };
+  }
+  const levelsText = (tps, m) => tps.map((x, i) => 'TP' + (i + 1) + ' ' + fmtPrice(x.price, m) + ' \u00b7 ' + num(x.pct, 2).replace(/\.?0+$/, '') + '%').join(' / ');
+  const afterText = (lv, m) => [lv.beAfterTp1 ? 'Stop Loss To Break-Even' : '', lv.trailAfterTp1 ? 'Trailing ' + (lv.trailAfterTp1.by === 'pct' ? num(lv.trailAfterTp1.value, 2).replace(/\.?0+$/, '') + '%' : fmtPrice(lv.trailAfterTp1.value, m)) : ''].filter(Boolean).join(' + ');
+
+  /* the trailing stop's part of TP / SL: it takes the place of the SL price, and the line says where it starts */
+  function paintTrail(d) {
+    const ck = input('trail');
+    if (!ck) return;
+    const on = !!st.trail;
+    ck.checked = on;
+    q('.tk-trail').hidden = !on;
+    q('[data-row="slrow"]').hidden = on;
+    const note = q('[data-k="trailnote"]');
+    const tr = d.trail;
+    const text = on && tr && tr.start && !tr.bad ? trailNote(tr, d) : '';
+    setText(note, text);
+    note.hidden = !text;
+  }
+  function trailNote(tr, d) {
+    const up = d.long ? 'up with each new high' : 'down with each new low';
+    const back = d.long ? 'never down' : 'never up';
+    const start = (d.t === 'market' ? 'Starts near ' : 'Starts at ') + fmtPrice(tr.start, d.m) + (d.t === 'market' ? ' (measured from your fill price)' : '');
+    return tr.T.activation ? start + '. Once the mark price reaches ' + fmtPrice(tr.T.activation, d.m) + ', it moves ' + up + ', ' + back + '.' : start + ' and moves ' + up + ' of the mark price, ' + back + '.';
+  }
+  const trailText = (T, m) => (T.by === 'pct' ? num(T.value, 2).replace(/\.?0+$/, '') + '%' : fmtPrice(T.value, m));
 
   function showErr(msg) {
     const e = q('.tk-err');
@@ -616,7 +750,11 @@ function mountTicket(el, ctx, opts) {
     if (st.type === 'stop') req.triggerPrice = d.tg;
     if (d.t === 'limit' && input('tif')) req.tif = input('tif').value;
     if (d.tp != null) req.tp = d.tp;
-    if (d.sl != null) req.sl = d.sl;
+    const lv = levelsReq(d);
+    if (lv) Object.assign(req, lv.beAfterTp1 ? { beAfterTp1: true } : {}, lv.trailAfterTp1 ? { trailAfterTp1: lv.trailAfterTp1 } : {}, { tps: lv.tps });
+    /* a trailing stop goes instead of a stop loss price (d.sl is only where it starts) */
+    if (d.trail && d.trail.T) req.trail = d.trail.T;
+    else if (d.sl != null) req.sl = d.sl;
     return req;
   }
 
@@ -627,7 +765,10 @@ function mountTicket(el, ctx, opts) {
     rows.push(['Price', req.price != null ? fmtPrice(req.price, m) : 'Market \u2248 ' + fmtPrice(d.fill, m)]);
     rows.push(['Size', fmtSize(req.size, m) + ' ' + esc(m.base) + ' · ' + usd(req.size * d.ref)]);
     rows.push(['Margin', usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev)]);
-    if (req.tp != null || req.sl != null) rows.push(['Take Profit / Stop Loss', '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : DASH) + '</span> / <span class="dn">' + (req.sl != null ? fmtPrice(req.sl, m) : DASH) + '</span>']);
+    if (req.tps) rows.push(['Take Profit Levels', '<span class="up">' + esc(levelsText(req.tps, m)) + '</span>']);
+    if (req.tps && (req.beAfterTp1 || req.trailAfterTp1)) rows.push(['After TP1', esc(afterText(req, m))]);
+    if (req.tp != null || req.sl != null || req.trail) rows.push(['Take Profit / Stop Loss', '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : req.tps ? 'Levels' : DASH) + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? fmtPrice(req.sl, m) : DASH) + '</span>']);
+    if (req.trail) rows.push(['Trailing Stop', esc(trailText(req.trail, m)) + (d.trail.start ? ' · starts ' + (d.t === 'market' ? 'near ' : 'at ') + fmtPrice(d.trail.start, m) : '') + (req.trail.activation ? ' · trails from ' + fmtPrice(req.trail.activation, m) : '')]);
     const liq = shownLiq(estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: req.size, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }), d.mark || d.ref);
     rows.push(['Est. Liquidation', liq ? '<span class="wa">' + fmtPrice(liq, m) + '</span>' : DASH]);
     rows.push(['Fee (' + (d.maker ? 'Maker' : 'Taker') + ')', usd(req.size * d.ref * d.feeRate)]);
@@ -688,7 +829,7 @@ function mountTicket(el, ctx, opts) {
     st.tpsl = true;
     memo.tpsl = true;
     paint();
-    const x = input('sl');
+    const x = input(st.trail && input('trd') ? 'trd' : 'sl');
     if (x) { x.scrollIntoView({ block: 'nearest' }); x.focus({ preventScroll: true }); }
   }
 
@@ -854,6 +995,41 @@ function mountTicket(el, ctx, opts) {
     }),
     on(el, 'change', '[data-in="tpsl"]', (e, c) => { st.tpsl = c.checked; memo.tpsl = st.tpsl; paint(); if (st.tpsl && phone) q('.tk-tpsl').scrollIntoView({ block: 'nearest' }); }),
     on(el, 'change', '[data-in="ro"]', (e, c) => { st.ro = c.checked; st.pct = null; showErr(''); paint(); }),
+    on(el, 'click', '[data-act="addlvl"]', () => {
+      const m = ctx.market();
+      if (st.lv < 2) {
+        st.lv = 2;
+        const tp = read('tp');
+        if (tp > 0 && !input('lv1').value) force('lv1', roundTo(tp, m.tick).toFixed(m.priceDecimals));
+        if (!input('lp1').value) force('lp1', '50');
+      } else if (st.lv < 3) {
+        st.lv = 3;
+        if (input('lp1').value === '50' || !input('lp1').value) force('lp1', '34');
+        if (!input('lp2').value || +input('lp2').value >= 100 - (read('lp1') || 0)) force('lp2', '33');
+      }
+      memo.lv = st.lv;
+      showErr('');
+      paint();
+      const f = input('lv' + st.lv);
+      if (f && !f.value) f.focus({ preventScroll: true });
+    }),
+    on(el, 'click', '[data-act="rmlvl"]', (e, b) => {
+      const k = Number(b.dataset.n);
+      /* the rows below move up; down to one level, its price goes back to the one take profit */
+      for (let i = k; i < 3; i++) { input('lv' + i).value = input('lv' + (i + 1)).value; input('lp' + i).value = input('lp' + (i + 1)).value; }
+      input('lv3').value = '';
+      input('lp3').value = '';
+      st.lv = Math.max(1, st.lv - 1);
+      if (st.lv === 1) { if (input('lv1').value) force('tp', input('lv1').value); st.src.tp = 'price'; input('lv1').value = ''; input('lp1').value = ''; }
+      memo.lv = st.lv;
+      showErr('');
+      paint();
+    }),
+    on(el, 'change', '[data-in="be1"]', (e, c) => { st.be1 = c.checked; memo.be1 = st.be1; paint(); }),
+    on(el, 'change', '[data-in="tr1"]', (e, c) => { st.tr1 = c.checked; memo.tr1 = st.tr1; paint(); if (st.tr1 && !input('tr1d').value) input('tr1d').focus({ preventScroll: true }); }),
+    on(el, 'change', 'select[data-in="tr1u"]', (e, x) => { memo.tr1u = x.value; paint(); }),
+    on(el, 'change', '[data-in="trail"]', (e, c) => { st.trail = c.checked; memo.trail = st.trail; showErr(''); paint(); if (st.trail && input('trd') && !input('trd').value) input('trd').focus({ preventScroll: true }); }),
+    on(el, 'change', 'select[data-in="trunit"]', (e, x) => { memo.trunit = x.value; showErr(''); paint(); }),
     /* Enter only opens the confirm: no single key sends an order, One-Click or not (spec §12) */
     on(el, 'keydown', 'input[type="text"]', (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); submit(true); } }),
     /* commas come out while typing (a tick later, when the selection has settled); the caret or a selected field stays as it was */
