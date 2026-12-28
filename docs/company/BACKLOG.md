@@ -100,3 +100,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [SUP/LEG] Engine-refused payout: bell text, and whether an email is wanted (today bell only + "Trading resumed" bell).
 - [RISK] Confirm the real engine raises the trailing peak on balance adjustments (our mirror does, which errs safe).
 - [ENG] PTE instruments.js: require QUOTES.includes(quote) when base/quote come from the instrument object (inverse perp guard), after the real engine's quote values are known from diagnostics.
+- [DES/owner] Logo source for newer coins (SUI, HYPE, PEPE, WIF, TON...) and stocks/indices (trademarks): paid licensed logo service vs official press kits vs keep letter badges.

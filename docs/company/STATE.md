@@ -11,7 +11,7 @@ trade real funds with us. One Node.js app on Postgres, deployed on Railway: publ
 FundedSky Trade (trading platform), back office.
 
 ## Live (production, fundedsky.com)
-- Last deploy: 2026-12-28 15:53 UTC, commit 1116731 (chart hotfix: Hyperliquid budget priorities — chart keeps the 50% candle ceiling, sparklines/24h high-low capped at 25%; engine chart reads never say account down; Trade 2 chart retries 5xx; budget and engine-DOWN logging). Before: 29e6f37 14:04 UTC (overnight 14 fixes).
+- Last deploy: 2026-12-28 17:07 UTC, commit 12b73fd (Trade 2 coin logos: 102 CC0 icons lazy-loaded, 49 of 129 engine markets; stocks/indices keep tinted letter badges; Coin Logos credit on /attributions). Before: 1116731 15:53 UTC (chart hotfix).
 
 - Plans (verified live 2026-12-23): Starter / Classic / Pro, each 1-Step and 2-Step, $5K–$200K. Numbers in `DECISIONS.md`
   and `docs/plans/perps-conversion.md`; the live catalog (`/api/catalog`) is the truth.
