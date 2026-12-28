@@ -153,12 +153,12 @@ test('a TP / SL with no size of its own is a whole-position row (order history)'
 
 test('caps: absent keeps today\'s capabilities; a PTE account\'s caps replace them', async () => {
   const A = await load();
-  const today = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: true, trailingStop: true };
+  const today = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: true, trailingStop: true, tpLevels: true };
   assert.deepEqual(A.toCaps(null), today);
   /* any caps object is an engine (PTE) account: no trailing stop unless its caps say so */
-  assert.deepEqual(A.toCaps({ orderTypes: [] }), { ...today, trailingStop: false });
+  assert.deepEqual(A.toCaps({ orderTypes: [] }), { ...today, trailingStop: false, tpLevels: false });
   const pte = { orderTypes: ['market', 'limit', 'stop-market'], tif: ['gtc', 'ioc', 'post-only'], marginModes: ['cross'], leverageChange: false };
-  assert.deepEqual(A.toCaps(pte), { ...pte, trailingStop: false });
+  assert.deepEqual(A.toCaps(pte), { ...pte, trailingStop: false, tpLevels: false });
   assert.equal(A.toCaps({ ...pte, trailingStop: true }).trailingStop, true);
   const o = A.toOrder({ id: '7', market: 'BTC-PERP', side: 'buy', type: 'stop-market', trig: '95000', sz: '1', filled: 0, tif: 'ioc', status: 'open' }, 'T1');
   assert.deepEqual([o.type, o.triggerPrice, o.tif], ['stop-market', 95000, 'ioc']);
@@ -257,4 +257,42 @@ test('trailing stops: orders, the position\'s stop loss and a leg waiting for it
   const r4 = await acc.modifyOrder({ accountId: 'T5', orderId: 'sl:BTC-PERP', triggerPrice: 99 });
   assert.deepEqual([r4.ok, r4.message], [false, 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.']);
   assert.equal(sent.length, n, 'a drag of a trailing stop sends nothing');
+});
+
+test('take profit levels: shown on the position and on a resting entry, sent as tps, refused for an engine account', async (t) => {
+  const A = await load();
+  const st = {
+    acct: { id: 5, kind: 'practice', status: 'active', start: 50000 },
+    sum: { balance: 50000, equity: 50000, upnl: 0, used: 0, reserved: 0, maint: 0, free: 50000, positions: [{ market: 'BTC-PERP', sz: 1, entry: 100, mark: 103, lev: 10, upnl: 3, margin: 10, notional: 103 }] },
+    orders: [
+      { id: '22', market: 'ETH-PERP', side: 'sell', type: 'tp', trig: '2100', sz: '0.5', filled: 0, status: 'waiting', parent: '21', leg: { no: 2, pct: 50 } },
+      { id: '23', market: 'ETH-PERP', side: 'sell', type: 'tp', trig: '2050', sz: '0.5', filled: 0, status: 'waiting', parent: '21', leg: { no: 1, pct: 50 }, then: { be: true } },
+      { id: '21', market: 'ETH-PERP', side: 'buy', type: 'limit', px: '2000', sz: '1', filled: 0, status: 'open' },
+      { id: '12', market: 'BTC-PERP', side: 'sell', type: 'tp', trig: '110', sz: '0.5', filled: 0, status: 'open', parent: '10', leg: { no: 2, pct: 50 } },
+      { id: '11', market: 'BTC-PERP', side: 'sell', type: 'tp', trig: '105', sz: '0.5', filled: '0.2', status: 'open', parent: '10', leg: { no: 1, pct: 50 }, then: { be: true, trail: { by: 'pct', value: 1 } } }
+    ]
+  };
+  const b = A.toBook(st, 'T5');
+  assert.deepEqual(b.positions[0].tps, [{ id: '11', no: 1, price: 105, size: 0.5, filled: 0.2 }, { id: '12', no: 2, price: 110, size: 0.5, filled: 0 }]);
+  assert.equal(b.positions[0].tp, null, 'no whole-position take profit');
+  const lim = b.orders.find((o) => o.id === '21'); assert.deepEqual(lim.tps, [{ no: 1, price: 2050, pct: 50 }, { no: 2, price: 2100, pct: 50 }]); assert.deepEqual(lim.then, { breakEven: true, trail: null });
+  const l1 = b.orders.find((o) => o.id === '11'); assert.deepEqual(l1.leg, { no: 1, pct: 50 }); assert.deepEqual(l1.then, { breakEven: true, trail: { by: 'pct', value: 1 } }); assert.equal(l1.wholePosition, undefined);
+  const { createAccountData } = await src('engine/live/actions.js');
+  const sent = []; const real = global.fetch; t.after(() => { global.fetch = real; });
+  const pteCaps = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: false };
+  global.fetch = async (url, o = {}) => {
+    if (o.body) sent.push([String(url), JSON.parse(o.body)]);
+    const id = +(/acct=(\d+)/.exec(url) || [0, 5])[1];
+    const body = String(url).includes('/accounts') ? { accounts: [row({ id: 5 }), row({ id: 6, caps: pteCaps })] } : o.body ? { order: { id: '1', market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1, filled: 1, status: 'filled' } } : id === 6 ? state({ id: 6, caps: pteCaps }) : st;
+    return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => body, text: async () => JSON.stringify(body) };
+  };
+  const acc = createAccountData({ on() {}, setAccount() {} }, { signedIn: async () => true, capabilities: A.toCaps(null) });
+  await acc.getAccounts();
+  const r = await acc.placeOrder({ accountId: 'T5', market: 'BTC-PERP', side: 'buy', type: 'market', size: 1, tp: 120, tps: [{ price: 105, pct: 50 }, { price: 110, pct: 50 }], beAfterTp1: true, trailAfterTp1: { by: 'pct', value: 1 } });
+  assert.equal(r.ok, true);
+  const body = sent.find((x) => x[0].includes('/api/trade/order'))[1];
+  assert.deepEqual([body.tps, body.tp, body.beAfterTp1, body.trailAfterTp1], [[{ px: 105, pct: 50 }, { px: 110, pct: 50 }], undefined, true, { by: 'pct', value: 1 }]);
+  await acc.getAccount('T6'); const n = sent.length;
+  const r2 = await acc.placeOrder({ accountId: 'T6', market: 'BTC-PERP', side: 'buy', type: 'market', size: 1, tps: [{ price: 105, pct: 100 }] });
+  assert.deepEqual([r2.ok, r2.message], [false, 'Take profit levels are not available on this account yet.']); assert.equal(sent.length, n);
 });

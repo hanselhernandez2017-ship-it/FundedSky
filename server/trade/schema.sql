@@ -81,10 +81,11 @@ CREATE TABLE IF NOT EXISTS trade_orders (
 -- on_fill (TP1 only): what its first fill does to the position's stop loss: { be: true } break-even, { trail: { by, value } } trailing, or both.
 -- trade_orders is written all day: each column is added in a DO block that checks the catalog first, so once applied a boot takes no lock
 -- on it (a bare ADD COLUMN IF NOT EXISTS takes ACCESS EXCLUSIVE before it finds the column). The first time, lock_timeout gives up after
--- 5 s instead of queueing every order behind it (migrate.js retries, as for server/pte/schema.sql). Nullable columns change no rows; the
--- CHECK is NOT VALID (no scan under the lock; every existing row is NULL).
+-- 5 s instead of queueing every order behind it (55P03; migrate.js tradeSchema() tries the whole file again, then fails the boot so the
+-- old instance keeps serving), and is put back to what it was for the rest of this file. Nullable columns change no rows; the CHECK is
+-- NOT VALID (no scan under the lock; every existing row is NULL).
 DO $$
-DECLARE c TEXT;
+DECLARE c TEXT; was TEXT := current_setting('lock_timeout');
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);
   FOREACH c IN ARRAY ARRAY['trail_by TEXT', 'trail_val NUMERIC', 'trail_act NUMERIC', 'trail_base NUMERIC', 'trail_ext NUMERIC', 'leg_no SMALLINT', 'leg_pct NUMERIC', 'on_fill JSONB'] LOOP
@@ -95,6 +96,7 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'trade_orders_trail_by_ck' AND conrelid = 'trade_orders'::regclass) THEN
     ALTER TABLE trade_orders ADD CONSTRAINT trade_orders_trail_by_ck CHECK (trail_by IS NULL OR trail_by IN ('px', 'pct')) NOT VALID;
   END IF;
+  PERFORM set_config('lock_timeout', was, true);
 END $$;
 CREATE INDEX IF NOT EXISTS trade_orders_open ON trade_orders(market) WHERE status IN ('open', 'waiting');
 CREATE INDEX IF NOT EXISTS trade_orders_acct ON trade_orders(acct_id, id DESC);

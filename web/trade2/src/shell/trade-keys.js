@@ -109,19 +109,22 @@ export function initTradeKeys(ctx) {
     const long = what === 'buy';
     const okTp = t.tp != null && (long ? t.tp > tick.mark : t.tp < tick.mark);
     const okSl = t.sl != null && (long ? t.sl < tick.mark : t.sl > tick.mark);
+    /* the ticket's take profit levels: all still on the profit side of the price now */
+    const okLv = !!t.levels && t.levels.tps.every((x) => (long ? x.price > tick.mark : x.price < tick.mark));
     let note = '';
     if (t.dropped) note = 'The ticket\u2019s TP / SL are set for ' + sideWord(long ? 'sell' : 'buy') + ' orders, so this order has none.';
-    else if ((t.tp != null && !okTp) || (t.sl != null && !okSl)) note = 'The ticket\u2019s TP / SL don\u2019t fit the price now, so this order has none.';
+    else if ((t.tp != null && !okTp) || (t.sl != null && !okSl) || (t.levels && !okLv)) note = 'The ticket\u2019s TP / SL don\u2019t fit the price now, so this order has none.';
     else {
       if (okTp) req.tp = t.tp;
+      if (okLv) Object.assign(req, t.levels);
       if (okSl) { if (t.trail) { req.trail = t.trail; req.trailStart = t.sl; } else req.sl = t.sl; }
       if (t.reduceOnly) req.reduceOnly = true;
     }
     /* close only: the order may only take the position down */
-    if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; delete req.trail; delete req.trailStart; note = ''; }
+    if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; delete req.trail; delete req.trailStart; delete req.tps; delete req.beAfterTp1; delete req.trailAfterTp1; note = ''; }
     const name = req.reduceOnly ? (what === 'buy' ? 'Buy / Close Short' : 'Sell / Close Long') : what === 'buy' ? 'Buy / Long' : 'Sell / Short';
     const list = [['Market', esc(pairName(m.id))], ['Size', units(req.size) + ' \u00b7 ' + usd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
-    if (!req.reduceOnly) list.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null || req.trail ? '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : '\u2014') + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? fmtPrice(req.sl, m) : '\u2014') + '</span>' : 'None']);
+    if (!req.reduceOnly) list.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null || req.trail || req.tps ? '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : req.tps ? req.tps.map((x, i) => 'TP' + (i + 1) + ' ' + fmtPrice(x.price, m)).join(', ') : '\u2014') + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? fmtPrice(req.sl, m) : '\u2014') + '</span>' : 'None']);
     order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }
 

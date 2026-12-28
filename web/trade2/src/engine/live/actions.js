@@ -24,6 +24,7 @@ const TPSL_ID = /^(tp|sl):(.+)$/;
 /* the server's sentences (server/trade/engine.js TRAIL_FIXED, api.js noTrail) */
 const TRAIL_FIXED = 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.';
 const TRAIL_NO = 'Trailing stops are not available on this account yet.';
+const LEVELS_NO = 'Take profit levels are not available on this account yet.';
 const RANGE_MS = { '1D': 86400e3, '1W': 7 * 86400e3, '1M': 30 * 86400e3, '3M': 91 * 86400e3, '1Y': 365 * 86400e3 };
 const HIST_PATH = { orders: 'orders', fills: 'fills', funding: 'funding' };
 
@@ -354,7 +355,13 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (body.type === 'limit') body.px = req.price;
     if (body.type === 'stop-market') body.trigger = req.triggerPrice;
     if (req.tif && req.tif !== 'gtc') body.tif = req.tif;
-    if (req.tp != null) body.tp = req.tp;
+    /* take profit levels instead of one take profit (our engine only), with TP1's break-even / trailing options */
+    if (req.tps && req.tps.length) {
+      if (!caps.tpLevels) return refuse(ERR.NOT_SUPPORTED, LEVELS_NO);
+      body.tps = req.tps.map((x) => ({ px: x.price != null ? x.price : x.px, pct: x.pct }));
+      if (req.beAfterTp1) body.beAfterTp1 = true;
+      if (req.trailAfterTp1) body.trailAfterTp1 = req.trailAfterTp1;
+    } else if (req.tp != null) body.tp = req.tp;
     /* a trailing stop instead of a stop loss price (our engine only; engine accounts do not offer it) */
     if (req.trail) {
       if (!caps.trailingStop) return refuse(ERR.NOT_SUPPORTED, TRAIL_NO);

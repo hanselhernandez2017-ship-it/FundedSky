@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade (our engine): take profit levels ("brackets"). An entry order may carry up to 3 sized take profit legs (shares of
+// FundedSky X (our engine): take profit levels ("brackets"). An entry order may carry up to 3 sized take profit legs (shares of
 // the entry, the last takes the rest) re-sized on each entry fill, never growing with adds and never closing more than is open; a later
 // whole-position take profit replaces them (newest wins); TP1 may move the stop loss to break-even and / or make it a trailing stop.
 // Local database only, with a fake feed (nothing reaches Hyperliquid):
@@ -206,4 +206,56 @@ T2('prop account: a breach cancels the levels with everything else', async () =>
   await tick(65); await E.enforce(A);
   assert.equal((await db.one('SELECT status FROM trade_accounts WHERE id=$1', [A])).status, 'breached');
   assert.deepEqual((await legs(A)).map((x) => x.status), ['cancelled', 'cancelled']);
+});
+
+T2('TP1 fills between two entry fills: the last level still takes the whole rest, and TP1 is not reopened', async () => {
+  prices(); const A = await practice();
+  await E.placeOrder(A, limit({ side: 'buy', sz: 2, px: 99, tps: L2 }));
+  F.set('BTC-PERP', { mid: 99.05, mark: 99.05 }); F.setBook('BTC-PERP', ladder(98.9, 0.1, 5, 30, -1), [[99, 1], [99.5, 50]]); F.set('BTC-PERP', { mid: 99.05, mark: 99.05 });
+  await E.processMarket('BTC-PERP');
+  assert.deepEqual(await legView(A), [[1, 'open', 0.5, 0], [2, 'open', 0.5, 0]]);
+  await tick(105); assert.equal(await posSz(A), 0.5);
+  assert.deepEqual(await legView(A), [[1, 'filled', 0.5, 0.5], [2, 'open', 0.5, 0]]);
+  F.set('BTC-PERP', { mid: 99.05, mark: 99.05 }); F.setBook('BTC-PERP', ladder(98.9, 0.1, 5, 30, -1), [[99, 5], [99.5, 50]]); F.set('BTC-PERP', { mid: 99.05, mark: 99.05 });
+  await E.processMarket('BTC-PERP');
+  assert.equal(await posSz(A), 1.5);
+  assert.deepEqual(await legView(A), [[1, 'filled', 0.5, 0.5], [2, 'open', 1.5, 0]], 'TP2 covers the 1.5 left');
+  await tick(110); assert.equal(await posSz(A), 0);
+});
+
+T2('a market entry that fills only in part: a level left with nothing to close is cancelled, not left waiting', async () => {
+  prices(); const A = await practice();
+  F.setBook('BTC-PERP', ladder(99.9, 0.1, 5, 30, -1), [[100.1, 0.101], [200, 50]]); F.set('BTC-PERP', { mid: 100, mark: 100 });
+  const r = await E.placeOrder(A, market({ side: 'buy', sz: 1, tps: [{ px: 105, pct: 0.5 }, { px: 110, pct: 99.5 }] }));
+  assert.equal(r.order.status, 'cancelled'); assert.equal(await posSz(A), 0.101);
+  const v = (await legs(A)).map((x) => [x.leg_no, x.status, +x.sz, x.reason]);
+  assert.deepEqual(v, [[1, 'cancelled', 0, 'Too small to close any of the position'], [2, 'open', 0.101, '']]);
+});
+
+T2('moving a level keeps TP1 nearest; a stop that has started to fill is left alone by TP1 (audited)', async () => {
+  prices(); const A = await practice();
+  await E.placeOrder(A, market({ side: 'buy', sz: 1, tps: [{ px: 105, pct: 30 }, { px: 110, pct: 30 }, { px: 115, pct: 40 }] }));
+  const L = await legs(A);
+  await rejects(E.modifyOrder(A, L[0].id, { trigger: 111 }), /^Take profit levels must go from the nearest to the farthest \(TP1 nearest\)\.$/);
+  await rejects(E.modifyOrder(A, L[2].id, { trigger: 109 }), /TP1 nearest/);
+  await E.modifyOrder(A, L[1].id, { trigger: 112 }); assert.equal(+(await legs(A))[1].trigger_px, 112);
+  // TP1 with break-even, while the stop is part way through closing
+  prices(); const B = await practice();
+  await E.placeOrder(B, market({ side: 'buy', sz: 1, tps: L2, sl: 99, beAfterTp1: true }));
+  await db.q("UPDATE trade_orders SET filled_sz=0.1 WHERE acct_id=$1 AND type='sl' AND status='open'", [B]);
+  await tick(105);
+  const au = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='trade.order.after_tp1'", ['T' + B]);
+  assert.equal(au.meta.done, 'skipped'); assert.equal(au.meta.why, 'the stop loss has started to fill');
+});
+
+T2('a whole-position take profit replaces the rest of a level that has started to fill (newest wins)', async () => {
+  prices(); const A = await practice();
+  await E.placeOrder(A, market({ side: 'buy', sz: 1, tps: L2 }));
+  // TP1 triggers on a thin book: 0.2 of its 0.5 closes
+  F.set('BTC-PERP', { mid: 105, mark: 105 }); F.setBook('BTC-PERP', [[104.9, 0.2], [80, 50]], [[105.1, 5]]); F.set('BTC-PERP', { mid: 105, mark: 105 });
+  await E.processMarket('BTC-PERP');
+  assert.deepEqual(await legView(A), [[1, 'open', 0.5, 0.2], [2, 'open', 0.5, 0]]);
+  prices(104); await E.setPositionTpSl(A, 'BTC-PERP', { tp: 108 });
+  assert.deepEqual((await legs(A)).map((x) => [x.status, +x.filled_sz]), [['cancelled', 0.2], ['cancelled', 0]]);
+  await tick(108); assert.equal(await posSz(A), 0, 'the new take profit closed the 0.8 left');
 });

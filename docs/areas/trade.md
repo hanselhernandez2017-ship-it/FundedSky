@@ -82,6 +82,14 @@ the screen is read only. Prices are Hyperliquid's public market data; every fill
   (`POST /api/trade/order { trail }` instead of `sl`, starts from the first fill). Triggers on the mark and fills like a stop; newest
   stop loss wins as before; it cannot be moved by hand (set a new one). Engine (PTE) accounts: refused (`api.js noTrail`), hidden in
   Trade 2 (`caps.trailingStop`). Audit `trade.order.tpsl` (with `trail`) and `trade.order.trail_triggered`. Tests `tools/qa/trade_trailing.test.js`.
+- **Take profit levels** (our engine only; `engine.js` header "tp levels", columns `leg_no`, `leg_pct`, `on_fill`): an entry order may send
+  `tps: [{ px, pct }]` (up to 3, TP1 nearest, shares adding to 100 %) instead of `tp`, plus `beAfterTp1: true` and/or `trailAfterTp1: { by, value }`.
+  Each level is a sized reduce-only `tp` leg re-sized on every entry fill (`sizeLegs`: share of min(filled, position + what the levels
+  closed), the last takes the rest, never below what a leg closed, a filled level never reopened); adds don't grow them; the price loop caps
+  every leg at the position. Newest wins: a later whole-position TP (dialog or an entry's own `tp`) cancels the levels (also the rest of
+  one that started to fill); levels that become active cancel an older whole-position TP; levels of two orders stack. TP1's first fill moves
+  the stop to break-even and/or a trailing stop in the same transaction, only ever tighter (`afterTp1`, audit `trade.order.after_tp1`,
+  bell). Engine (PTE) accounts: refused (`api.js noTrail`), hidden in Trade 2 (`caps.tpLevels`). Tests `tools/qa/trade_brackets.test.js`.
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

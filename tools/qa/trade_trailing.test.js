@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade (our engine): trailing stops. A trailing stop is the position's stop loss (type 'sl', whole position) whose trigger
+// FundedSky X (our engine): trailing stops. A trailing stop is the position's stop loss (type 'sl', whole position) whose trigger
 // the price loop moves with each new best mark, by a price distance or a percent, never back; optional activation price (it waits at
 // its starting level until then). It triggers on the mark and fills like a stop (book walk within maxSlipPct), follows the one
 // stop loss per position rule, survives a restart and a day roll, and goes with a flip, a close or a breach.

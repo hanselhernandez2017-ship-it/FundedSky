@@ -35,10 +35,26 @@ function field(id, key, label, inner, extra = '') {
 
 function tpslRow(id, kind, name) {
   const word = kind === 'tp' ? 'Gain' : 'Loss';
-  return '<div class="tk-pair"' + (kind === 'sl' ? ' data-row="slrow"' : '') + '>' + field(id, kind, name + ' Price', '')
+  return '<div class="tk-pair" data-row="' + kind + 'row">' + field(id, kind, name + ' Price', '')
     + '<div class="tk-in tk-pc" data-f="' + kind + 'p"><label class="sr" for="' + id + kind + 'p">' + word + '</label><em data-k="' + kind + 'sign"></em><input id="' + id + kind + 'p" data-in="' + kind + 'p" type="text" inputmode="decimal" autocomplete="off" placeholder="' + word + '">'
     + selectHtml('data-in="punit" aria-label="' + name + ' unit"', '<option value="roi">ROI %</option><option value="chg">Chg %</option><option value="pnl">PnL $</option>') + '</div></div>'
     + '<p class="tk-help no" data-help="' + kind + '" hidden></p>';
+}
+
+/* Take profit levels (our engine only, caps.tpLevels): up to 3 prices, each closing a share of the order; the last takes the rest.
+   TP1 may move the stop loss to break-even and / or start a trailing stop when it fills. */
+export const LEVELS_TIP = 'Close the position in parts: each level takes profit on its share of this order, and the last level takes the rest. A take profit set later for the whole position replaces them.';
+function levelsRow(id) {
+  const row = (n) => '<div class="tk-lvl" data-lvl="' + n + '"' + (n === 3 ? ' hidden' : '') + '>' + field(id, 'lv' + n, 'TP' + n + ' Price', '')
+    + '<div class="tk-in tk-lp" data-f="lp' + n + '"><label class="sr" for="' + id + 'lp' + n + '">TP' + n + ' size</label><input id="' + id + 'lp' + n + '" data-in="lp' + n + '" type="text" inputmode="decimal" autocomplete="off" placeholder="Size"><span class="tk-tag">%</span></div>'
+    + '<button type="button" class="tk-lvx" data-act="rmlvl" data-n="' + n + '" aria-label="Remove TP' + n + '" title="Remove TP' + n + '">×</button></div>';
+  return '<button type="button" class="tk-link tk-addlvl" data-act="addlvl" title="' + esc(LEVELS_TIP) + '">+ Add TP Level</button>'
+    + '<div class="tk-lvls" hidden>' + row(1) + row(2) + row(3)
+    + '<p class="tk-help no" data-help="lvls" hidden></p><p class="tk-help" data-k="lvlnote" hidden></p>'
+    + '<label class="tk-ck"><input type="checkbox" data-in="be1"><span>Stop Loss To Break-Even After TP1</span></label>'
+    + '<label class="tk-ck"><input type="checkbox" data-in="tr1"><span>Start Trailing After TP1</span></label>'
+    + '<div class="tk-pair tk-tr1" hidden>' + field(id, 'tr1d', 'Trail By', selectHtml('data-in="tr1u" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>')) + '</div>'
+    + '<p class="tk-help no" data-help="tr1" hidden></p></div>';
 }
 
 /* Trailing stop instead of a stop loss price (our engine only, caps.trailingStop): the distance in % or USD and an optional
@@ -81,7 +97,7 @@ export function ticketHtml(market, caps, phone) {
     + '<div class="tk-opts">' + (caps.reduceOnly ? '<label class="tk-ck"><input type="checkbox" data-in="ro"><span>Reduce Only <i data-k="locked" hidden>(Locked)</i></span></label>' : '')
     + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
-    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
+    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + (caps.tpLevels ? levelsRow(id) : '') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
   const go = '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
   const rows = preview('liq', phone ? 'Liq. Price' : 'Liquidation Price') + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
     + preview('fee', 'Fee') + (phone ? preview('slip', 'Slippage') + preview('max', 'Max Size') : '');

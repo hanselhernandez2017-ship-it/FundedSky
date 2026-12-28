@@ -102,13 +102,14 @@ export function setOneClick(ctx, want) {
 /* The ticket's size for the chart's Buy / Sell and Shift+B / Shift+S, when it is for this account and market. The ticket's
    TP / SL are prices for the side it was set to, so the other side gets none (dropped: true says there were some).
    trail: the ticket's trailing stop ({ by, value, activation? }), sent instead of sl (sl is then only where it starts).
-   -> { size, tp, sl, trail, reduceOnly, dropped } | null */
+   levels: the ticket's take profit levels ({ tps, beAfterTp1, trailAfterTp1 }), sent instead of tp.
+   -> { size, tp, sl, trail, levels, reduceOnly, dropped } | null */
 export function ticketPreset(ctx, market, side) {
   const s = ctx.store.get();
   const t = s.ticketSize;
   if (!t || t.market !== market || t.accountId !== s.accountId || !(t.size > 0)) return null;
   const same = !t.side || t.side === side;
-  return { size: t.size, tp: same && t.tp != null ? t.tp : null, sl: same && t.sl != null ? t.sl : null, trail: same && t.trail ? t.trail : null, reduceOnly: same && !!t.reduceOnly, dropped: !same && (t.tp != null || t.sl != null) };
+  return { size: t.size, tp: same && t.tp != null ? t.tp : null, sl: same && t.sl != null ? t.sl : null, trail: same && t.trail ? t.trail : null, levels: same && t.levels ? t.levels : null, reduceOnly: same && !!t.reduceOnly, dropped: !same && (t.tp != null || t.sl != null || !!t.levels) };
 }
 
 /* For orders from outside the ticket that carry a stop loss: could the loss at that stop go past today's loss room (after the

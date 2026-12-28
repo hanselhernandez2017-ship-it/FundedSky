@@ -147,6 +147,8 @@ export function tpslForm(ctx, accountId, pos) {
 
     el.innerHTML = '<form class="tb-form" novalidate>'
       + '<div class="tb-note"><span>Entire Position · Triggers On Mark</span></div><div class="tb-units" role="group" aria-label="Show target as">' + [['roi', 'ROI %'], ['chg', 'Change %'], ['pnl', 'PnL $']].map(([v, l]) => '<button type="button" class="tb-chip" data-unit="' + v + '">' + l + '</button>').join('') + '</div>'
+      /* take profit levels on this position: a take profit saved here replaces them (newest wins) */
+      + (pos.tps && pos.tps.length ? '<p class="tb-trnote">Take profit levels: ' + esc(pos.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + size(x.size - (x.filled || 0), m) + ' ' + m.base + ')').join(' \u00b7 ')) + '. A take profit saved here replaces them; Remove Both removes them too.</p>' : '')
       + '<div class="tb-sum"><span>Entry Price</span><b class="num">' + price(pos.entryPrice, m) + '</b><span>Mark Price</span><b class="num" data-mark>' + price(mark, m) + '</b></div>'
       + pair('tp', 'TP Price', 'Gain', pos.tp) + '<div data-slpair>' + pair('sl', 'SL Price', 'Loss', pos.sl) + '</div>'
       + (canTrail ? '<label class="tb-ck"><input type="checkbox" data-trail' + (trailOn ? ' checked' : '') + '><span>Trailing Stop</span></label>'
@@ -156,7 +158,7 @@ export function tpslForm(ctx, accountId, pos) {
         + '<p class="tb-err" data-err="trail" role="alert" hidden></p><p class="tb-trnote" data-trnote></p></div>' : '')
       + '<div class="tb-sum"><span>Expected Profit</span><b class="num" data-exp="tp"></b><span>Expected Loss</span><b class="num" data-exp="sl"></b></div>'
       + '<p class="tb-err" data-server role="alert" hidden></p>'
-      + '<div class="tb-foot"><button type="button" class="btn tb-red" data-remove' + (pos.tp || pos.sl ? '' : ' disabled') + '>Remove Both</button><button type="submit" class="btn pri" data-save>Save</button></div></form>';
+      + '<div class="tb-foot"><button type="button" class="btn tb-red" data-remove' + (pos.tp || pos.sl || (pos.tps && pos.tps.length) ? '' : ' disabled') + '>Remove Both</button><button type="submit" class="btn pri" data-save>Save</button></div></form>';
 
     const q = (s) => el.querySelector(s);
     const px = (k) => q('[data-px="' + k + '"]');

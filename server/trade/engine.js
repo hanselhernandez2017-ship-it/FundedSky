@@ -705,6 +705,8 @@ function create(o) {
           if (w.filled > 0) fills.push(await fill(t, a, P, O, { orderId: ord.id, market: o.market, side: o.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: o.reduceOnly ? 'close' : 'trade', bookPx: w.best }));
           const left = r10(sz - w.filled);
           if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${c.maxSlipPct * 100}%${w.skipped > 0 ? ' after the size your orders of the last few seconds took' : ''}).` : '']);
+          // the rest of a market order never fills: a take profit level left with nothing to close (size 0, waiting) goes too
+          if (o.type === 'market' && left > 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Too small to close any of the position', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL", [ord.id]);
           else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
         }
         if (fills.length) await afterFill(t, a, P, O);
@@ -852,18 +854,24 @@ function create(o) {
     const L = await t.all('SELECT id, leg_no, leg_pct, sz, filled_sz, status FROM trade_orders WHERE parent_id=$1 AND leg_pct IS NOT NULL ORDER BY leg_no, id', [entryId]); if (!L.length) return;
     const e = await t.one('SELECT filled_sz, sz, side FROM trade_orders WHERE id=$1', [entryId]); const ins = inst(market);
     const pos = P.find((p) => p.market === market); const psz = pos ? +pos.sz : 0; if (!ins || !psz || (psz > 0) !== (e.side === 'buy')) return;
-    const done = +e.filled_sz >= +e.sz - 1e-12; const S = legShares(L.map((x) => +x.leg_pct), Math.min(+e.filled_sz, Math.abs(psz)), ins.szDec);
+    // the base counts what this entry's levels already closed (a TP1 that filled between two entry fills), so the last level still takes
+    // the whole rest; a level that is done (filled or cancelled) counts only what it closed and is never reopened
+    const live = (x) => x.status === 'open' || x.status === 'waiting'; const closed = L.reduce((t0, x) => t0 + +x.filled_sz, 0);
+    const base = Math.min(+e.filled_sz, r10(Math.abs(psz) + closed)); const done = +e.filled_sz >= +e.sz - 1e-12; const S = legShares(L.map((x) => +x.leg_pct), base, ins.szDec);
+    const want = []; let used = 0;
+    for (let i = 0; i < L.length - 1; i++) { const f = +L[i].filled_sz; want[i] = live(L[i]) ? Math.max(S[i], f) : f; used = r10(used + want[i]); }
+    want[L.length - 1] = Math.max(+L[L.length - 1].filled_sz, r10(base - used));
     for (let i = 0; i < L.length; i++) {
-      const x = L[i]; if (x.status !== 'open' && x.status !== 'waiting') continue;
-      const f = +x.filled_sz; const nsz = r10(Math.max(S[i], f)); const st = nsz - f > 1e-12 ? 'open' : f > 0 ? 'filled' : done ? 'cancelled' : 'waiting';
+      const x = L[i]; if (!live(x)) continue;
+      const f = +x.filled_sz; const nsz = r10(want[i]); const st = nsz - f > 1e-12 ? 'open' : f > 0 ? 'filled' : done ? 'cancelled' : 'waiting';
       if (nsz !== +x.sz || st !== x.status) await t.q("UPDATE trade_orders SET sz=$2, status=$3, reason=CASE WHEN $3='cancelled' THEN 'Too small to close any of the position' ELSE reason END, updated_at=now() WHERE id=$1", [x.id, nsz, st]);
     }
   }
-  // cancel the position's take profit levels in this market (a whole-position take profit replaces them): open legs that have not
-  // started to fill, and the waiting legs of a partly filled entry still resting. not: ids kept (the new order's own), entry: the order
+  // cancel the position's take profit levels in this market (a whole-position take profit replaces them): open legs (one that has
+  // started to fill keeps what it closed; the rest of it is cancelled), and the waiting legs of a partly filled entry still resting. not: ids kept (the new order's own), entry: the order
   // whose own levels stay (null: none). -> the cancelled rows (id, type, trigger_px, trail_by, leg_no)
   async function legsGone(t, a, market, side, reason, not, entry) {
-    return t.all(`UPDATE trade_orders c SET status='cancelled', reason=$4, updated_at=now() WHERE c.acct_id=$1 AND c.market=$2 AND c.side=$3 AND c.type='tp' AND c.leg_pct IS NOT NULL AND c.filled_sz=0 AND NOT (c.id = ANY($5::bigint[]))
+    return t.all(`UPDATE trade_orders c SET status='cancelled', reason=$4, updated_at=now() WHERE c.acct_id=$1 AND c.market=$2 AND c.side=$3 AND c.type='tp' AND c.leg_pct IS NOT NULL AND NOT (c.id = ANY($5::bigint[]))
       AND c.parent_id IS DISTINCT FROM $6::bigint AND (c.status='open' OR (c.status='waiting' AND EXISTS (SELECT 1 FROM trade_orders p WHERE p.id=c.parent_id AND p.status='open' AND p.filled_sz > 0)))
       RETURNING c.id, c.type, c.trigger_px, c.trail_by, c.leg_no`, [a.id, market, side, reason, not || [], entry || null]);
   }
@@ -875,7 +883,8 @@ function create(o) {
     const pos = P.find((p) => p.market === r.market); if (!pos) return; const isLong = +pos.sz > 0; if ((r.side === 'sell') !== isLong) return;
     const ins = inst(r.market); const mark = +q.mark; if (!ins || !(mark > 0)) return;
     const cur = await t.all("SELECT * FROM trade_orders WHERE acct_id=$1 AND market=$2 AND type='sl' AND status='open' AND reduce_only AND sz IS NULL AND side=$3 ORDER BY id", [a.id, r.market, r.side]);
-    if (cur.some((x) => +x.filled_sz > 0)) return;
+    // the stop has started to fill: it is closing the position now, so it is left alone
+    if (cur.some((x) => +x.filled_sz > 0)) { await auditIn(t, a, 'trade.order.after_tp1', { market: r.market, tp1: r.id, be: !!of.be, trail: of.trail || null, mark: +q.mark, done: 'skipped', why: 'the stop loss has started to fill', before: cur.map((x) => ({ id: x.id, trig: +x.trigger_px, filled: +x.filled_sz })) }); return; }
     const tight = (x, y) => (x == null ? y : y == null ? x : isLong ? Math.max(x, y) : Math.min(x, y));
     let now = null; for (const x of cur) now = tight(now, +x.trigger_px);
     let want = of.be ? INS.roundPx(+pos.entry_px, ins.szDec) : null; const T = of.trail ? { by: of.trail.by, val: +of.trail.value } : null;
@@ -964,7 +973,9 @@ function create(o) {
         const tr = k === 'sl' && T ? T : null;
         if (v != null && !tr && cur.length === 1 && !cur[0].trail_by && +cur[0].trigger_px === v && cur[0].sz == null && cur[0].side === (isLong ? 'sell' : 'buy')) continue;
         // a TP / SL that has started to fill is closing the position now: it can be cancelled, not moved
-        if (v != null && cur.some((x) => +x.filled_sz > 0)) bad(`That ${TPSL_NAME[k]} has already triggered and is closing the position.`, 409);
+        // (a take profit level that has started to fill is not refused: a new whole-position take profit replaces the rest of it, newest
+        // wins; a take profit never protects the position, so stopping the rest of its close leaves the stop loss as it was)
+        if (v != null && cur.some((x) => +x.filled_sz > 0 && x.leg_pct == null)) bad(`That ${TPSL_NAME[k]} has already triggered and is closing the position.`, 409);
         if (cur.length) {
           const pk = await t.all("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.id = ANY($1::bigint[]) AND c.status='open' AND c.parent_id=p.id AND c.reduce_only AND c.sz IS NULL AND c.filled_sz = 0 AND c.side <> p.side AND p.status='open' AND NOT p.reduce_only RETURNING c.id, c.type, c.trigger_px, c.parent_id", [cur.map((x) => x.id)]);
           parked.push(...pk.map((x) => ({ id: x.id, type: x.type, trig: +x.trigger_px, entry: x.parent_id }))); open -= pk.length;
@@ -1015,6 +1026,12 @@ function create(o) {
         // waiting on its entry order: against the entry's limit price, as when it was placed; on a position: against the mark
         const parent = r.status === 'waiting' && r.parent_id ? await t.one('SELECT px FROM trade_orders WHERE id=$1', [r.parent_id]) : null;
         if (parent && +parent.px > 0) tpslSide(r.type, trig, isLong, +parent.px, 'the entry price'); else { if (!(+q.mark > 0)) bad('There is no live price for this market right now. Try again in a moment.', 409); tpslSide(r.type, trig, isLong, +q.mark, 'the mark price'); }
+        // a take profit level stays in order with its live siblings (TP1 nearest), as when they were placed
+        if (r.leg_pct != null && r.parent_id) {
+          const sib = await t.all("SELECT leg_no, trigger_px FROM trade_orders WHERE parent_id=$1 AND leg_pct IS NOT NULL AND id <> $2 AND status IN ('open','waiting')", [r.parent_id, r.id]);
+          const far = (x, y) => (isLong ? x > y : x < y);
+          if (sib.some((x) => (x.leg_no < r.leg_no && !far(trig, +x.trigger_px)) || (x.leg_no > r.leg_no && !far(+x.trigger_px, trig)))) bad('Take profit levels must go from the nearest to the farthest (TP1 nearest).');
+        }
         const u = await t.one('UPDATE trade_orders SET trigger_px=$2, updated_at=now() WHERE id=$1 RETURNING *', [r.id, trig]);
         await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: r.type, trigger: [+r.trigger_px, trig] });
         return { order: orderOut(u) };
@@ -1057,6 +1074,8 @@ function create(o) {
         }
       }
       const u = await t.one("UPDATE trade_orders SET px=$2, sz=$3, status=$4, reason=$5, updated_at=now() WHERE id=$1 RETURNING *", [r.id, px, sz, rest > 0 ? 'open' : 'filled', rest > 0 ? r.reason : 'Size lowered to the part already filled']);
+      // ended at its filled size: a take profit level still waiting with nothing to close goes too
+      if (rest <= 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Too small to close any of the position', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL AND sz = 0", [r.id]);
       // an order ended at its filled size: its TP / SL are already live on the position (fill() opened them with the first fill)
       await auditIn(t, a, 'trade.order.modify', { order: r.id, market: r.market, type: 'limit', px: [+r.px, px], sz: [+r.sz, sz] });
       return { order: orderOut(u) };
