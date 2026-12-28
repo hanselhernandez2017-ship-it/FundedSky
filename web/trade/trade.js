@@ -261,9 +261,13 @@
   function payLocked() { return !!(S.acct && S.acct.acct && S.acct.acct.payLock && acctStatus() === 'active'); }
   function shownStatus(st, lock) { return st === 'active' && lock ? 'paylock' : st; }
   function canTrade() { return !S.acct || S.acct.acct.canTrade !== false; }
+  // the trader's own lock (Risk Settings, Lock Me Out included)
+  function ownLock() { var p = S.acct && S.acct.acct.personal; return p && p.locked && p.lock || null; }
+  // why an order on this side is refused under that lock or Close Only ('' when it is not): only a side that makes the position smaller passes
+  function sideWhy(side) { if (!S.me || !canTrade() || mst(S.m) === 'halted') return ''; var L = ownLock(); if (!L && mst(S.m) !== 'close_only') return ''; var p = posIn(S.m); if (p && (p.sz > 0) !== (side === 'buy')) return ''; return L ? L.msg : 'Close Only: you can reduce or close positions in this market.'; }
   // phone: the buttons are off while the account cannot trade; the reason (a payout review, a pause, a breach) is shown above them
-  function mbarSync() { var mb = $('#mbar'); if (!mb) return; var off = !!S.me && (!canTrade() || mst(S.m) === 'halted'); $$('button', mb).forEach(function (b) { b.disabled = off; });
-    var r = $('#mbr'); if (!r) return; var why = S.me && S.acct && !canTrade() ? S.acct.acct.reason || '' : ''; r.hidden = !why; r.textContent = why; }
+  function mbarSync() { var mb = $('#mbar'); if (!mb) return; var off = !!S.me && (!canTrade() || mst(S.m) === 'halted'); $$('button', mb).forEach(function (b) { var w = sideWhy(b.dataset.open); b.disabled = off || !!w; b.title = w; });
+    var r = $('#mbr'); if (!r) return; var why = S.me && S.acct && !canTrade() ? S.acct.acct.reason || '' : ownLock() && (sideWhy('buy') || sideWhy('sell')) || ''; r.hidden = !why; r.textContent = why; }
   function canClose() { return canTrade() || acctStatus() === 'paused' || payLocked(); }
   // market status: the board (Halt All, per-market close_only / halted) from the markets list, boot, the stream and the account
   function mst(id) { return S.haltAll ? 'halted' : S.mst[id] || 'open'; }
@@ -328,11 +332,11 @@
     return m; }
   function renderTicket() {
     var t = S.tk; var m = ins(); var el = $('#tick'); if (!m) return;
-    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && (acctStatus() === 'paused' || (payLocked() && !!posIn(S.m))); var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; if (roOnly || co) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
+    var signed = !!S.me; var off = signed && !canTrade(); var roOnly = off && (acctStatus() === 'paused' || (payLocked() && !!posIn(S.m))); var tst = signed ? mst(S.m) : 'open'; var hal = tst === 'halted'; var co = tst === 'close_only'; var dis = (off && !roOnly) || hal; var lk = signed && !off && !!ownLock(); var no = sideWhy(t.side); if (roOnly || co || lk) { if (!t.roF) { t.roF = 1; t.roPrev = t.ro; } t.ro = true; } else if (t.roF) { t.roF = 0; t.ro = !!t.roPrev; } var buy = t.side === 'buy'; var unit = t.unit === 'usd' ? 'USD' : esc(m.sym);
     el.innerHTML = '<span class="grab" aria-hidden="true"></span><div class="sheet-h"><h2>' + (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.label) + '</h2><button class="ibtn" type="button" data-sheet-close aria-label="Close Order Ticket">' + ICON.close + '</button></div>'
       + (S.haltAll ? '<p class="mbn no" role="status">Trading Is Halted on All Markets. You can cancel orders only.</p>' : hal ? '<p class="mbn no" role="status">Trading Halted: you can cancel orders only.</p>' : co ? '<p class="mbn co" role="status">Close Only: you can reduce or close positions in this market.</p>' : '')
       + '<div class="seg" role="radiogroup" aria-label="Order type"><button type="button" role="radio" data-type="market" aria-checked="' + (t.type === 'market') + '">Market</button><button type="button" role="radio" data-type="limit" aria-checked="' + (t.type === 'limit') + '">Limit</button></div>'
-      + '<div class="seg side" role="radiogroup" aria-label="Side"><button type="button" role="radio" class="b" data-side="buy" aria-checked="' + buy + '">Buy / Long</button><button type="button" role="radio" class="s" data-side="sell" aria-checked="' + !buy + '">Sell / Short</button></div>'
+      + '<div class="seg side" role="radiogroup" aria-label="Side"><button type="button" role="radio" class="b" data-side="buy" aria-checked="' + buy + '"' + offAttr(sideWhy('buy')) + '>Buy / Long</button><button type="button" role="radio" class="s" data-side="sell" aria-checked="' + !buy + '"' + offAttr(sideWhy('sell')) + '>Sell / Short</button></div>'
       + '<div class="trow"><span>Margin · Leverage</span><button type="button" class="levb" id="levb"' + (off || hal ? ' disabled' : '') + ' aria-haspopup="dialog" aria-expanded="false" aria-label="Leverage ' + lev() + ' times, cross margin. Change leverage">Cross · ' + lev() + '×</button></div>'
       + thinNote()
       + '<div class="trow"><span>Available to Trade</span><b class="num" id="tk-avail">—</b></div><div class="trow"><span>Current Position</span><b class="num" id="tk-pos">—</b></div>'
@@ -340,19 +344,20 @@
       + '<div class="fld"><label for="tk-sz">Amount (' + unit + ')</label><div class="inp"><input id="tk-sz" inputmode="decimal" autocomplete="off" placeholder="0" value="' + esc(t.sz) + '"><button type="button" class="u" id="tk-unit" aria-label="Switch amount to ' + (t.unit === 'usd' ? esc(m.sym) : 'USD') + '">' + unit + '</button></div></div>'
       + '<input type="range" id="tk-rng" min="0" max="100" step="1" value="0" aria-label="Amount as a percentage of the maximum size"' + (signed && !dis ? '' : ' disabled') + '>'
       + '<div class="pcts" role="group" aria-label="Amount presets">' + [25, 50, 75, 100].map(function (p) { return '<button type="button" data-pct="' + p + '"' + (signed && !dis ? '' : ' disabled') + '>' + (p === 100 ? 'Max' : p + '%') + '</button>'; }).join('') + '</div>'
-      + '<label class="chk"><input type="checkbox" id="tk-ro"' + (t.ro ? ' checked' : '') + (roOnly || co ? ' disabled' : '') + '> Reduce Only</label>'
+      + '<label class="chk"><input type="checkbox" id="tk-ro"' + (t.ro ? ' checked' : '') + (roOnly || co || lk ? ' disabled' : '') + '> Reduce Only</label>'
       + '<label class="chk"><input type="checkbox" id="tk-tpsl"' + (t.tpsl ? ' checked' : '') + (t.ro ? ' disabled' : '') + '> Take Profit / Stop Loss</label>'
       + (t.tpsl && !t.ro ? '<div class="tpsl"><div class="fld"><label for="tk-tp">Take Profit</label><div class="inp"><input id="tk-tp" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.tp) + '"></div></div><div class="fld"><label for="tk-sl">Stop Loss</label><div class="inp"><input id="tk-sl" inputmode="decimal" autocomplete="off" placeholder="Price" value="' + esc(t.sl) + '"></div></div></div>' : '')
       + (off ? '<p class="note" role="status">' + esc(S.acct.acct.reason || 'This account cannot trade right now.') + '</p>' : '')
       + (signed && !off && S.acct && S.acct.acct.personal && S.acct.acct.personal.locked && S.acct.acct.personal.lock ? '<p class="note" role="status">' + esc(S.acct.acct.personal.lock.msg) + '</p>' : '')
       + '<div class="err" id="tk-err" role="alert">' + esc(t.err) + '</div>'
-      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : '') + '>' + (hal ? 'Trading Halted' : off && !roOnly ? (payLocked() ? 'Trading Paused for Payout Review' : 'Trading Unavailable') : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
+      + (signed ? '<button type="button" class="sub-btn ' + (buy ? 'b' : 's') + '" id="tk-go"' + (t.busy || dis ? ' disabled' : offAttr(no)) + '>' + (hal ? 'Trading Halted' : off && !roOnly ? (payLocked() ? 'Trading Paused for Payout Review' : 'Trading Unavailable') : no ? (lk ? 'New Trades Locked' : 'Close Only') : t.busy ? 'Placing Order…' : (buy ? 'Buy / Long ' : 'Sell / Short ') + esc(m.sym)) + '</button>'
         : '<div class="signed-out"><p>Watch any market now. Sign in to trade it with a free $50,000 Practice account.</p><a class="btn pri" style="height:48px" href="' + esc(S.links.login || '/login') + '">Sign In to Trade</a><a class="btn" href="' + esc(S.links.checkout || '/') + '">Get an Account</a>' + (S.v2 ? '<a class="btn sm" href="?v=2">Try The New Platform</a>' : '') + '</div>')
       + '<div class="summ"><div class="trow"><span>Order Value</span><b class="num" id="s-val">—</b></div><div class="trow"><span>Margin Required</span><b class="num" id="s-mrg">—</b></div><div class="trow"><span>Max Size</span><b class="num" id="s-max">—</b></div><div class="trow"><span>Max Leverage</span><b class="num" id="s-mlev">—</b></div>' + (limNow() && limNow().oiCap != null ? '<div class="trow"><span>Position Limit</span><b class="num" id="s-plim">—</b></div>' : '') + '<div class="trow"><span>Est. Slippage</span><b class="num" id="s-slip">—</b></div><div class="trow"><span>Est. Fee</span><b class="num" id="s-fee">—</b></div></div>'
       + '<div id="tk-acard">' + acard() + '</div>'
       + '<div class="foot">Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book: orders that take liquidity fill on the book about ' + ((limNow() && limNow().execDelayMs) || 300) / 1000 + ' s after you place them, and size you took in the last few seconds is not offered to you again. Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).</div>';
-    ticketEst();
+    ticketEst(); mbarSync();
   }
+  function offAttr(why) { return why ? ' disabled title="' + esc(why) + '"' : ''; }
   function thinNote() { var l = limNow(); if (!l || !l.thin) return ''; return '<p class="note" role="note" id="tk-thin">Thin market: leverage up to ' + l.thinMaxLev + '×' + (l.thinOiPct != null ? ' and a position limit of ' + l.thinOiPct + '% of open interest' : '') + '.</p>'; }
   // The account card (balance, margin, rules) inside the ticket, redrawn on its own while focus is in the ticket (the ticket itself is
   // not redrawn then, so a typed size is kept): after a reset, a close, a breach or a pass it shows the server's figures. Focus on its
@@ -384,6 +389,7 @@
   function setPct(p) { var mx = maxSize(); var m = ins(); if (!(mx > 0) || !m) return; var f = Math.pow(10, m.szDec); var c = Math.floor(mx * p / 100 * f) / f; S.tk.sz = c > 0 ? (S.tk.unit === 'usd' ? (c * refPx()).toFixed(2) : String(c)) : ''; S.tk.cid = null; var i = $('#tk-sz'); if (i) i.value = S.tk.sz; var r = $('#tk-rng'); if (r) r.value = p; ticketEst(); }
   function submit() {
     var t = S.tk; var m = ins(); if (t.busy || !m) return;
+    if (sideWhy(t.side)) return showErr(sideWhy(t.side));
     var sz = sizeCoin(); if (!(sz > 0)) return showErr('Enter an amount.');
     if (t.type === 'limit' && !(+t.px > 0)) return showErr('Enter a limit price.');
     var body = { cid: t.cid || (t.cid = cid()), market: S.m, side: t.side, type: t.type, sz: +sz.toFixed(m.szDec), reduceOnly: t.ro };

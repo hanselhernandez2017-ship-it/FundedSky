@@ -188,14 +188,14 @@ export function createOverlay(o) {
         const el = document.createElement('div');
         el.className = 'ch-ol';
         el.dataset.k = d.key;
-        el.innerHTML = '<div class="ch-ol-strip"></div><div class="ch-ol-lab" tabindex="-1"></div>';
+        el.innerHTML = '<div class="ch-ol-strip"></div><i class="ch-ol-tie" aria-hidden="true" hidden></i><div class="ch-ol-lab" tabindex="-1"></div>';
         layer.appendChild(el);
         const tag = document.createElement('div');
         tag.className = 'ch-tag';
         tag.hidden = true;
         layer.appendChild(tag);
         if (d.kind === 'alert') { el.classList.add('alert'); tag.classList.add('alert'); }
-        L = { el, tag, lab: el.querySelector('.ch-ol-lab'), strip: el.querySelector('.ch-ol-strip'), pl: null, html: '', y: null, w: 0, d };
+        L = { el, tag, tie: el.querySelector('.ch-ol-tie'), lab: el.querySelector('.ch-ol-lab'), strip: el.querySelector('.ch-ol-strip'), pl: null, html: '', y: null, w: 0, d };
         lines.set(d.key, L);
       }
       L.d = d;
@@ -347,10 +347,21 @@ export function createOverlay(o) {
       placedAt.push({ want: v.y, y: s.y });
       labRects.push({ x0: s.x, x1: s.x + w, y0: s.y - 10, y1: s.y + 10 });
       L.y = v.y + ':' + s.y + ':' + s.x + ':' + pw;
-      L.el.style.transform = 'translate3d(0,' + v.y + 'px,0)';
+      L.el.style.top = v.y + 'px';
+      tieLayout(L.tie, s.x, s.y - v.y);
       L.lab.style.transform = 'translate3d(' + s.x + 'px,' + (s.y - v.y) + 'px,0)';
       L.el.style.width = pw + 'px';
     }
+  }
+
+  function tieLayout(tie, x, dy) {
+    tie.hidden = Math.abs(dy) <= 6;
+    if (tie.hidden) return;
+    tie.classList.toggle('down', dy > 0);
+    tie.classList.toggle('up', dy < 0);
+    tie.style.left = (x - 6) + 'px';
+    tie.style.top = Math.min(0, dy) + 'px';
+    tie.style.height = Math.abs(dy) + 'px';
   }
 
   /* ---------- trades on the chart: time to x, P&L band, closed-trade connectors, liquidation edge pill ---------- */

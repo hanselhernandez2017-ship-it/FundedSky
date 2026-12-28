@@ -15,7 +15,7 @@ import { hasRisk, openRiskSettings } from './risk.js';
 const PILL = ['pill', 'land', 'landscape'];
 const NAMES = { daily: ['Daily Loss Left', 'Daily Left'], max: ['Max Loss Left', 'Max Left'], target: ['Profit Target', 'Target'],
   /* the trader's own Risk Settings (desktop strip only) */
-  plock: ['Risk Settings Lock', 'Locked'], ploss: ['My Loss Limit Left', 'My Loss Left'], pprofit: ['To My Profit Lock', 'To Lock'], ptrades: ['Trades Today', 'Trades'] };
+  plock: ['Trading', 'Trading'], ploss: ['My Loss Limit Left', 'My Loss Left'], pprofit: ['To My Profit Lock', 'To Lock'], ptrades: ['Trades Today', 'Trades'] };
 /* the Risk Settings items to show: a lock first, then each control that is on */
 function pkeys(a) {
   const p = a.personal;
