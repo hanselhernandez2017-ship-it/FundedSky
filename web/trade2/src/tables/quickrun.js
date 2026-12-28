@@ -80,8 +80,8 @@ export function reverse(ctx, accountId, pos, getEnv) {
     let r;
     try {
       r = await ctx.engine.placeOrder(req);
-      /* the server answered (filled or refused): the next Reverse is a new order */
-      lost.delete(key);
+      /* the server answered (filled or refused): the next Reverse is a new order; not confirmed yet (pending): a retry resends the same id */
+      if (r && r.pending) lost.set(key, { cid: req.clientId, at: Date.now() }); else lost.delete(key);
     } catch (e) {
       console.warn(e);
       lost.set(key, { cid: req.clientId, at: Date.now() });

@@ -7,6 +7,7 @@ import { esc, on, h, trapFocus, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, size, usd, tone, TYPE_LABEL, pairName } from '../core/format.js';
 import { editFields } from './rows.js';
+import { pendingToast } from '../ticket/confirm.js';
 
 const UNIT_KEY = 'fs.t2.tbTpUnit';
 const MINUS = /\u2212/g;
@@ -33,6 +34,8 @@ export function report(ctx, r) {
     ctx.toast({ title: 'Order Rejected', body: msg, tone: 'no' });
     return false;
   }
+  /* not confirmed by the trading engine yet: no success message (the caller stops here) */
+  if (r && r.pending) { pendingToast(ctx); return false; }
   return true;
 }
 
@@ -301,7 +304,8 @@ export function closeLimitForm(ctx, accountId, pos) {
       const r = await send(ctx, () => ctx.engine.closePosition({ accountId, market: pos.market, size: s, type: 'limit', price: px }));
       busy = false;
       if (!r.ok) { serverMsg = r.message; check(); return; }
-      if (!r.fills || !r.fills.length) ctx.toast({ title: 'Close Order Placed', body: (long ? 'Sell ' : 'Buy ') + size(s, m) + ' ' + m.base + ' @ ' + price(px, m) + ' · Reduce Only', tone: 'ok' });
+      if (r.pending) pendingToast(ctx);
+      else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Close Order Placed', body: (long ? 'Sell ' : 'Buy ') + size(s, m) + ' ' + m.base + ' @ ' + price(px, m) + ' · Reduce Only', tone: 'ok' });
       close();
     });
     return () => offs.forEach((f) => f());

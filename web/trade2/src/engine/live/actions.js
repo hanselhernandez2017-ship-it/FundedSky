@@ -347,7 +347,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (req.sl != null) body.sl = req.sl;
     const r = await act(sid, '/api/trade/order', body);
     if (r.ok === false) return r;
-    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup };
+    /* pending: the engine has not confirmed it (it may still run, or never): read the account again as the answer may come in */
+    if (r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
+    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup, pending: !!r.pending };
   }
 
   async function setPositionTpSl({ accountId, market, tp, sl } = {}) {
@@ -400,7 +402,8 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     const whole = size == null || +size >= Math.abs(+p.sz) - 1e-12;
     if (whole && type === 'market') {
       const r = await act(sid, '/api/trade/close', { market, cid: newCid('close') });
-      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r) };
+      if (r.ok !== false && r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
+      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), pending: !!r.pending };
     }
     /* a partial close or a limit close: a reduce-only order (the server caps it at the position) */
     return placeOrder({ accountId, market, side: +p.sz > 0 ? 'sell' : 'buy', type, size: whole ? Math.abs(+p.sz) : +size, price, reduceOnly: true, clientId: newCid('close') });

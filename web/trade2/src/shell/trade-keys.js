@@ -9,7 +9,7 @@
 import { esc } from '../core/dom.js';
 import { size as fmtSize, price as fmtPrice, usd, pairName } from '../core/format.js';
 import { landState } from './land.js';
-import { confirmOrder, oneClickOn, ticketPreset } from '../ticket/confirm.js';
+import { confirmOrder, oneClickOn, ticketPreset, pendingToast } from '../ticket/confirm.js';
 
 export const hotRows = (list) => list.map(([k, v]) => '<div class="t2-hk"><span>' + k + '</span><b class="num">' + v + '</b></div>').join('');
 
@@ -25,6 +25,7 @@ export function initTradeKeys(ctx) {
       try {
         const r = await send();
         if (r && !r.ok) say('Order Rejected', r.message, 'no');
+        else if (r && r.pending) pendingToast(ctx);
         else if (r && r.results) r.results.filter((x) => x && !x.ok).forEach((x) => say('Order Rejected', x.message, 'no'));
       } catch (e) {
         say('No Connection', 'Check your positions and open orders before trying again.', 'no');

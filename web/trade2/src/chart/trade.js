@@ -6,7 +6,7 @@
 
 import { esc } from '../core/dom.js';
 import { landState } from '../shell/land.js';
-import { confirmOrder } from '../ticket/confirm.js';
+import { confirmOrder, pendingToast } from '../ticket/confirm.js';
 import { estLiq } from '../ticket/math.js';
 
 const inflight = new Set();
@@ -71,7 +71,8 @@ export async function sendChartOrder(ctx, req, m) {
     return r || { ok: false };
   }
   const o = r.order;
-  if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
+  if (r.pending) pendingToast(ctx, what);
+  else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
   else if (o.status === 'partially-filled' && o.reason) ctx.toast({ title: 'Partly Filled', body: 'Filled ' + ctx.fmt.size(o.filled, m) + ' / ' + ctx.fmt.size(o.size, m) + '. ' + o.reason, tone: 'wa' });
   else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + ctx.fmt.price(o.price, m) : '') + (o.triggerPrice ? ' \u00b7 Trigger ' + ctx.fmt.price(o.triggerPrice, m) : '') + ' \u00b7 ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });
   return r;

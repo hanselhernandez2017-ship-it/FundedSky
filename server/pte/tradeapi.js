@@ -93,12 +93,21 @@ function defaults() {
     db: () => require('../db'),
     api: () => require('../trade/api'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
+    notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
+    syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000,
     settleMs: 800, pollMs: 120, sleep: (ms) => new Promise((r) => setTimeout(r, ms))
   };
 }
 
+// 'touch' (trade_accounts.id): an order, a cancel, a TP / SL change or a fill on that account; its open streams read it again at
+// once and switch to the fast rate (stream() below)
+const bus = new (require('events'))(); bus.setMaxListeners(0);
+
 function create(deps) {
   const o = Object.assign(defaults(), deps || {});
+  const touch = (id) => { try { bus.emit('touch', id); } catch (e) { /* a listener failed */ } };
+  // a route that can change orders or positions: its streams are told afterwards, also when it was refused or uncertain
+  const touching = (fn) => async (a, ...rest) => { try { return await fn(a, ...rest); } finally { if (a && a.id) touch(a.id); } };
   const C = () => o.client(); const M = () => o.market(); const E = () => o.eng(); const DB = () => o.db(); const A = () => o.api();
 
   const handles = (a) => !!a && a.engine === 'pte';
@@ -216,6 +225,8 @@ function create(deps) {
     const have = openIdsOf(open);
     const out = [];
     for (const x of open) {
+      // a TP / SL leg we asked the engine to cancel (replaced by a new OCO) is gone in a moment: not shown as a second pair
+      if (isCancelling(String(x.clientOrderId || ''))) continue;
       const r = orderOut(a, x, have); out.push(r);
       if (r.type === 'tp' || r.type === 'sl' || r.reduceOnly) continue;
       for (const [k, f] of [['tp', 'bracketTakeProfit'], ['sl', 'bracketStopLoss']]) {
@@ -229,13 +240,18 @@ function create(deps) {
     const pos = (Array.isArray(acc.positions) ? acc.positions : []).filter((p) => num(p.qty)).map((p) => posOut(a, p, ctrlStatus));
     const balance = num(acc.balance) || 0; const upnl = num(acc.unrealizedPnl) != null ? num(acc.unrealizedPnl) : pos.reduce((s, p) => s + p.upnl, 0);
     const equity = num(acc.equity) != null ? num(acc.equity) : balance + upnl;
-    let used = 0, maint = 0, ntl = 0, reserved = 0;
-    for (const p of pos) { used += p.margin; maint += p.maint; ntl += p.notional; }
+    let reserved = 0;
     for (const x of open) {
       if (x.type !== 'LIMIT' || x.reduceOnly) continue;
       const ins = M().instrument(oursOf(x.instrumentId)); const lev = (ins && capOf(a, ins)) || 1;
       reserved += Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)) * (num(x.limitPrice) || 0) / lev;
     }
+    return totals(balance, equity, upnl, pos, reserved);
+  }
+  // the account figures from positions (each with mark, margin, maint, notional): used, free, health, liquidation prices
+  function totals(balance, equity, upnl, pos, reserved) {
+    let used = 0, maint = 0, ntl = 0;
+    for (const p of pos) { used += p.margin; maint += p.maint; ntl += p.notional; }
     for (const p of pos) {
       const others = equity - maint; let liq = null;
       if (p.sz > 0) liq = p.mark - others / (p.sz * (1 - p.mmr)); else if (p.sz < 0) liq = p.mark + others / (-p.sz * (1 + p.mmr));
@@ -258,6 +274,24 @@ function create(deps) {
       profitTarget: k.lines.target != null ? { target: tg, line: k.lines.target, left: k.left.target, progress: tg != null && k.left.target != null ? r2(Math.max(0, Math.min(tg, tg - k.left.target))) : null } : null
     };
     return { view, k, dse };
+  }
+
+  // The last state() with each position's mark, P&L and the account and rule figures moved to the current engine mark (the stream
+  // sends it every second between full reads, so Daily Loss Left / Max Loss Left follow the price). null when no mark moved.
+  // Equity keeps the engine's own difference from balance + P&L (funding, fees) and changes only by the P&L move.
+  function remark(row, st) {
+    const ps = st && st.sum && Array.isArray(st.sum.positions) ? st.sum.positions : []; if (!ps.length) return null;
+    let moved = false;
+    const pos = ps.map((p) => {
+      const q = M().quote(p.market) || {}; const mk = num(q.mark);
+      if (!(mk > 0) || q.halted || Math.abs(mk - p.mark) < 1e-12) return Object.assign({}, p);
+      moved = true; const n = Math.abs(p.sz) * mk; const u = p.sz * (mk - p.entry);
+      return Object.assign({}, p, { mark: mk, upnl: r6(u), notional: r6(n), margin: r6(n / p.lev), roe: n ? r6(u / (n / p.lev)) : 0, maint: r6(n * p.mmr) });
+    });
+    if (!moved) return null;
+    const s0 = st.sum; const upnl = pos.reduce((t, p) => t + p.upnl, 0);
+    const s = totals(s0.balance, s0.equity - s0.upnl + upnl, upnl, pos, s0.reserved); const R2 = rulesOut(row, s);
+    return Object.assign({}, st, { sum: s, acct: Object.assign({}, st.acct, { lines: R2.k.lines, left: R2.k.left, rules: R2.view }) });
   }
 
   // GET /api/trade/account (and boot, the stream's acct event): engine.js state() shape
@@ -398,7 +432,14 @@ function create(deps) {
     try { r = await send(a, 'POST', '/orders', body); } catch (e) {
       if (e instanceof C().HttpError && (e.code === 'DUPLICATE_CLIENT_ORDER_ID' || e.uncertain)) {
         const x = await findOrder(a, cid).catch(() => null);
-        if (x) return { order: orderOut(a, x), fills: [], dup: e.code === 'DUPLICATE_CLIENT_ORDER_ID' };
+        // found: read it to its final state like a normal answer (a market order recovered after a 500 or a drop has usually
+        // filled by now; without settle() it was shown as a resting order)
+        if (x) {
+          const sx = await settle(a, cid, type === 'market' || tif !== 'gtc');
+          const out = orderOut(a, sx.x || x);
+          if (out.filled > 0) await syncTpSl(a, ins.pteId, 'order');
+          return { order: out, fills: sx.fills, dup: e.code === 'DUPLICATE_CLIENT_ORDER_ID' };
+        }
         if (e.uncertain) return uncertain(a, 'order', cid);
       }
       return refusal(e, { label: ins.label });
@@ -412,6 +453,8 @@ function create(deps) {
     const out = orderOut(a, x);
     // an IOC or post-only order the engine cancelled: say why in words (Trade 2 shows status 'cancelled' as Order Cancelled + reason)
     if (tif !== 'gtc' && out.status === 'cancelled') out.reason = NOT_FILLED[tif][out.filled > 0 ? 1 : 0];
+    // a fill changed the position: its TP / SL is resized to the whole position (a resting order that fills later: ingest)
+    if (out.filled > 0) await syncTpSl(a, ins.pteId, 'order');
     return { order: out, fills: sx.fills };
   }
 
@@ -506,11 +549,150 @@ function create(deps) {
     return { order: orderOut(a, y || Object.assign({}, x, body), openIdsOf(L.open)) };
   }
 
+  // ---------- position TP / SL ----------
+  // One TP / SL change at a time per account and market (a save, a resize after a fill, the ingester's resize), in this process.
+  const locks = new Map();
+  function serial(key, fn) {
+    const prev = locks.get(key) || Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(() => {}, () => {});
+    locks.set(key, tail);
+    tail.then(() => { if (locks.get(key) === tail) locks.delete(key); });
+    return run;
+  }
+  // legs we asked the engine to cancel (clientOrderId -> ms): the engine cancels after a short delay, so a look in between must not
+  // count them (it would see the old and the new pair and replace again)
+  const cancelling = new Map();
+  const isCancelling = (cid) => { const t = cancelling.get(cid); if (t && Date.now() - t < o.cancelTtlMs) return true; if (t) cancelling.delete(cid); return false; };
+  // the position's own legs in one market (position OCO legs and filled brackets' legs, on the closing side), newest first
+  function posLegs(open, pteId, posQty) {
+    const openIds = openIdsOf(open); const side = posQty > 0 ? 'SELL' : 'BUY'; const all = { tp: [], sl: [] };
+    for (const x of open) { if (x.instrumentId === pteId && !isCancelling(String(x.clientOrderId)) && isPosLeg(x, openIds) && String(x.side).toUpperCase() === side) all[ids.orderLeg(x.clientOrderId).leg].push(x); }
+    return all;
+  }
+  const trigOf = (x) => (x ? (num(x.stopPrice) != null ? num(x.stopPrice) : num(x.limitPrice)) : null);
+  const remOf = (x) => Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0));
+  // cancel every old leg (all of them are tried; one failure does not stop the rest) -> the clientOrderIds still open
+  async function cancelLegs(a, legs) {
+    const left = [];
+    for (const x of legs) {
+      const id = String(x.clientOrderId);
+      try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); cancelling.set(id, Date.now()); } catch (e) {
+        if (e instanceof C().HttpError && e.code === 'UNKNOWN_ORDER') continue;
+        if (e instanceof C().HttpError && e.code === 'CANCEL_PENDING') { cancelling.set(id, Date.now()); continue; }
+        left.push({ id, leg: (ids.orderLeg(id) || {}).leg || null, trig: trigOf(x), code: (e && e.code) || 'ERROR' });
+      }
+    }
+    return left;
+  }
+  // Tell the trader (bell) and the audit log. One bell per account, market and problem every warnEveryMs.
+  const warned = new Map();
+  async function warn(a, kind, ins, meta, title, body) {
+    await o.audit(null, 'trade.pte.tpsl_' + kind, 'T' + a.id, Object.assign({ market: ins.id, ext: a.ext_id }, meta));
+    const key = a.id + ':' + ins.id + ':' + kind; const t = warned.get(key);
+    if (t && Date.now() - t < o.warnEveryMs) return;
+    warned.set(key, Date.now());
+    await o.notify(a.user_id, title, body);
+  }
+  const LEFT_TITLE = 'Old Take Profit / Stop Loss Still Open';
+  const leftBody = (ins, left) => `We could not cancel ${left.length === 1 ? 'an old order' : left.length + ' old orders'} on your ${ins.label} position (${left.map((l) => (l.leg === 'tp' ? 'take profit' : 'stop loss') + (l.trig != null ? ' at ' + l.trig : '')).join(', ')}). It can still fill. Open FundedSky Trade and set the position's take profit and stop loss again, or close the position.`;
+  // wait up to syncWaitMs for an OCO's legs to show as open (after an uncertain or 202 answer)
+  async function ocoSeen(a, cid) {
+    const t0 = Date.now();
+    for (;;) {
+      const L = await live(a).catch(() => null);
+      if (L && L.open.some((x) => x.clientOrderId === cid + ':sl' || x.clientOrderId === cid + ':tp')) return true;
+      if (Date.now() - t0 >= o.syncWaitMs) return false;
+      await o.sleep(o.pollMs);
+    }
+  }
+  // place one OCO for qty at the given prices; true when it is on the engine, false when that cannot be confirmed; throws a refusal
+  async function placeOco(a, ins, qty, slPx, tpPx) {
+    const cid = POS + require('crypto').randomBytes(9).toString('hex');
+    const body = { clientOrderId: cid, instrumentId: ins.pteId, qty };
+    if (slPx != null) body.stopLossPrice = slPx;
+    if (tpPx != null) body.takeProfitPrice = tpPx;
+    let r;
+    try { r = await send(a, 'POST', '/orders/oco', body); } catch (e) { if (e instanceof C().HttpError && e.uncertain) return ocoSeen(a, cid); throw e; }
+    if (r && r.pending) return ocoSeen(a, cid);
+    return true;
+  }
+
+  // Position TP / SL follows the position's size. The engine sizes a position OCO when it is placed and a bracket's legs by the
+  // entry's own fills; an add (a market order, a resting limit filling later) left them at the old size while the screen showed them
+  // for the whole position. After every fill that changes a position (placeOrder, and the ingester for fills that come later) the
+  // legs are checked: when a kind covers less than the position, or one pair covers more, one OCO for the whole position is placed at
+  // the prices the screen shows (the newest leg of each kind), then every old leg is cancelled (new first: never a moment without
+  // the stop). Idempotent: legs that already match change nothing. Several legs that together cover more (two brackets at different
+  // prices, then a partial close) are left as they are: the engine fills a reduce-only leg at most the position.
+  // A failure is never silent: bell + audit 'trade.pte.tpsl_resize_failed' (or 'trade.pte.tpsl_left' for an old leg still open).
+  // Never throws. -> { changed, skip?, failed?, left? }
+  function syncTpSl(a, pteId, why) {
+    return serial(a.id + ':' + pteId, async () => {
+      let ins = null;
+      try {
+        if (!handles(a) || !a.ext_id || !ids.valid(a.ext_id)) return { changed: false, skip: 'setup' };
+        try { await M().ready(); } catch (e) { /* the instrument may still be known */ }
+        const market = oursOf(pteId); ins = M().has(market) ? M().instrument(market) : null;
+        if (!ins) return { changed: false, skip: 'market' };
+        const L = await live(a);
+        const eff = effective(a, L.acc);
+        if (eff.halt || ['breached', 'passed', 'closed'].includes(eff.status)) return { changed: false, skip: 'account' };
+        const p = (Array.isArray(L.acc.positions) ? L.acc.positions : []).find((x) => x.instrumentId === pteId && num(x.qty));
+        if (!p) return { changed: false, skip: 'flat' };
+        const pq = num(p.qty); const qty = onGrid(Math.abs(pq), ins.step, 'down'); const tol = (num(ins.step) || 1e-9) / 2;
+        const all = posLegs(L.open, pteId, pq);
+        if (!all.tp.length && !all.sl.length) return { changed: false, skip: 'none' };
+        const cov = (k) => all[k].reduce((s0, x) => s0 + remOf(x), 0);
+        const short = ['tp', 'sl'].filter((k) => all[k].length && cov(k) < +qty - tol);
+        const over = ['tp', 'sl'].filter((k) => all[k].length === 1 && cov(k) > +qty + tol);
+        if (!short.length && !over.length) return { changed: false };
+        if (!(+qty > 0)) return { changed: false, skip: 'size' };
+        const raw = (x) => (x ? (num(x.stopPrice) != null ? String(x.stopPrice) : String(x.limitPrice)) : null);
+        const slPx = raw(all.sl[0]); const tpPx = raw(all.tp[0]);
+        const before = { qty: Math.abs(pq), tp: all.tp.map(remOf), sl: all.sl.map(remOf) };
+        let placed;
+        try { placed = await placeOco(a, ins, qty, slPx, tpPx); } catch (e) {
+          if (!(e instanceof C().HttpError)) throw e;
+          await warn(a, 'resize_failed', ins, { why, code: e.code || null, before }, 'Take Profit / Stop Loss Not Resized',
+            `Your ${ins.label} position changed size, but we could not resize its take profit and stop loss to cover all of it. ${e.message} They still cover only part of the position. Open FundedSky Trade and set them again on the position.`);
+          return { changed: false, failed: e.code || 'ERROR' };
+        }
+        if (!placed) {
+          await warn(a, 'resize_failed', ins, { why, code: 'UNCONFIRMED', before }, 'Take Profit / Stop Loss Not Resized',
+            `Your ${ins.label} position changed size, but the trading engine did not confirm the resized take profit and stop loss. Open FundedSky Trade, check Open Orders and set them again on the position if needed.`);
+          return { changed: false, failed: 'UNCONFIRMED' };
+        }
+        const left = await cancelLegs(a, all.tp.concat(all.sl));
+        await o.audit(null, 'trade.pte.tpsl_resize', 'T' + a.id, { market: ins.id, ext: a.ext_id, why, before, qty: +qty, left: left.length ? left : undefined });
+        if (left.length) await warn(a, 'left', ins, { why, left }, LEFT_TITLE, leftBody(ins, left));
+        return { changed: true, left };
+      } catch (e) {
+        console.error('[pte] tpsl resize', a && a.id, pteId, e && e.message);
+        if (ins) await warn(a, 'resize_failed', ins, { why, code: (e && e.code) || 'ERROR' }, 'Take Profit / Stop Loss Not Resized',
+          `Your ${ins.label} position changed size, but we could not check that its take profit and stop loss still cover all of it. Open FundedSky Trade and check them on the position.`).catch(() => {});
+        return { changed: false, failed: (e && e.code) || 'ERROR' };
+      }
+    });
+  }
+  // after the ingester applied fills (a resting order that filled later, a liquidation's fills...): one check per market touched
+  async function afterFills(row, pteIds) {
+    if (!handles(row)) return [];
+    const out = [];
+    for (const id of new Set(pteIds || [])) out.push(await syncTpSl(row, String(id), 'fill'));
+    if (out.some((r) => r && r.changed)) touch(row.id);
+    return out;
+  }
+
   // POST /api/trade/tpsl { market, tp?, sl? }: the position's own TP / SL (missing keeps, null removes). One engine OCO covers the
   // whole position: prices change in place (PATCH); a new leg, a removed leg or a different position size places a new OCO first
-  // and then cancels the old legs, so the position is never left without the stop it had.
+  // and then cancels the old legs, so the position is never left without the stop it had. Every old leg is tried; any that stays
+  // open is reported (answer `left`, bell, audit 'trade.pte.tpsl_left').
   async function setPositionTpSl(a, b0) {
     const b = b0 && typeof b0 === 'object' ? b0 : {}; const ins = await insOf(typeof b.market === 'string' ? b.market : '');
+    return serial(a.id + ':' + ins.pteId, () => setTpSlNow(a, b, ins));
+  }
+  async function setTpSlNow(a, b, ins) {
     const has = (k) => Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined;
     const tp = has('tp') ? priceIn(b.tp, 'take profit price') : undefined; const sl = has('sl') ? priceIn(b.sl, 'stop loss price') : undefined;
     if (tp === undefined && sl === undefined) bad('Enter a take profit or a stop loss price.');
@@ -521,16 +703,15 @@ function create(deps) {
     if ((tp != null || sl != null) && E().statusNow(ins.id) === 'halted') POL.marketGate('halted');
     // the position's legs: position OCO legs and the legs of filled brackets (isPosLeg); more than one of a kind (a bracket and an
     // OCO, or two brackets) are replaced below by one OCO for the whole position, so a save never leaves a second pair behind
-    const openIds = openIdsOf(L.open); const all = { tp: [], sl: [] };
-    for (const x of L.open) { if (x.instrumentId === ins.pteId && isPosLeg(x, openIds)) all[ids.orderLeg(x.clientOrderId).leg].push(x); }
+    const all = posLegs(L.open, ins.pteId, num(p.qty));
     const cur = { tp: all.tp[0] || null, sl: all.sl[0] || null };
-    const trigOf = (x) => (x ? (num(x.stopPrice) != null ? num(x.stopPrice) : num(x.limitPrice)) : null);
     const want = { tp: tp !== undefined ? tp : trigOf(cur.tp), sl: sl !== undefined ? sl : trigOf(cur.sl) };
     const qty = onGrid(Math.abs(num(p.qty)), ins.step, 'down'); const isLong = num(p.qty) > 0;
     const q = M().quote(ins.id) || {}; const ref = num(q.mark) || num(p.markPrice);
     if (ref) tpslSides(isLong, ref, tp != null ? tp : null, sl != null ? sl : null);
-    const sameLegs = all.tp.length <= 1 && all.sl.length <= 1 && ['tp', 'sl'].every((k) => !!cur[k] === (want[k] != null)) && ['tp', 'sl'].every((k) => !cur[k] || Math.abs(num(cur[k].qty) - +qty) < 1e-12);
+    const sameLegs = all.tp.length <= 1 && all.sl.length <= 1 && ['tp', 'sl'].every((k) => !!cur[k] === (want[k] != null)) && ['tp', 'sl'].every((k) => !cur[k] || Math.abs(remOf(cur[k]) - +qty) < 1e-12);
     const legsOld = all.tp.concat(all.sl);
+    let left = [];
     try {
       if (sameLegs) {
         for (const k of ['tp', 'sl']) {
@@ -539,17 +720,15 @@ function create(deps) {
         }
       } else {
         if (want.tp != null || want.sl != null) {
-          const body = { clientOrderId: POS + require('crypto').randomBytes(9).toString('hex'), instrumentId: ins.pteId, qty };
-          if (want.sl != null) body.stopLossPrice = onGrid(want.sl, ins.tick);
-          if (want.tp != null) body.takeProfitPrice = onGrid(want.tp, ins.tick);
-          await send(a, 'POST', '/orders/oco', body);
+          const ok = await placeOco(a, ins, qty, want.sl != null ? onGrid(want.sl, ins.tick) : null, want.tp != null ? onGrid(want.tp, ins.tick) : null);
+          // not confirmed: the old legs stay (never cancel the stop the position has before the new one is known to exist)
+          if (!ok) return uncertain(a, 'tpsl', ins.id);
         }
-        for (const x of legsOld) {
-          try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(x.clientOrderId)); } catch (e) { if (!(e instanceof C().HttpError) || e.code !== 'UNKNOWN_ORDER') throw e; }
-        }
+        left = await cancelLegs(a, legsOld);
       }
     } catch (e) { if (e instanceof C().HttpError && e.uncertain) return uncertain(a, 'tpsl', ins.id); return refusal(e, { label: ins.label }); }
-    return { ok: true, market: ins.id, tp: want.tp, sl: want.sl };
+    if (left.length) await warn(a, 'left', ins, { why: 'save', left }, LEFT_TITLE, leftBody(ins, left));
+    return Object.assign({ ok: true, market: ins.id, tp: want.tp, sl: want.sl }, left.length ? { left: left.map((l) => l.id), warning: leftBody(ins, left) } : {});
   }
 
   // ---------- history ----------
@@ -632,12 +811,28 @@ function create(deps) {
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 3000\n\n');
     const iv = typeof req.query.iv === 'string' && /^(1m|3m|5m|15m|30m|1h|2h|4h|8h|12h|1d|3d|1w|1M)$/.test(req.query.iv) ? req.query.iv : '15m';
-    const D = { q: null, book: null, trades: [], candle: null }; let off = null; let gone = false; let acctBusy = false; let hasLive = false; let lastAcct = 0;
+    const D = { q: null, book: null, trades: [], candle: null }; let off = null; let gone = false; let acctBusy = false; let again = false; let hasLive = false; let lastAcct = 0;
+    // last full state and row (for remark between reads); markets held but not on screen are watched too, so their mark is live
+    let last = null; let lastRow = null; const posWatch = new Map();
     const every = (ms, fn) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); S.timers.push(t); };
-    const pushAcct = async () => {
-      if (acctBusy || gone) return; acctBusy = true;
-      try { const r = await DB().one('SELECT * FROM trade_accounts WHERE id=$1', [row.id]); if (r && handles(r)) { const st = await state(r); hasLive = !!(st.sum.positions.length || st.orders.length); lastAcct = Date.now(); send('acct', st); } } catch (e) { /* next time */ } finally { acctBusy = false; }
+    const watchHeld = (markets) => {
+      const want = new Set(markets.filter((m) => m && m !== S.m && M().has(m)));
+      for (const [m, f] of posWatch) if (!want.has(m)) { f(); posWatch.delete(m); }
+      for (const m of want) if (!posWatch.has(m)) posWatch.set(m, M().watch(m, {}));
     };
+    const pushAcct = async () => {
+      if (gone) return; if (acctBusy) { again = true; return; } acctBusy = true;
+      try {
+        const r = await DB().one('SELECT * FROM trade_accounts WHERE id=$1', [row.id]);
+        if (r && handles(r)) { const st = await state(r); hasLive = !!(st.sum.positions.length || st.orders.length); lastAcct = Date.now(); last = st; lastRow = r; if (!gone) { watchHeld(st.sum.positions.map((p) => p.market)); send('acct', st); } }
+      } catch (e) { /* next time */ } finally { acctBusy = false; }
+      if (again && !gone) { again = false; pushAcct(); }
+    };
+    // an order, a cancel, a TP / SL change or a fill on this account (HTTP route or the ingester): read it now, then every 3 s
+    const onTouch = (id) => { if (id !== row.id || gone) return; hasLive = true; pushAcct(); };
+    bus.on('touch', onTouch);
+    let ing = null; const onApplied = (x) => { if (x && x.acctId === row.id) onTouch(row.id); };
+    try { ing = require('./ingest').events; if (ing) ing.on('applied', onApplied); } catch (e) { ing = null; }
     const onControls = () => { if (off && S.m) M().check(S.m); pushAcct(); };
     let eng = null; try { eng = E(); eng.on('controls', onControls); } catch (e) { eng = null; }
     M().ready().catch(() => {}).then(() => {
@@ -656,16 +851,20 @@ function create(deps) {
       if (D.trades.length) send('trades', D.trades.splice(0));
       if (D.candle) { send('candle', D.candle); D.candle = null; }
     });
-    every(1000, () => send('mids', M().mids()));
+    every(1000, () => {
+      send('mids', M().mids());
+      // between full reads: positions, P&L and the rule figures at the current mark
+      if (last && lastRow && !acctBusy) { try { const st = remark(lastRow, last); if (st) { last = st; send('acct', st); } } catch (e) { /* next read */ } }
+    });
     every(3000, () => { if (hasLive || Date.now() - lastAcct > 15000) pushAcct(); });
     every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });
     every(60000, async () => { if (!S.sess) return; try { const ok = await DB().one('SELECT 1 FROM sessions WHERE token=$1 AND expires_at > now()', [S.sess]); if (!ok) { send('signedout', {}); res.end(); } } catch (e) { /* keep going */ } });
-    return () => { gone = true; if (off) off(); off = null; if (eng) eng.removeListener('controls', onControls); };
+    return () => { gone = true; if (off) off(); off = null; if (eng) eng.removeListener('controls', onControls); bus.removeListener('touch', onTouch); if (ing) ing.removeListener('applied', onApplied); for (const f of posWatch.values()) f(); posWatch.clear(); };
   }
 
   return {
-    CAPS, POS, handles, state: guard(state), listRow, placeOrder: guard(placeOrder), closePosition: guard(closePosition), cancel: guard(cancel), cancelAll: guard(cancelAll), setLeverage: guard(setLeverage),
-    limits: guard(limits), modifyOrder: guard(modifyOrder), setPositionTpSl: guard(setPositionTpSl), history: guard(history), equity: guard(equity),
+    CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
+    limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, remark, events: bus,
     markets, ticker, book, trades, candles, stream, effective
   };
 }

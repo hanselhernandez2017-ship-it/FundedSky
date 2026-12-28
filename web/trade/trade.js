@@ -370,6 +370,8 @@
     send(1).then(function (j) {
       t.busy = false; t.cid = null; t.sz = ''; var o = j.order; var f = j.fills || [];
       var filled = f.reduce(function (s, x) { return s + x.sz; }, 0); var avg = filled ? f.reduce(function (s, x) { return s + x.sz * x.px; }, 0) / filled : null;
+      // pending: the trading engine has not confirmed the order (it may or may not run); never shown as placed, the account is read again
+      if (j.pending) { toast('Waiting for the trading engine: it has not confirmed this order yet, so it may or may not go through. Check Positions and Open Orders in a moment before trying again.', 'no'); renderTicket(); refreshAcct(); [1500, 4000, 10000].forEach(function (ms) { setTimeout(refreshAcct, ms); }); return; }
       toast(filled ? (o.side === 'buy' ? 'Bought ' : 'Sold ') + fsz(filled) + ' ' + m.sym + ' at ' + fpx(avg) + (o.status === 'cancelled' ? '. ' + o.reason : '') : o.status === 'open' ? 'Limit order placed: ' + (o.side === 'buy' ? 'Buy ' : 'Sell ') + fsz(o.sz) + ' ' + m.sym + ' at ' + fpx(o.px) : 'Order ' + o.status, 'ok');
       renderTicket(); refreshAcct();
     }).catch(function (e) { t.busy = false; t.cid = null; showErr(e.status === 401 ? 'Your sign-in ended. Sign in again to trade.' : e.message); });

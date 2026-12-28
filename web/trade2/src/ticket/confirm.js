@@ -34,6 +34,11 @@ const recent = new Map();
 const prefsOf = (ctx) => ctx.store.get().prefs || {};
 const capShare = (p) => (p.oneClickMax > 0 && p.oneClickMax <= 1 ? p.oneClickMax : 1);
 
+/* An order the trading engine took but has not confirmed (server answer pending: a 202 that may still run or not). Never shown as
+   placed; the account is read again a few times (engine/live/actions.js) so Positions and Open Orders catch up on their own. */
+export const PENDING = { title: 'Waiting for the Trading Engine', body: 'The trading engine has not confirmed this order yet, so it may or may not go through. Check Positions and Open Orders in a moment before trying again.' };
+export function pendingToast(ctx, what) { ctx.toast({ title: PENDING.title, body: (what ? what + ': ' : '') + PENDING.body, tone: 'wa' }); }
+
 export function makeClientId(source = 'ticket') {
   return source + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
 }
