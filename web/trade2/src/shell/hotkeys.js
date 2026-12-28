@@ -10,7 +10,7 @@ const LIST = [
   ['close', 'Close This Market\u2019s Position', 'Shift+C', 'order'],
   ['cancel', 'Cancel All Orders On This Market', 'Shift+X', 'order'],
   ['closeall', 'Close All Positions (Always Asks)', 'Shift+Alt+X', 'order'],
-  ['flatten', 'Flatten All: Cancel All Orders And Close All Positions', 'Shift+Alt+A', 'order'],
+  ['flatten', 'Flatten All: Cancel All Orders And Close All Positions (Always Asks)', 'Shift+Alt+A', 'order'],
   ['reverse', 'Reverse This Market\u2019s Position (Always Asks)', '', 'order'],
   ['breakeven', 'Move This Market\u2019s Stop To Break-Even', '', 'order'],
   ['search', 'Search Markets', '/', 'view'],
@@ -67,7 +67,7 @@ export function reserved(binding) {
   return Object.prototype.hasOwnProperty.call(RESERVED, binding) ? RESERVED[binding] : '';
 }
 
-const VALID = /^(Ctrl\+)?(Shift\+)?(Alt\+)?(F[0-9]{1,2}|Home|End|PageUp|PageDown|Insert|Space|[^+\s]|\+)$/;
+export const VALID = /^(Ctrl\+)?(Shift\+)?(Alt\+)?(F[0-9]{1,2}|Home|End|PageUp|PageDown|Insert|Space|[^+\s]|\+)$/;
 const needsModifier = (a, binding) => a.group === 'order' && !/(^|\+)(Shift|Alt)\+/.test(binding);
 /* whether a saved binding may be used at all */
 const usable = (a, b) => b === '' || (typeof b === 'string' && VALID.test(b) && !reserved(b) && !needsModifier(a, b));

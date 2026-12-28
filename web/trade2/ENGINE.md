@@ -221,3 +221,6 @@ The UI checks each one before using it; the mock has none.
 
 `getOrderHistory`, `getFills` and `getFundingHistory` may also be given `since` (ms): the adapter can stop reading older pages
 once it has reached that time (CSV export). An adapter may ignore it.
+
+`getPositions` and `getOpenOrders` may be given `{ fresh: true }` (Flatten All): the answer must come from a read made after the
+call, not from a cache. An adapter without a cache ignores it.

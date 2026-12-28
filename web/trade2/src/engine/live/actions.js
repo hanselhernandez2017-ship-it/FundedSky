@@ -12,7 +12,7 @@
 import { api, get, query } from './http.js';
 import { notify } from '../../core/notify.js';
 import { ERR, refuse } from '../adapter.js';
-import { toId, serverId, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
+import { toId, serverId, ms, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
 
 const LIST_MS = 5000;
 const POLL_MS = 3000;
@@ -128,6 +128,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
   async function stateOf(sid, maxAge = FRESH_MS) {
     const c = full.get(sid);
     if (c && Date.now() - c.at < maxAge) return c.st;
+    return loadState(sid);
+  }
+  /* asked for from now on: a request already on its way may be older, so it is waited for and the state read again */
+  async function freshState(sid) {
+    if (loading.has(sid)) await loading.get(sid).catch(quiet);
     return loadState(sid);
   }
   const payloadOf = (sid) => {
@@ -299,7 +304,7 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
       out.push(...r.rows);
       if (r.rows.length < want) break;
       const last = r.rows[r.rows.length - 1];
-      if (since != null && Date.parse(kind === 'funding' ? last.hour : kind === 'fills' ? last.at : last.upd || last.at) < since) break;
+      if (since != null && ms(kind === 'funding' ? last.hour : kind === 'fills' ? last.at : last.upd || last.at) < since) break;
       before = String(last.id);
     }
     const aid = toId(sid);
@@ -520,15 +525,15 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
       }
       return toAccount(rows.get(sid), full.get(sid).st);
     },
-    async getPositions(id) {
+    async getPositions(id, { fresh = false } = {}) {
       const sid = serverId(id);
       if (!sid || !(await signedIn())) return [];
-      return toBook(await stateOf(sid), toId(sid)).positions;
+      return toBook(await (fresh ? freshState(sid) : stateOf(sid)), toId(sid)).positions;
     },
-    async getOpenOrders(id) {
+    async getOpenOrders(id, { fresh = false } = {}) {
       const sid = serverId(id);
       if (!sid || !(await signedIn())) return [];
-      return toBook(await stateOf(sid), toId(sid)).orders;
+      return toBook(await (fresh ? freshState(sid) : stateOf(sid)), toId(sid)).orders;
     },
     getOrderHistory: (id, { limit = 200, since = null } = {}) => history(id, 'orders', limit, since),
     getFills: (id, { limit = 200, since = null } = {}) => history(id, 'fills', limit, since),

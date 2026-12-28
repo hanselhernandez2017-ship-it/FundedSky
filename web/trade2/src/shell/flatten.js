@@ -1,10 +1,10 @@
 /* Flatten All: cancel every open order and close every position on the account on screen. The ⋯ menu, the positions panel and
-   the hotkey all come here. It asks first unless One-Click is on for this account (ticket/confirm.js oneClickOn, the same rule
-   as other orders that only close). The sending order is in flatten-run.js. */
+   the hotkey all come here. It always asks first, One-Click or not, like Close All. It is an emergency control, so
+   reconnecting prices do not stop it: the server refuses a close it cannot price, and the result says so. The sending order is
+   in flatten-run.js. */
 
 import { esc } from '../core/dom.js';
 import { size as fmtSize, pairName } from '../core/format.js';
-import { oneClickOn } from '../ticket/confirm.js';
 import { landState } from './land.js';
 import { runFlatten } from './flatten-run.js';
 
@@ -16,7 +16,8 @@ const say = (ctx, title, body, tone = '') => ctx.toast({ title, body, tone, key:
 function summary(ctx, r) {
   if (r.stillOpen.length) {
     const list = r.stillOpen.map((x) => pairName(x.market) + (x.message ? ' (' + x.message.replace(/\.$/, '') + ')' : '')).join(', ');
-    say(ctx, 'Flatten All Not Finished', 'Closed ' + r.closed + ' of ' + many(r.positions, 'position') + ' and cancelled ' + many(r.cancelled, 'order') + '. Still open: ' + list + '.' + (r.kept ? ' Take Profit and Stop Loss on open positions were kept.' : '') + ' Check Positions and Open Orders.', 'no');
+    const why = !r.stillOpen.some((x) => x.message) && r.errors[0] ? ' ' + r.errors[0] : '';
+    say(ctx, 'Flatten All Not Finished', 'Closed ' + r.closed + ' of ' + many(r.positions, 'position') + ' and cancelled ' + many(r.cancelled, 'order') + '. Still open: ' + list + '.' + why + (r.kept ? ' Stop and exit orders on open positions were kept.' : '') + ' Check Positions and Open Orders.', 'no');
   } else if (r.pending.length) {
     say(ctx, 'Flatten All Not Confirmed', 'The trading engine has not confirmed closing ' + r.pending.map(pairName).join(', ') + ' yet. Check Positions and Open Orders before trying again.', 'wa');
   } else if (r.ordersLeft) {
@@ -56,10 +57,8 @@ export async function flattenAll(ctx) {
   }
   if (ctx.store.get().accountId !== a.id) return;
   if (!positions.length && !orders.length) { say(ctx, 'Nothing To Flatten', 'You have no open positions or orders on this account.'); return; }
-  /* close only and payout review still allow it: a position is passed so that only a full block stops it */
-  const st = landState(ctx, null, positions[0] || { side: 'long' });
-  if (st && st.block === 'all') { say(ctx, st.text, st.why, 'wa'); return; }
-  if (oneClickOn(ctx)) { run(ctx, a.id); return; }
+  /* only an account that can no longer trade stops it here (close only and payout review still allow closing) */
+  if (['breached', 'passed', 'halted'].includes(a.status)) { const st = landState(ctx, null, null); say(ctx, st.text, st.why, 'wa'); return; }
   const rows = positions.map((p) => '<div class="t2-hk"><span>' + esc(pairName(p.market)) + (p.side === 'long' ? ' Long' : ' Short') + '</span><b class="num">' + fmtSize(p.size, ctx.market(p.market)) + '</b></div>').join('');
   const exits = orders.some((o) => o.type === 'take-profit' || o.type === 'stop-loss');
   const what = [orders.length ? 'cancels ' + many(orders.length, 'open order') + (exits ? ' (including Take Profit and Stop Loss)' : '') : '', positions.length ? 'closes ' + many(positions.length, 'position') + ' at market' : ''].filter(Boolean).join(' and ');

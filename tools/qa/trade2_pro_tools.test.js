@@ -85,8 +85,8 @@ function fake({ positions = [], orders = [], fail = {}, pending = [] } = {}) {
     }
   };
 }
-const pos = (market) => ({ market });
-const limit = (id, market) => ({ id, market, type: 'limit', reduceOnly: false });
+const pos = (market, side = 'long') => ({ market, side });
+const limit = (id, market, side = 'buy') => ({ id, market, side, type: 'limit', reduceOnly: false });
 const stop = (market) => ({ id: 'sl:' + market, market, type: 'stop-loss', reduceOnly: true, wholePosition: true });
 
 test('flatten: orders only is one cancel-all', async () => {
@@ -124,6 +124,46 @@ test('flatten: an unconfirmed close keeps its Stop Loss too', async () => {
   assert.deepEqual(e.calls, ['closeAll']);
   assert.deepEqual(r.pending, ['BTC-USD']);
   assert.equal(r.closed, 0);
+});
+
+test('flatten: a plain stop against a position stays when the close fails or is not confirmed', async () => {
+  const F = await load('shell/flatten-run.js');
+  for (const how of [{ fail: { 'BTC-USD': 'No price.' } }, { pending: ['BTC-USD'] }]) {
+    const guard = { id: 's', market: 'BTC-USD', side: 'sell', type: 'stop-market', reduceOnly: false };
+    const add = limit('1', 'BTC-USD', 'buy');
+    const e = fake({ positions: [pos('BTC-USD', 'long')], orders: [guard, add], ...how });
+    const r = await F.runFlatten(e, 'a', { delay: 0 });
+    assert.deepEqual(e.calls, ['cancel 1', 'closeAll']);
+    assert.deepEqual(e.left().orders, ['s']);
+    assert.equal(r.kept, true);
+    assert.equal(r.closed, 0);
+  }
+  /* closed: the stop goes with the last sweep. A short is protected by a buy */
+  const e = fake({ positions: [pos('BTC-USD', 'short')], orders: [{ id: 's', market: 'BTC-USD', side: 'buy', type: 'stop-limit', reduceOnly: false }] });
+  await F.runFlatten(e, 'a', { delay: 0 });
+  assert.deepEqual(e.calls, ['closeAll', 'cancelAll *']);
+  assert.deepEqual(e.left(), { positions: [], orders: [] });
+});
+
+test('flatten: reads are fresh, and an order that filled before its cancel is reported, not called flat', async () => {
+  const F = await load('shell/flatten-run.js');
+  let filled = false;
+  const reads = [];
+  const e = {
+    getPositions: async (id, o) => { reads.push(!!(o && o.fresh)); return filled ? [pos('BTC-USD')] : []; },
+    getOpenOrders: async (id, o) => { reads.push(!!(o && o.fresh)); return filled ? [] : [limit('1', 'BTC-USD')]; },
+    cancelAll: async () => { filled = true; return { ok: true }; }
+  };
+  const r = await F.runFlatten(e, 'a', { delay: 0 });
+  assert.ok(reads.length && reads.every(Boolean));
+  assert.deepEqual(r.stillOpen.map((x) => x.market), ['BTC-USD']);
+  assert.deepEqual([r.positions, r.closed], [1, 0]);
+});
+
+test('the server accepts the same key shapes as the app', async () => {
+  const H = await load('shell/hotkeys.js');
+  const src = require('fs').readFileSync(path.join(__dirname, '../../server/trade/api.js'), 'utf8');
+  assert.equal(/const BINDING = \/(.*)\/;/.exec(src)[1], H.VALID.source);
 });
 
 test('csv: UTC times, plain numbers, date range and quoting', async () => {
