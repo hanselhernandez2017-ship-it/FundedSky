@@ -12,7 +12,7 @@
 import { pairName } from '../../core/format.js';
 
 const n = (v) => (v == null || v === '' || !Number.isFinite(+v) ? null : +v);
-const ms = (v) => (v == null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
+export const ms = (v) => (v == null ? null : typeof v === 'number' ? v : Date.parse(v) || null);
 const KIND = { practice: 'practice', eval: 'evaluation', comp: 'evaluation', funded: 'funded' };
 const FILL_KIND = { trade: 'order', close: 'order', tp: 'take-profit', sl: 'stop-loss', liquidation: 'liquidation', breach: 'breach' };
 const ORDER_TYPE = { tp: 'take-profit', sl: 'stop-loss' };

@@ -345,3 +345,55 @@ html.ch-lock,html.ch-lock body{overflow:hidden;overscroll-behavior:none}
 /* TradingView attribution (required by the Lightweight Charts licence): kept and clickable, smaller and quieter */
 [data-mount=chart] a#tv-attr-logo{left:8px;bottom:8px;transform:scale(.68);transform-origin:0 100%;opacity:.45;transition:opacity .15s var(--ease)}
 [data-mount=chart] a#tv-attr-logo:hover,[data-mount=chart] a#tv-attr-logo:focus-visible{opacity:.9}
+
+/* favourite timeframes in the menu */
+.ch-pop.tfm{min-width:210px;max-height:min(80vh,560px)}
+.ch-tfr{display:flex;align-items:center;gap:2px}
+.ch-tfr .ch-mi{flex:1 1 auto}
+.ch-tfr .ch-mi kbd{font-size:11px}
+.ch-star{width:32px;height:32px;flex:0 0 auto;display:grid;place-items:center;border-radius:6px;color:var(--fa)}
+.ch-star:hover,.ch-star:focus-visible{background:var(--p3);color:var(--tx)}
+.ch-star[aria-pressed=true]{color:var(--skytx)}
+.ch-star[aria-pressed=true] svg{fill:currentColor}
+.t2[data-layout=phone] .ch-star,html.t2-phone .ch-star{width:44px;height:44px}
+html.t2-phone .ch-tfr .ch-mi{height:44px}
+
+/* Indicators dialog: the catalogue beside what is on the chart; one column when narrow */
+.ch-dlg{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);min-height:420px;text-align:left}
+.ch-dlgl{border-right:1px solid var(--ln2);min-width:0}
+.ch-dlgl .ch-ilist{max-height:min(60vh,520px);overflow:auto}
+.ch-dlgl .ch-irow{flex:0 0 auto}
+.ch-dlgr{padding:12px 16px;max-height:min(66vh,564px);overflow:auto;min-width:0}
+.ch-dlgr .ch-ion .ch-ionr b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ch-dlgr .ch-ib[aria-expanded=true]{color:var(--skytx);background:var(--skyt)}
+.ch-own{margin-top:12px;border-top:1px solid var(--ln2);padding-top:8px}
+.t2-sheet.dialog.wide .ch-dlg{margin:0}
+.ch-pop.dlg{width:640px;padding:0}
+.ch-f input[type=color]{padding:2px;cursor:pointer}
+.ch-mck{padding:0 12px;min-height:32px}
+.t2[data-layout=phone] ~ .t2-scrim .ch-dlg,html.t2-phone .ch-dlg{grid-template-columns:minmax(0,1fr);min-height:0}
+html.t2-phone .ch-dlgl{border-right:0;border-bottom:1px solid var(--ln2)}
+html.t2-phone .ch-dlgl .ch-ilist{max-height:none;overflow:visible}
+html.t2-phone .ch-dlgl .ch-irow{height:44px;font-size:14px}
+html.t2-phone .ch-dlgr{max-height:none;overflow:visible}
+html.t2-phone .ch-dlg .ch-f input,html.t2-phone .ch-dlg .ch-f select{height:40px;font-size:16px}
+html.t2-phone .ch-dlg .ch-ck{min-height:44px;font-size:14px}
+html.t2-phone .ch-dlg .ch-seg2 button{height:36px;padding:0 12px}
+
+/* multi-chart layout: hairlines between the charts */
+.chm{display:grid;gap:1px;background:var(--ln2);min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.chm>.chm-cell{min-width:0;min-height:0}
+.chm[data-n="2"][data-dir=cols]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.chm[data-n="2"][data-dir=rows]{grid-template-rows:repeat(2,minmax(0,1fr))}
+.chm[data-n="4"]{grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr))}
+.chm:not([data-n="1"]) .chm-cell:not(:first-child) .ch-rail,.chm:not([data-n="1"]) .chm-cell .ch-fsn{display:none}
+.ch-mkt{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 6px;border-radius:6px;color:var(--tx);font-size:13px;flex:0 0 auto}
+.ch-mkt b{font-weight:600}
+.ch-mkt svg:last-child{width:12px;height:12px;color:var(--mu)}
+.ch-mkt:hover,.ch-mkt[aria-expanded=true]{background:var(--p3)}
+.chm-cell:not(:first-child) .ch-tfdd{display:inline-flex}
+.ch-pop.mpick{width:220px;padding:0}
+.ch-mpick .ch-menu{max-height:320px;overflow:auto;padding:4px}
+.ch-mpick .ch-mi{flex:0 0 auto}
+.t2-sheet.dialog.wide:has(.ch-dlg){width:min(720px,calc(100vw - 32px))}
+.ch-land .ch-popdlg .ch-dlg,.ch-pop.dlg{max-width:calc(100vw - 16px)}

@@ -15,6 +15,8 @@ import { openMenu } from './quick.js';
 import { openShare } from '../share/index.js';
 import { closePart, reverse, breakEven } from './quickrun.js';
 import { confirmOrder } from '../ticket/confirm.js';
+import { flattenAll } from '../shell/flatten.js';
+import { openExport } from '../portfolio/export.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
@@ -70,9 +72,9 @@ function mountTables(el, ctx, opts) {
   /* the phone trade screen links on to the Portfolio screen from the end of the tab row (design A, no bottom menu) */
   const more = phone && !portfolio ? '<a class="tb-pf" href="#/portfolio">Portfolio ' + ICON.chev + '</a>' : '';
   el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>' + more
-    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-red tb-all" data-act="all" hidden></button></div>')
+    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-csv" data-act="export" hidden>Export CSV</button><button class="btn sm tb-red tb-all" data-act="all" hidden></button><button class="btn sm tb-red tb-all" data-act="flatten" title="Cancel all orders and close all positions on this account" hidden>Flatten All</button></div>')
     + '</div>'
-    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '</div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<button class="btn sm tb-red" data-act="all"></button></div>' : '')
+    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '<button class="btn sm tb-csv" data-act="export">Export CSV</button></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<span class="tb-bulkbtns"><button class="btn sm tb-red" data-act="all"></button><button class="btn sm tb-red" data-act="flatten">Flatten All</button></span></div>' : '')
     + '<div class="tb-body"></div>'
     + (phone ? '' : '<div class="tb-total-row" hidden><span>Unrealized PnL <b data-t-pnl></b></span><span>Margin Used <b data-t-margin></b></span><span>Account Leverage <b data-t-lev></b></span></div>');
   const body = el.querySelector('.tb-body');
@@ -125,8 +127,12 @@ function mountTables(el, ctx, opts) {
     const all = el.querySelector('[data-act="all"]');
     setText(all, tab === 'positions' ? 'Close All' : 'Cancel All');
     all.hidden = !show;
+    /* account-wide, whatever This Market Only says */
+    const any = (loaded.positions && data.positions.length > 0 && p.canClose) || (loaded.orders && data.orders.length > 0 && p.canCancel);
+    const flat = el.querySelector('[data-act="flatten"]');
+    flat.hidden = !(signedIn && open && any);
     if (phone) {
-      el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !portfolio));
+      el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !flat.hidden || !portfolio));
       el.querySelector('.tb-sub').hidden = !past || !signedIn;
       el.querySelectorAll('[data-sub]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sub === tab)));
       el.querySelectorAll('[data-scope]').forEach((b) => {
@@ -136,6 +142,7 @@ function mountTables(el, ctx, opts) {
       range.hidden = !past;
     } else {
       range.hidden = !past || !signedIn;
+      el.querySelector('[data-act="export"]').hidden = !past || !signedIn;
       el.querySelector('[data-only]').checked = onlyThis();
     }
   }
@@ -493,6 +500,8 @@ function mountTables(el, ctx, opts) {
     else if (name === 'inline') startInline(btn);
     else if (name === 'inlinex') endInline(true);
     else if (name === 'all' || name === 'cancelall') bulk(name === 'cancelall' ? 'orders' : current());
+    else if (name === 'flatten') { closeEditor(); flattenAll(ctx); }
+    else if (name === 'export') { closeEditor(); openExport(ctx, { kind: current(), days: Number(view.range) }); }
     else if (name === 'more') { view.limit += PAGE; loadPast(); }
     else if (name === 'retry') watch();
     else if (name === 'copy') copyId(btn.textContent);

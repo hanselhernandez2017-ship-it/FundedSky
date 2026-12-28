@@ -208,3 +208,19 @@ NO_LIQUIDITY UNKNOWN_ORDER UNKNOWN_MARKET UNKNOWN_ACCOUNT NOT_SUPPORTED RATE_LIM
 3. Check it with `assertEngine(window.FS_ENGINE)` (the app does this at boot and shows an error if anything is missing).
 4. Map the engine's own refusals to the `ERR` codes, with a trader-readable `message`.
 5. Every money check, rule check and permission check stays on the engine side. The UI only displays and asks.
+
+## Optional Methods For The Trading Tools
+The UI checks each one before using it; the mock has none.
+
+| Method | Returns | Used by |
+|---|---|---|
+| `ping()` | round trip to the server in ms, or null | status bar latency |
+| `feedAge()` | ms since the last stream event, or null | status bar "Delayed" |
+| `getHotkeys()` | `{ actionId: binding }` saved for the signed-in trader, or null signed out | keyboard shortcuts |
+| `saveHotkeys(map)` | true when saved | keyboard shortcuts |
+
+`getOrderHistory`, `getFills` and `getFundingHistory` may also be given `since` (ms): the adapter can stop reading older pages
+once it has reached that time (CSV export). An adapter may ignore it.
+
+`getPositions` and `getOpenOrders` may be given `{ fresh: true }` (Flatten All): the answer must come from a read made after the
+call, not from a cache. An adapter without a cache ignores it.

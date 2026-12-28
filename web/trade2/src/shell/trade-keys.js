@@ -1,8 +1,11 @@
-/* Trading hotkeys (feature 4), used by keys.js. trade(event) -> true when the key was a trading key.
+/* Trading hotkeys (feature 4), used by keys.js. trade(actionId, event, onExtraChart) -> true when the key was taken. The keys are the
+   trader's (hotkeys.js); by default:
      Shift+B / Shift+S   market buy / sell at the ticket's size (store.ticketSize; its TP / SL only for the side they are for)
      Shift+C             close this market's position
      Shift+X             cancel all orders on this market
      Shift+Alt+X         close all positions (always asks)
+     Shift+Alt+A         Flatten All (flatten.js)
+     (not set)           reverse, stop to break-even (tables/quickrun.js)
    The same account, market and feed reasons as the ticket (landState) stop an order here; the engine checks again. Whether an
    order is asked about first is ticket/confirm.js (confirmOrder), the same gate as every order. */
 
@@ -10,6 +13,8 @@ import { esc } from '../core/dom.js';
 import { size as fmtSize, price as fmtPrice, usd, pairName } from '../core/format.js';
 import { landState } from './land.js';
 import { confirmOrder, oneClickOn, ticketPreset, pendingToast } from '../ticket/confirm.js';
+import { reverse, breakEven } from '../tables/quickrun.js';
+import { flattenAll } from './flatten.js';
 
 export const hotRows = (list) => list.map(([k, v]) => '<div class="t2-hk"><span>' + k + '</span><b class="num">' + v + '</b></div>').join('');
 
@@ -55,6 +60,13 @@ export function initTradeKeys(ctx) {
       return true;
     };
     const units = (v) => fmtSize(v, m) + ' ' + esc(m.base);
+
+    if (what === 'reverse' || what === 'breakeven') {
+      if (!pos) { say('No Position', 'Nothing open on ' + pairName(m.id) + '.', ''); return; }
+      const env = (id) => ({ account: ctx.account(id), status: () => tick || m, conn: ctx.store.get().conn });
+      (what === 'reverse' ? reverse : breakEven)(ctx, a.id, pos, env);
+      return;
+    }
 
     if (what === 'cancel') {
       const n = orders.filter((o) => o.market === m.id && !o.wholePosition).length;
@@ -113,14 +125,15 @@ export function initTradeKeys(ctx) {
     order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }
 
-  return function trade(e) {
+  return function trade(what, e, onExtraChart) {
     const s = ctx.store.get();
-    if (!s.prefs.tradeKeys || s.layout === 'phone' || s.screen !== 'trade' || !e.shiftKey || e.ctrlKey || e.metaKey) return false;
-    /* with Alt held a Mac types another character, so the key itself is read */
-    const k = e.altKey ? String(e.code || '').replace(/^Key/, '') : String(e.key).toUpperCase();
-    const what = e.altKey ? (k === 'X' ? 'closeall' : null) : { B: 'buy', S: 'sell', C: 'close', X: 'cancel' }[k];
-    if (!what) return false;
-    if (!e.repeat) act(what).catch((err) => console.error(err));
+    if (!s.prefs.tradeKeys || s.layout === 'phone' || s.screen !== 'trade') return false;
+    /* these keys act on the main chart's market: never send from another chart */
+    if (onExtraChart) {
+      if (!e.repeat) say('Trade Keys Work On The Main Chart', 'Click the main chart, then press the keys again.');
+      return true;
+    }
+    if (!e.repeat) (what === 'flatten' ? flattenAll(ctx) : act(what)).catch((err) => console.error(err));
     return true;
   };
 }

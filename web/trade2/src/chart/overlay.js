@@ -8,7 +8,8 @@
    - Axis tags: every line has a 20px tag on the price scale; the last price is one 36px two-line tag (price over the
      countdown). Tags never overlap: a tag that would touch a placed one moves to the nearest free spot (the line itself
      stays at the true price). Order: drag ghost, last price, lines, mark.
-   - TP, SL, limit and stop lines drag to modify through ctx.engine (setPositionTpSl / modifyOrder). While dragging, a
+   - TP, SL, limit and stop lines drag to modify through ctx.engine (setPositionTpSl / modifyOrder), by the distance the
+     pointer moves from where it pressed. While dragging, a
      ghost line and label show the new price and the PnL if hit; a price that would trigger or fill at once turns red
      ("Would Trigger Now") and snaps back on release. With Confirm Orders on, release asks Confirm / Cancel (Enter / Esc).
      The buttons only take a click that started on them (a fresh press, or the keyboard), so the click a browser sends
@@ -116,7 +117,7 @@ export function createOverlay(o) {
     const m = mkt();
     const t = tok();
     const acc = payload.account;
-    const ro = !!READ_ONLY[acc.status];
+    const ro = !!o.readOnly || !!READ_ONLY[acc.status];
     const out = [];
     const pos = (payload.positions || []).find((p) => p.market === m.id);
     if (pos) {
@@ -145,7 +146,7 @@ export function createOverlay(o) {
       const side = od.side === 'buy' ? 'Buy' : 'Sell';
       const price = stop ? od.triggerPrice : od.price;
       const text = stop ? 'Stop ' + side + ' ' + ctx.fmt.size(left, m) + ' @ Mark ' + (od.side === 'buy' ? '\u2265 ' : '\u2264 ') + fp(od.triggerPrice) : side + ' Limit ' + ctx.fmt.size(left, m);
-      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro, close: !od.noCancel, text, short: stop ? 'Stop' : side, q: ctx.fmt.size(left, m), tl: side + (stop ? ' Stop' : ' Limit'), ts: stop ? side + ' Stop' : side });
+      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro, close: !o.readOnly && !od.noCancel, text, short: stop ? 'Stop' : side, q: ctx.fmt.size(left, m), tl: side + (stop ? ' Stop' : ' Limit'), ts: stop ? side + ' Stop' : side });
     }
     return out;
   }
@@ -618,7 +619,11 @@ export function createOverlay(o) {
     tag.className = 'ch-tag';
     layer.appendChild(tag);
     const r = box.getBoundingClientRect();
-    drag = { key: d.key, d, id: e.pointerId, target, price: d.price, orig: d.price, y0: e.clientY, r, ghostEl, tag, moved: false, book: null, pl: null, touch: e.pointerType === 'touch' };
+    /* How far from its line the press landed (a label shifted to avoid another one can sit well away from it). The line
+       moves by the distance dragged; it never jumps to the pointer. */
+    const at = series.priceToCoordinate(d.price);
+    const grab = at == null ? 0 : e.clientY - r.top - at;
+    drag = { key: d.key, d, id: e.pointerId, target, price: d.price, orig: d.price, y0: e.clientY, grab, r, ghostEl, tag, moved: false, book: null, pl: null, touch: e.pointerType === 'touch' };
     bestPrices().then((b) => { if (drag) { drag.book = b; moveTo(drag.lastY != null ? drag.lastY : e.clientY); } });
     L.el.classList.add('dragging');
     const move = (ev) => { if (drag && ev.pointerId === drag.id) { ev.preventDefault(); drag.lastY = ev.clientY; schedule(); } };
@@ -645,7 +650,7 @@ export function createOverlay(o) {
     if (!drag || !series) return;
     const m = mkt();
     if (Math.abs(clientY - drag.y0) >= 3) drag.moved = true;
-    const raw = series.coordinateToPrice(clientY - drag.r.top);
+    const raw = series.coordinateToPrice(clientY - drag.grab - drag.r.top);
     if (raw == null) return;
     const px = drag.moved ? calc.roundTick(raw, m.tick) : drag.orig;
     drag.price = px;
@@ -857,7 +862,9 @@ export function createOverlay(o) {
   function visWindow(n) {
     const r = chart.timeScale().getVisibleLogicalRange();
     if (!r) return [0, n - 1];
-    return [Math.max(0, Math.floor(r.from / 20) * 20 - 20), Math.min(n - 1, Math.ceil(r.to / 20) * 20 + 20)];
+    /* the range can lie wholly past the last bar (the Ichimoku cloud, or a chart scrolled into the future) */
+    const from = Math.max(0, Math.min(n - 1, Math.floor(r.from / 20) * 20 - 20));
+    return [from, Math.max(from, Math.min(n - 1, Math.ceil(r.to / 20) * 20 + 20))];
   }
 
   /* Round trips from the fills, oldest first: entry = average open price, exit = each reducing fill. A closing fill with

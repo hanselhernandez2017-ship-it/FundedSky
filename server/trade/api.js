@@ -26,6 +26,13 @@ const { fmtK, stepsOf, displayName } = require('../catalog');
 // hands the row to server/pte/tradeapi.js (loaded only when such an account is asked for)
 const PTE = () => require('../pte/tradeapi');
 const isPte = (a) => !!a && a.engine === 'pte';
+// a saved keyboard shortcut map, or null when it is not one: at most 40 actions, each a short name and '' (off) or a binding of
+// the shape web/trade2/src/shell/hotkeys.js accepts (the same pattern as its VALID; the tools test compares them)
+const BINDING = /^(Ctrl\+)?(Shift\+)?(Alt\+)?(F[0-9]{1,2}|Home|End|PageUp|PageDown|Insert|Space|[^+\s]|\+)$/;
+const keysIn = (v) => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null; const list = Object.entries(v);
+  return list.length <= 40 && list.every(([id, b]) => /^[a-z][A-Za-z0-9:]{0,23}$/.test(id) && typeof b === 'string' && b.length <= 32 && (b === '' || BINDING.test(b))) ? Object.fromEntries(list) : null;
+};
 
 const STREAMS = new Set(); const PER_IP = new Map();
 const MAX_PER_IP = 8; const MAX_ALL = 500;
@@ -327,6 +334,15 @@ function mount(app, { h, limit }) {
     if (isPte(a)) return PTE().equity(a, { from, to }); needs('equityHistory');
     const o = {}; if (from !== undefined) o.from = from; if (to !== undefined) o.to = to; if (step !== undefined) o.step = step;
     const pts = await ENG().equityHistory(a.id, o); return Array.isArray(pts) ? { acct: a.id, points: pts } : Object.assign({ acct: a.id }, pts); }));
+  // Trade 2 status bar: the round trip to the server (nothing is read). Limited per signed-in user, so an office behind one
+  // address does not share a bucket; signed out, per address
+  const pingLimit = (req, res, next) => limit(60, 60000, req.user ? 'ping-u' + req.user.id : 'ping')(req, res, next);
+  app.get('/api/trade/ping', pingLimit, (req, res) => { res.set('Cache-Control', 'no-store').json({ ok: true }); });
+  // The trader's keyboard shortcuts, kept in users.settings.t2Keys: { actionId: 'Shift+B' | '' } (only what differs from the
+  // defaults; web/trade2/src/shell/hotkeys.js decides what a key may do, so here it is only bounded text)
+  app.get('/api/trade/hotkeys', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'t2Keys' AS k FROM users WHERE id=$1", [req.user.id]); return { keys: keysIn(u && u.k) || {} }; }));
+  app.post('/api/trade/hotkeys', W(30, 'trade-keys'), h(async (req) => { signedIn(req); const k = keysIn((req.body || {}).keys); if (!k) bad('Those shortcuts could not be saved.');
+    await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ t2Keys: k })]); return { ok: true, keys: k }; }));
   app.post('/api/trade/reset', limit(10, 3600e3, 'trade-reset'), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
   // ---------- the stream ----------
