@@ -2,7 +2,7 @@
    `perf` gets the performance cards. */
 
 import { esc } from '../core/dom.js';
-import { usd, pct, tone, usedPct } from '../core/format.js';
+import { usd, pct, tone, usedPct, lossPct } from '../core/format.js';
 import { loadHistory } from './history.js';
 import { initCurve } from './curve.js';
 import { initCards } from './cards.js';
@@ -16,7 +16,7 @@ function gauge(label, frac, value, of, toneName, tip, why) {
   const arc = C * 0.75;
   return '<div class="t2-g ' + toneName + '" role="img" aria-label="' + esc(label + ': ' + value + (of ? ' of ' + of : '') + '. ' + (why ? why + '. ' : '') + tip) + '"><svg viewBox="0 0 76 76" aria-hidden="true"><circle class="t2-gt" cx="38" cy="38" r="30" stroke-dasharray="' + arc + ' ' + C + '" transform="rotate(135 38 38)"/>'
     + (f > 0.004 ? '<circle class="t2-gv" cx="38" cy="38" r="30" stroke-dasharray="' + (arc * f).toFixed(1) + ' ' + C + '" transform="rotate(135 38 38)"/>' : '')
-    + '</svg><b class="fig">' + usedPct(frac) + '%</b><span>' + label + '</span><small class="fig">' + value + (of ? ' <i>/ ' + of + '</i>' : '') + '</small>' + (why ? '<small class="fig pf-why"><i>' + why + '</i></small>' : '') + '</div>';
+    + '</svg><b class="fig">' + (of ? usedPct : lossPct)(frac) + '%</b><span>' + label + '</span><small class="fig">' + value + (of ? ' <i>/ ' + of + '</i>' : '') + '</small>' + (why ? '<small class="fig pf-why"><i>' + why + '</i></small>' : '') + '</div>';
 }
 
 const lossTone = (f) => (f >= 0.9 ? 'no' : f >= 0.75 ? 'wa' : '');

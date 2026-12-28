@@ -2,7 +2,7 @@
    Rule wording goes through SUP + LEG before it goes live. */
 
 import { esc } from '../core/dom.js';
-import { usd, usedPct, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
+import { usd, usedPct, lossPct, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
 
 export const WARN_AT = 0.75;
 export const DANGER_AT = 0.9;
@@ -149,6 +149,6 @@ export function paintGauge(el, r) {
   arc.setAttribute('stroke-dasharray', (f * 75).toFixed(1) + ' 100');
   arc.style.visibility = f > 0.001 ? '' : 'hidden';
   const pct = el.querySelector('[data-pct]');
-  const text = usedPct(r.frac) + '%';
+  const text = (r.key === 'target' ? usedPct : lossPct)(r.frac) + '%';
   if (pct.textContent !== text) pct.textContent = text;
 }

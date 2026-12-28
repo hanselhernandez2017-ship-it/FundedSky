@@ -1,7 +1,7 @@
 /* The one formatting module (spec §2.4). Negative numbers use the real minus sign (U+2212), like the rest of FundedSky.
    Prices use the market's priceDecimals (from its tick); sizes its sizeDecimals; USD 2 decimals; percent 2; funding 4.
-   Compact money ($1.78B) only for volume and open interest. Tables show local time ("Dec 26 04:21:40"); the rules and their
-   resets are in UTC. Countdowns: clock() "04:23" / "1:04:23" for candles and funding, countdown() "10h 54m" for rule resets. */
+   Compact money ($1.78B) only for volume and open interest. Every time shown is UTC, as the rules and their
+   resets are. Countdowns: clock() "04:23" / "1:04:23" for candles and funding, countdown() "10h 54m" for rule resets. */
 
 const MINUS = '\u2212';
 
@@ -117,6 +117,13 @@ export function clock(ms) {
    reached before it is. 0.2465 -> 24. Every screen uses this one. */
 export function usedPct(frac) {
   return Math.floor(Math.max(0, frac || 0) * 100 + 1e-6);
+}
+
+/* The whole percent shown for loss used, rounded UP so it is never understated: 0.029 -> 3. It reads 100 only once the
+   limit is reached. */
+export function lossPct(frac) {
+  const p = Math.max(0, Math.ceil((frac || 0) * 100 - 1e-6));
+  return frac < 1 - 1e-9 ? Math.min(99, p) : p;
 }
 
 /* "up" / "dn" / "" class for a signed value. */

@@ -51,7 +51,7 @@ function topRight(s) {
     return '<a class="btn sm t2-get" href="' + (co || '#') + '"' + (co ? '' : ' data-inert="1"') + '>Get An Account</a><button class="btn sm pri" data-act="signin">Sign In</button>' + themeBtn(s.theme) + more;
   }
   const app = siteBase('app');
-  return '<div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + themeBtn(s.theme)
+  return '<div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/?notifications=1' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + themeBtn(s.theme)
     + more
     + '<span class="t2-av" aria-hidden="true">' + esc((s.session.user && s.session.user.initials) || '') + '</span>';
 }
@@ -282,6 +282,18 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   }
   const clockTimer = setInterval(tickClock, 1000);
 
+  /* phone: the bottom Buy / Sell are off on an account that cannot trade, for the same reasons as the ticket's button */
+  function paintActs() {
+    const a = store.get().session.signedIn ? ctx.account() : null;
+    const why = !a ? '' : a.status === 'breached' || a.status === 'passed' ? 'Trading Stopped' : a.status !== 'halted' ? '' : a.haltedUntil ? 'Trading Stopped Until 00:00 UTC' : 'Trading Paused';
+    root.querySelectorAll('.t2-pact button').forEach((b) => {
+      b.disabled = !!why;
+      b.title = why;
+      if (why) b.setAttribute('aria-label', b.textContent + ', ' + why);
+      else b.removeAttribute('aria-label');
+    });
+  }
+
   /* phone: swap only the tab panel when the tab changes (no swipe between tabs: the chart needs horizontal drag) */
   function swapPanel(tab) {
     const panel = root.querySelector('[data-panel]');
@@ -341,6 +353,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     on(root, 'click', '[data-act="ticket"]', (e, b) => openTicket(b.dataset.side)),
     store.watch(['layout', 'screen'], render),
     store.watch('session', sessionChanged),
+    store.watch(['accounts', 'accountId', 'session', 'layout', 'screen'], paintActs),
     /* One-Click is for one account: switching accounts turns it off (Risk review §2), whichever screen is open */
     store.watch('accountId', (s, prev) => {
       const p = s.prefs || {};
@@ -374,6 +387,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   flashClass(store.get());
   defaultPane();
   render();
+  paintActs();
   land = initLandscape(root, ctx, openTicket);
   land.sync();
   if (ctx.demo) ctx.demo.applyPending(ctx.engine);

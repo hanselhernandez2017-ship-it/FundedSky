@@ -325,6 +325,7 @@ function mountChart(el, ctx, opts) {
     plegs.innerHTML = vals.filter((v) => v.pane > 0).map((v) => '<div class="ch-pleg" data-pane="' + v.pane + '">' + row(v) + '</div>').join('');
     rowsCache = null;
     paintLegend();
+    fitPanes();
   }
   function paintLegend() {
     const m = mkt();
@@ -359,6 +360,24 @@ function mountChart(el, ctx, opts) {
         if (y.innerHTML !== html) y.innerHTML = html;
       });
     }
+  }
+  /* Phone: room for the sub-panes comes from a taller chart, and the candles start under the legend rows. */
+  let fitted = false;
+  function fitPanes() {
+    const ph = st.mode === 'phone' && !st.land;
+    const subs = ph ? Math.min(MAX_PANES, prefs.ind.filter((x) => DEFS[x.type] && DEFS[x.type].pane).length) : 0;
+    const panel = el.closest('.t2-ppanel');
+    if (panel) panel.style.setProperty('--ch-subs', String(subs));
+    requestAnimationFrame(() => {
+      if (st.mode !== 'phone' || st.land) { fitted = false; return; }
+      const h = chart.panes()[0] && chart.panes()[0].getHeight();
+      if (!h) return;
+      const many = prefs.ind.some((x) => x.type !== 'vol' && DEFS[x.type] && !DEFS[x.type].pane);
+      if (!many && !fitted) return;
+      fitted = many;
+      const top = many ? Math.max(0.1, Math.min(0.35, (legend.offsetTop + legend.offsetHeight + 8) / h)) : 0.1;
+      chart.priceScale('right').applyOptions({ scaleMargins: { top, bottom: 0.1 } });
+    });
   }
   /* Narrow charts (320 phones, 1024 desktops): before the line would be cut, drop High / Low and the change (t1), then
      "FundedSky" and Open (t2), so Close never hides under the price scale. Runs when values change and on resize. */

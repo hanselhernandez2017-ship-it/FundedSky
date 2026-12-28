@@ -21,8 +21,8 @@
 .sh-row{display:inline-flex;align-items:center;gap:2px}
 .sh-row .sh-btn{width:20px;height:18px}
 .tb-desk td .sh-row .sh-btn{margin:0}
-.tb-hd .sh-btn{width:28px;height:28px;margin:-4px 0}
-.tb-hd .sh-btn::after{content:"";position:absolute;inset:-6px}
+.tb-hd .sh-btn{width:28px;height:28px;margin:-4px 0;z-index:1}
+.tb-hd .sh-btn::after{content:"";position:absolute;inset:-8px}
 @media (max-width:767px),(pointer:coarse){
   .sh .sh-seg button{height:44px}
   .sh-hide{min-height:44px}

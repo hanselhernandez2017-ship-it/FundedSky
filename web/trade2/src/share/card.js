@@ -191,7 +191,9 @@ export function drawCard(canvas, trade, opts) {
   canvas.height = H;
   const g = canvas.getContext('2d');
   const t = tokens(opts.theme);
-  const color = trade.pnl > 0 ? t.ok : trade.pnl < 0 ? t.no : t.tx;
+  /* a figure that shows as zero is neither a gain nor a loss */
+  const colorOf = (v, zero) => (Math.abs(v) < zero ? t.tx : v > 0 ? t.ok : v < 0 ? t.no : t.tx);
+  const color = colorOf(trade.roe, 0.00005);
   const P = tall ? 72 : 64;
   g.fillStyle = t.bg;
   g.fillRect(0, 0, W, H);
@@ -224,7 +226,7 @@ export function drawCard(canvas, trade, opts) {
   text(g, pct(trade.roe), P - 4, tall ? 544 : 376, { weight: 700, size: tall ? 200 : 138, spacing: -0.045, color, max: bigMax });
   const kind = trade.open ? 'Unrealized PnL, Before Fees' : 'Realized PnL, Before Fees And Funding';
   if (!opts.hide) {
-    text(g, usd(trade.pnl, { sign: true }), P, tall ? 632 : 432, { weight: 650, size: tall ? 56 : 40, spacing: -0.02, color, max: bigMax });
+    text(g, usd(trade.pnl, { sign: true }), P, tall ? 632 : 432, { weight: 650, size: tall ? 56 : 40, spacing: -0.02, color: colorOf(trade.pnl, 0.005), max: bigMax });
     text(g, kind, P, tall ? 680 : 464, { weight: 500, size: tall ? 26 : 19, color: t.mu });
   }
 

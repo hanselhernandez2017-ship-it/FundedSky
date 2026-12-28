@@ -175,7 +175,7 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-bell.has{color:var(--skytx)}
 .mk-bell i{position:absolute;top:-4px;right:-4px;min-width:14px;height:14px;padding:0 4px;border-radius:999px;background:var(--sky);color:var(--ont);font-size:9.5px;font-style:normal;font-weight:650;line-height:14px;text-align:center}
 .mk-bell i[hidden]{display:none}
-.mk-bar .mk-bell{width:40px;height:44px;margin-left:4px}
+.mk-bar .mk-bell{width:44px;height:44px}
 .mk-bar .mk-bell svg{width:18px;height:18px}
 .mk-bar .mk-bell i{top:4px;right:4px}
 @media (max-width:374px){.mk-bar .mk-bell{width:32px;margin-left:0}.mk-bar .mk-bell i{right:0}}

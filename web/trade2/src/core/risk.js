@@ -18,6 +18,12 @@ const MAJORS = ['BTC', 'ETH'];
 const DEFAULT_FEE = 0.00045;
 const OPENING = ['limit', 'stop-market', 'stop-limit'];
 
+/* The liquidation price worth showing, or null. A small short can put it many times above the mark; past 10 times it says
+   nothing useful. Tables, chart and ticket all use this. */
+export function shownLiq(liq, mark) {
+  return liq > 0 && mark > 0 && liq <= mark * 10 ? liq : null;
+}
+
 /* Round a size down to the market's step. */
 export function floorStep(size, step) {
   if (!(size > 0) || !isFinite(size)) return 0;

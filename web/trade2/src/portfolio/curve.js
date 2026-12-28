@@ -28,6 +28,8 @@ export function initCurve(el, ctx) {
   let pts = [];
   let geo = null;
   let scrubbing = false;
+  /* true when the range reaches back to the account's start: it is then measured from the starting balance */
+  let whole = false;
 
   /* 1 = equity, 2 = balance; a real engine with no equity history has the balance only */
   const main = () => (hist && hist.balanceOnly ? 2 : 1);
@@ -37,7 +39,7 @@ export function initCurve(el, ctx) {
     if (!a) return;
     const k = main();
     const v = at ? at[k] : k === 2 ? a.balance : a.equity;
-    const base = view.range === '1D' && k === 1 ? a.dayStartEquity : pts.length ? pts[0][k] : v;
+    const base = view.range === '1D' && k === 1 ? a.dayStartEquity : whole ? a.startBalance : pts.length ? pts[0][k] : v;
     const d = v - base;
     setText(q('label'), k === 2 ? 'Balance' : 'Equity');
     setText(q('eq'), usd(v));
@@ -51,7 +53,10 @@ export function initCurve(el, ctx) {
     const a = ctx.account();
     if (!a || !hist) return;
     q('pill').hidden = !hist.sample;
-    pts = slice(hist.pts, RANGES.find((r) => r[0] === view.range)[1], ctx.now());
+    const days = RANGES.find((r) => r[0] === view.range)[1];
+    pts = slice(hist.pts, days, ctx.now());
+    const from = ctx.now() - days * DAY;
+    whole = !days || (days > 1 && (from <= (a.createdAt || 0) || (hist.pts.length > 0 && hist.pts[0][0] >= from)));
     const leg = el.querySelector('[data-leg]');
     if (pts.length < 2 || (!hist.fills.length && a.tradingDays === 0 && a.equity === a.startBalance)) {
       /* nothing is drawn, so there is nothing to label as sample */
@@ -66,6 +71,8 @@ export function initCurve(el, ctx) {
     /* the last point is always the live account */
     pts = pts.slice(0, -1).concat([[pts[pts.length - 1][0], hist.balanceOnly ? null : a.equity, a.balance]]);
     const k = main();
+    /* the history's first point can already include the first fill's fee: the line then starts at the starting balance too */
+    if (whole && Math.abs(pts[0][2] - a.startBalance) >= 0.005) pts.unshift([pts[0][0] - 1, hist.balanceOnly ? null : a.startBalance, a.startBalance]);
     const W = Math.max(240, plot.clientWidth || 340);
     const H = plot.clientHeight || 180;
     const vals = pts.map((p) => p[k]).concat(pts.map((p) => p[2]));
@@ -92,7 +99,7 @@ export function initCurve(el, ctx) {
     let dd = 0;
     let ddAt = 1;
     pts.forEach((p, i) => { if (peaks[i] - p[k] > dd) { dd = peaks[i] - p[k]; ddAt = peaks[i]; } });
-    const up = pts[pts.length - 1][k] >= pts[0][k];
+    const up = pts[pts.length - 1][k] >= pts[0][k] - 0.005;
     const under = path((p, i) => peaks[i]) + pts.slice().reverse().map((p) => 'L' + n(X(p[0])) + ' ' + n(Y(p[k]))).join('') + 'Z';
     const midnight = ctx.now() - (ctx.now() % DAY);
     plot.className = 't2-plot pf-plot ' + (up ? 'up' : 'dn');
