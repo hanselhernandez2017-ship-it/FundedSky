@@ -31,7 +31,7 @@
 //   crypto                              takerBps / makerBps
 //   stocks, indices and commodities     tradfiTakerBps / tradfiMakerBps   (engine.feesFor: any market whose category is not crypto)
 // Read by the Trading Platforms board's readers; changed by admins only, with a reason and confirm. Range 0 to FEE_MAX_BPS basis
-// points per side, at most 2 decimals, maker never above taker in a pair. Not set = engine.js DEF (4.5 / 1.5 for both pairs).
+// points per side, at most 2 decimals, maker never above taker in a pair. Not set = engine.js DEF (crypto 4.5 / 1.5, stocks, indices and commodities 2 / 0.5).
 // Each fill stores the fee it paid (trade_fills.fee), so a change never touches existing fills; events.emit('cfg') after the commit
 // makes the engine in this process drop its 30-second trade.cfg cache, so the next fill uses the new rates.
 // The external engine (server/pte/provision.js cfgOpts) reads the crypto pair (takerBps / makerBps) when it provisions a NEW engine
