@@ -1,4 +1,4 @@
-// Writers for FundedSky Trade (perps) accounts: the one place the back office, payments, packs, automations and competitions ask
+// Writers for FundedSky X (perps) accounts: the one place the back office, payments, packs, automations and competitions ask
 // "is this FundedSky account perps?" and send its money and status changes through the engine (server/trade/engine.js).
 //
 // A FundedSky account is perps when it has a trade account (trade_accounts.fs_account) or its rule set is perps (rules.isPerps:
@@ -21,7 +21,7 @@ const eng = () => { const E = ENG || require('./trade/engine').get(); require('.
 const setEngine = (e) => { ENG = e; };
 
 // The same words core.resetAccount uses (core.PERPS_NO_RESET)
-const NO_RESET = 'FundedSky Trade evaluations cannot be reset. Start a new evaluation from the plans page instead.';
+const NO_RESET = 'FundedSky X evaluations cannot be reset. Start a new evaluation from the plans page instead.';
 
 // The trade account of a FundedSky account, or null (q: a transaction client, else the pool)
 async function tradeOf(fsId, q) { if (!fsId) return null; return (q || db).one('SELECT * FROM trade_accounts WHERE fs_account=$1', [String(fsId)]); }
@@ -44,7 +44,7 @@ async function refuseReset(a, cat, q) { if (await isPerps(a, cat, q)) bad(NO_RES
 // server/pte/control.js (idempotent per key, audited, queued and retried until done, alerted on failure), so a refund, chargeback,
 // dispute, ban or inactivity never leaves an engine account trading.
 function notPte(ta) { if (ta && ta.engine === 'pte') bad(`${ta.fs_account || 'This account'} trades on the new trading engine; this change is made from its engine tools instead.`, 409); return ta; }
-async function needTrade(fsId, q, what) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky Trade account without its trading account yet, so ${what || 'its balance cannot be changed'}. Try again in a minute or contact a developer.`, 409); return t; }
+async function needTrade(fsId, q, what) { const t = await tradeOf(fsId, q); if (!t) bad(`${fsId} is a FundedSky X account without its trading account yet, so ${what || 'its balance cannot be changed'}. Try again in a minute or contact a developer.`, 409); return t; }
 
 // Add amount (negative takes) to a perps account's balance, once per key, in the engine's own transaction.
 // o: { amount, key, reason, actor, shiftDay, also(t, tradeAcct, fsAcct) runs inside the same transaction after the adjustment }
@@ -165,7 +165,7 @@ async function engineView(fsId, q) {
     lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at, personal, personalLog };
 }
 
-// Health board: FundedSky Trade at a glance. Each part is null when it is not known here.
+// Health board: FundedSky X at a glance. Each part is null when it is not known here.
 //   priceFeed { at, source }: the last message from the price feed in this process (null while the platform is off here)
 //   engine { at, price, roll, funding }: when the engine's loops last finished in this process (engine.lastTick(): at is the later
 //   of the price loop and the day roll pass, which run every 5 and 15 s). null while the platform is off here (no loop runs).
@@ -191,7 +191,7 @@ async function health(now = new Date()) {
   return out;
 }
 
-// One-time: Support's saved replies (kv store.support.macros) back to the new FundedSky Trade defaults (web/admin/pages/support.js
+// One-time: Support's saved replies (kv store.support.macros) back to the new FundedSky X defaults (web/admin/pages/support.js
 // MACROS), only when staff never edited them: the stored list (ids, names, topics and texts; use counts ignored) is exactly the old
 // futures defaults. Deleting the key is the reset (the board falls back to its defaults). Edited lists are kept and logged.
 // Claimed once (kv migr.supportmacros.perps.v1) before anything changes; the claim keeps the result.
@@ -205,7 +205,7 @@ async function macrosOnce() {
   else if (Array.isArray(row.v) && macrosFp(row.v) === MACROS_OLD_FP) { await db.q("DELETE FROM kv WHERE k='store.support.macros'"); result = 'reset'; }
   else result = 'kept';
   await db.q("UPDATE kv SET v = v || jsonb_build_object('state', 'done', 'result', $2::text), updated_at=now() WHERE k=$1", [K, result]);
-  if (result !== 'none') await db.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', [result === 'reset' ? 'support.macros.reset' : 'support.macros.kept', 'support.macros', JSON.stringify({ migration: K, reason: result === 'reset' ? 'Saved replies were the old futures defaults: replaced by the FundedSky Trade defaults' : 'Saved replies were edited by staff: kept as they are' })]);
+  if (result !== 'none') await db.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', [result === 'reset' ? 'support.macros.reset' : 'support.macros.kept', 'support.macros', JSON.stringify({ migration: K, reason: result === 'reset' ? 'Saved replies were the old futures defaults: replaced by the FundedSky X defaults' : 'Saved replies were edited by staff: kept as they are' })]);
   if (result === 'kept') console.log('[migr] support saved replies were edited by staff, so they were kept (' + K + ')');
   return result;
 }

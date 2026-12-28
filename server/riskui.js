@@ -82,7 +82,7 @@ function replayOne(cat, acc, trades, ovr) {
   return a.phase;
 }
 
-// ---- Perps (FundedSky Trade) evaluations: target, daily loss from the day's start equity, static max loss. No minimum days and no
+// ---- Perps (FundedSky X) evaluations: target, daily loss from the day's start equity, static max loss. No minimum days and no
 // consistency rule on perps. Each evaluation is replayed on its recorded equity points: the cash balance after every fill
 // (trade_fills.balance_after) and each UTC day's closing equity (trade_days.end_equity), with that day's starting equity
 // (trade_days.start_equity) as the daily loss base.
@@ -127,7 +127,7 @@ async function simulatePerps(cat, size, rep, body) {
   const m = await moneyOf(ids, accts, cur, nxt);
   return Object.assign(m, { perps: true, size, evaluations: accts.length, tradesReplayed: fills.length, plans: plansAt, now, proposed: prop, changedKeys: Object.keys(chg),
     notes: [
-      `Replays ${fills.length.toLocaleString('en-US')} real fills from ${accts.length.toLocaleString('en-US')} FundedSky Trade ${accts.length === 1 ? 'evaluation' : 'evaluations'} of this size opened in the last 90 days.`,
+      `Replays ${fills.length.toLocaleString('en-US')} real fills from ${accts.length.toLocaleString('en-US')} FundedSky X ${accts.length === 1 ? 'evaluation' : 'evaluations'} of this size opened in the last 90 days.`,
       'Each account is checked on the balance after every fill and on each UTC day\'s closing equity: Max Loss is static, from the starting balance; the daily loss is counted from the day\'s starting equity (the higher of balance and equity at 00:00 UTC). There are no minimum days and no consistency rule on these evaluations.',
       'Equity swings inside an open position are not recorded, so a breach that happened intraday on unrealized losses can be missed: breaches here are a floor. Leverage classes and the open-interest cap are checked live and are not part of the replay.',
       'Revenue is the real total of paid orders that bought these evaluations, the same in both columns. Payouts are real payouts already paid from funded accounts that came from the evaluations that pass in each column, so the changed column is a floor for payouts, not a forecast.'
@@ -150,7 +150,7 @@ async function simulate(body) {
   if (!(size > 0)) bad('Pick an account size.');
   const cat = await core.catalog();
   if (!cat.plans.some((p) => (p.sizes || []).some((z) => Number(z.size) === size))) bad('Pick an account size that is sold.');
-  // a perps size (FundedSky Trade): its own replay and keys
+  // a perps size (FundedSky X): its own replay and keys
   { const rp = cat.plans.find((p) => p.active !== false && (p.sizes || []).some((z) => Number(z.size) === size) && R.isPerps(cat, { plan: p.id, size })); if (rp) return simulatePerps(cat, size, rp, body); }
   const accts = await db.all("SELECT id, plan, size, rs, perks, addons, ovr, order_id, phase, passed_at FROM accounts WHERE kind='evaluation' AND comp IS NULL AND size=$1 AND created_at > now() - interval '90 days' ORDER BY id", [size]);
   const plansAt = [...new Set(accts.map((a) => a.plan))];

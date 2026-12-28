@@ -1,4 +1,4 @@
-// FundedSky Trade: personal risk controls v1 (design docs/company/personal-risk.md; owner decisions Dec 28 2026, DECISIONS.md).
+// FundedSky X: personal risk controls v1 (design docs/company/personal-risk.md; owner decisions Dec 28 2026, DECISIONS.md).
 // Accounts on OUR engine only ('fs': Practice, evaluation, funded, competition). Engine (PTE) accounts answer "not available".
 //
 // Controls (table trade_personal, one row per trade account, made on first use; off by default):

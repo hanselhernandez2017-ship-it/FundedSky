@@ -8,7 +8,7 @@ const { tradeDate, etParts, round2 } = require('./util');
 
 const INSTR = [['MNQ', 2], ['MES', 5], ['NQ', 20], ['ES', 50], ['CL', 1000], ['GC', 100]];
 const TAGS = ['Opening Drive', 'VWAP Reclaim', 'Breakout', 'Fade', 'Trend Pullback', 'Range Break', 'News Fade'];
-// Accounts with a FundedSky Trade account trade there (server/trade/bridge.js mirrors them): the simulated feed never touches them
+// Accounts with a FundedSky X account trade there (server/trade/bridge.js mirrors them): the simulated feed never touches them
 const NOT_TRADE = 'NOT EXISTS (SELECT 1 FROM trade_accounts ta WHERE ta.fs_account = accounts.id)';
 const gauss = () => { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
 
@@ -112,7 +112,7 @@ async function closeAccountDay(c, a, dayIso) {
 }
 // Everything that follows an evaluation passing: the trader's notification, 500 credits, the Passed and Agreement emails, and the
 // team alert. a: the account before it passed, na: after. The back office's Advance Phase tool (server/admin.js) uses this too.
-// after: when given (the FundedSky Trade outbox), the emails and the team alert are pushed there and run once the caller's
+// after: when given (the FundedSky X outbox), the emails and the team alert are pushed there and run once the caller's
 // transaction has committed, so a retried outbox row never sends them twice; without it they go at once (futures)
 async function afterPass(c, cat, a, na, after) {
   const fee = core.feesOf(cat, a).activation; const later = (f) => { if (Array.isArray(after)) { after.push(f); return; } const r = f(); if (r && typeof r.catch === 'function') r.catch((e) => console.error('afterPass', a.id, e && e.message)); };
@@ -173,14 +173,14 @@ async function fastForward(accountId, nDays) {
   return db.tx(async (c) => {
     let a = await c.one('SELECT * FROM accounts WHERE id=$1 FOR UPDATE', [accountId]);
     if (!a) throw new Error('not found');
-    if (await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) throw new Error('This account trades on FundedSky Trade; the simulated feed cannot fast-forward it.');
+    if (await c.one('SELECT 1 FROM trade_accounts WHERE fs_account=$1', [a.id])) throw new Error('This account trades on FundedSky X; the simulated feed cannot fast-forward it.');
     const today = tradeDate();
     // virtual dates far in the past, re-dated afterwards
     const last = await c.one('SELECT max(day) d FROM days WHERE account_id=$1', [a.id]);
     let d = new Date(((last && last.d && last.d > today) ? last.d : today) + 'T12:00:00Z');
     let done = 0;
     for (let i = 0; i < nDays && a.phase === 'active'; i++) {
-      // fastForward is for simulated futures accounts only (FundedSky Trade accounts are refused above): futures days skip weekends
+      // fastForward is for simulated futures accounts only (FundedSky X accounts are refused above): futures days skip weekends
       do d = new Date(d.getTime() + 86400000); while ([0, 6].includes(d.getUTCDay()));
       const iso = d.toISOString().slice(0, 10);
       // a new virtual day starts clean (ingestTrade reads the account from the database, so this is saved there)
@@ -234,7 +234,7 @@ async function locked(fn) {
     .catch((e) => console.error('sim lock', e.message)).finally(() => { busy = null; });
   return busy;
 }
-// SIM_FEED=off: no futures ticks (perps accounts trade on FundedSky Trade); the health and liability snapshots still run.
+// SIM_FEED=off: no futures ticks (perps accounts trade on FundedSky X); the health and liability snapshots still run.
 // Production runs the simulated feed only with SIM_FEED=on set on purpose: a missing variable must never trade real accounts.
 const feedOn = () => (require('./prodcheck').isProd() ? String(process.env.SIM_FEED || '').trim().toLowerCase() === 'on' : process.env.SIM_FEED !== 'off');
 function start() {

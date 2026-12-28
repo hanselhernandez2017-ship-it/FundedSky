@@ -129,7 +129,7 @@ function startBoard(root) {
   const RWD = ((BO.content || {}).rewards) || BO.contentDefault.rewards;
   const LEG = { r1: ['discount', 10], r2: ['free_reset', 0], r3: ['discount', 25], r4: ['free_eval', 25000], r5: ['split', 90], r6: ['merch', 0] };
   const typeOf = (r2) => (r2.type ? [r2.type, r2.value] : LEG[r2.id] || ['', 0]);
-  // FundedSky Trade accounts cannot be reset, so Free Reset is no longer offered (an old one still reads "One free reset")
+  // FundedSky X accounts cannot be reset, so Free Reset is no longer offered (an old one still reads "One free reset")
   const TYPES = [['discount', 'Discount on an Evaluation'], ['free_eval', 'Free Evaluation Account'], ['split', 'Payout Split Boost'], ['merch', 'Merchandise']];
   // A free evaluation reward is for the Classic plan (owner, Dec 21 2026): its sizes are the ones Classic sells, and the code works on Classic only
   const RWPLAN = BO.catalog.plans.find((p) => p.id === 'classic' && p.active !== false) || BO.catalog.plans.find((p) => p.active !== false && p.kind !== 'funded') || { id: 'classic', short: 'Classic', sizes: [] };

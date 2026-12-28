@@ -11,7 +11,7 @@ const news = (r) => (r.news ? `Restricted: ${r.news.win} min around high-impact 
 const t12 = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? `${+m[1] % 12 || 12}:${m[2]} ${+m[1] < 12 ? 'AM' : 'PM'}` : String(t || ''); };
 const hold = (r) => (r.overnight !== false && r.weekend !== false ? 'Allowed' : r.overnight === false ? `Flat by ${t12(r.closeAt)} ET daily` : `Flat by ${t12(r.closeAt)} ET Friday`);
 
-// ---- Perps plans (FundedSky Trade). Same shape as planTable: rows of [label, value per size], a one-item row is a heading.
+// ---- Perps plans (FundedSky X). Same shape as planTable: rows of [label, value per size], a one-item row is a heading.
 const pc = (v) => { const n = Math.round(Number(v) * 100) / 100; return String(n).replace(/\.0+$/, '') + '%'; };
 // bestDayPct is stored as a fraction in the catalog (0.4) and as a percent in rules.js (40): both read as 40%
 const bestPct = (v) => { const n = Number(v); return n > 0 && n <= 1 ? Math.round(n * 1000) / 10 : n; };

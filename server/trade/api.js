@@ -1,4 +1,4 @@
-// FundedSky Trade: HTTP API and the live stream for trade.<base> (web/trade). Mounted by server/index.js with mount(app, { h, limit }).
+// FundedSky X: HTTP API and the live stream for trade.<base> (web/trade). Mounted by server/index.js with mount(app, { h, limit }).
 //
 // Public (signed out works, read only): markets, ticker, book, trades, candles, boot, and the stream (server-sent events).
 // Signed in (the shared fs_sess session): the trader's accounts (GET /api/trade/accounts), and for one account (acct, default
@@ -204,7 +204,7 @@ function mount(app, { h, limit }) {
     next();
   });
   // switched off (production default until TRADE_ON=1): every trade API answers 503 and nothing creates the feed
-  app.use('/api/trade', (req, res, next) => (require('./feed').enabled() ? next() : res.status(503).set('Cache-Control', 'no-store').json({ error: 'FundedSky Trade is coming soon.' })));
+  app.use('/api/trade', (req, res, next) => (require('./feed').enabled() ? next() : res.status(503).set('Cache-Control', 'no-store').json({ error: 'FundedSky X is coming soon.' })));
   const P = limit(120, 60000, 'trade-pub');
   const mkt = (v) => { const id = clean(v, 60); const ins = INS.ID_RE.test(id) ? FEED().instrument(id) : null; if (!ins) bad('That market is not available.', 404); return ins; };
   const pub = (res, s) => res.set('Cache-Control', `public, max-age=${s}`);

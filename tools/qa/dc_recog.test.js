@@ -49,7 +49,7 @@ test.after(() => { srv.close(); setTimeout(() => process.exit(0), 50).unref(); }
 const CH = { payouts: '400000000000000001', recap: '400000000000000002', paid: '400000000000000003', members: '400000000000000004', text: '400000000000000005' };
 const C = { botToken: 'unit-test-token', guildId: '111111111111111111', ch_payouts: CH.payouts, ch_recap: CH.recap, ch_stats_paid: CH.paid, ch_stats_members: CH.members };
 const mem = () => { const S = new Set(); DC.D.claim = async (k) => (S.has(k) ? false : (S.add(k), true)); DC.D.release = async (k) => S.delete(k); DC.D.taken = async (k) => S.has(k); return S; };
-// The plugins read the UTC clock (perps run 24/7 and FundedSky Trade's days are UTC days)
+// The plugins read the UTC clock (perps run 24/7 and FundedSky X's days are UTC days)
 const et = (day, hm) => new Date(`${day}T${hm}:00Z`);
 const at = (day, hm) => DC.etParts(et(day, hm));
 const to = (ch) => sent.filter((s) => s.ch === ch);

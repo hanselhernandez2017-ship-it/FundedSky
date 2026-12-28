@@ -1,4 +1,4 @@
-/* Same-origin JSON calls to the FundedSky Trade API (server/trade/api.js). The browser sends the fs_sess cookie itself.
+/* Same-origin JSON calls to the FundedSky X API (server/trade/api.js). The browser sends the fs_sess cookie itself.
 
    api(path, { method, body })  resolves to the data, or to a refusal { ok:false, code, message } (an HTTP 4xx answer).
                                 Rejects only on a transport failure: no connection, a 5xx or an unreadable answer.

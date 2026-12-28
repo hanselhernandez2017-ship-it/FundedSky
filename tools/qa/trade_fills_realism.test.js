@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade: fills that cannot be beaten by mechanics (server/trade/engine.js header "Orders", "Thin", "Leverage").
+// FundedSky X: fills that cannot be beaten by mechanics (server/trade/engine.js header "Orders", "Thin", "Leverage").
 //   - depth taken stays taken for a few seconds per trader (all of a user's accounts), so split orders walk the book
 //   - market and crossing orders fill on the first book received execDelayMs after the order, not the one seen at submit
 //   - waiting limits fill only the size shown at their price, best price then oldest first; TP/SL walk the book

@@ -36,7 +36,7 @@ async function runOnce() {
   const cat = await core.catalog(); const out = out0; if (sched.started) out.compsStarted = sched.started; if (sched.ended) out.compsEnded = sched.ended; const mrules = (await mail.cfg()).rules;
   const hit = (k) => { out[k] = (out[k] || 0) + 1; };
   try { const n = await require('./support').autoClose(); if (n) out.ticketsClosed = n; } catch (e) { console.error('autoClose', e.message); }
-  // one time: Support's saved replies go to the FundedSky Trade defaults unless staff edited them (server/perpsw.js macrosOnce)
+  // one time: Support's saved replies go to the FundedSky X defaults unless staff edited them (server/perpsw.js macrosOnce)
   try { const m = await require('./perpsw').macrosOnce(); if (m) out.supportMacros = m; } catch (e) { console.error('support macros', e.message); }
   try { const n = await require('./mail').releaseHeld(); if (n) out.mailReleased = n; } catch (e) { console.error('releaseHeld', e.message); }
   // a Rise send claimed more than 10 minutes ago that never finished: Finance is told once per claim (flows.riseStale), nothing changes
@@ -61,7 +61,7 @@ async function runOnce() {
     // The clock runs from the latest of the last trade, opening, funding, a reset and a reinstatement (a reinstated account starts afresh).
     if (a.phase === 'active' && r.inactivity > 0 && !disputePaused(a)) { const lastAt = lastActive(a); const idle = (Date.now() - lastAt) / 864e5;
       if (idle >= r.inactivity && await require('./perpsw').tradeOf(a.id)) {
-        // FundedSky Trade (perps): closed through the engine (once per idle spell: the key), which tells the trader from its outbox
+        // FundedSky X (perps): closed through the engine (once per idle spell: the key), which tells the trader from its outbox
         try { const c = await require('./perpsw').close(a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, key: 'inactive:' + a.id + ':' + lastAt.toISOString().slice(0, 10) });
           if (c && !c.already && !c.skipped && !c.dup) { await core.audit(null, 'rule.inactive', a.id, { reason: `Inactivity: no trades for ${r.inactivity} days`, days: r.inactivity, lastTrade: a.last_trade_at || null, trade: true }); hit('inactiveClosed'); } }
         catch (e) { console.error('inactivity close', a.id, e.message); }

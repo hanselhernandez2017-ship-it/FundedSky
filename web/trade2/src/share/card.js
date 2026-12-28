@@ -12,7 +12,7 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 /* every weight the card uses, loaded before the first draw (a canvas does not wait for web fonts) */
 export function loadFonts() {
   if (!document.fonts || !document.fonts.load) return Promise.resolve();
-  const all = Promise.all([500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'fundedsky perps 0123456789$%+\u2212'))).catch(() => {});
+  const all = Promise.all([500, 600, 650, 700].map((w) => document.fonts.load(w + ' 40px "Mona Sans"', 'fundedsky X 0123456789$%+\u2212'))).catch(() => {});
   return Promise.race([all, new Promise((r) => setTimeout(r, 2500))]);
 }
 
@@ -53,20 +53,20 @@ function rule(g, t, x, y, w) {
   g.fillRect(x, y, w, 1.5);
 }
 
-/* "fundedsky" + the perps badge at the same size: the badge is centred on the wordmark's ink, "perps" inside the badge */
+/* "fundedsky" + the X badge at the same size (FundedSky X): the badge is centred on the wordmark's ink, the X inside the badge */
 function wordmark(g, t, x, y, size) {
   const w = text(g, 'fundedsky', x, y, { weight: 700, size, spacing: -0.045, color: t.tx });
   const word = g.measureText('fundedsky');
   const mid = y + (word.actualBoundingBoxDescent - word.actualBoundingBoxAscent) / 2;
-  font(g, 650, size, -0.03);
-  const label = g.measureText('perps');
-  const bw = label.width + size * 0.56;
+  font(g, 650, size, 0);
+  const label = g.measureText('X');
+  const bw = label.width + size * 0.6;
   const bh = size * 1.22;
   const bx = x + w + size * 0.25;
   g.fillStyle = '#7CC4FF';
   box(g, bx, mid - bh / 2, bw, bh, size * 0.26);
   g.fill();
-  text(g, 'perps', bx + size * 0.25, mid + (label.actualBoundingBoxAscent - label.actualBoundingBoxDescent) / 2, { weight: 650, size, spacing: -0.03, color: '#08080A' });
+  text(g, 'X', bx + size * 0.3, mid + (label.actualBoundingBoxAscent - label.actualBoundingBoxDescent) / 2, { weight: 650, size, color: '#08080A' });
 }
 
 function pill(g, str, x, cy, size, color) {

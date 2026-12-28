@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The perps catalog (server/catalog.js DEFAULT_CATALOG) and the one-time update to it (server/lineupperps.js), for NEW purchases only:
-//   - plans Sprint, Classic (Recommended), Wide: prices, floors (half the price), no activation fee, no resets, FundedSky Trade only,
+//   - plans Sprint, Classic (Recommended), Wide: prices, floors (half the price), no activation fee, no resets, FundedSky X only,
 //     add-ons 90% Split and Fee Back; rule sets mode 'perps' (eval and funded) in USD and percent; per-trader caps
 //   - the older shared blocks carry Classic's numbers at every size (the Back Office publish check reads them)
 //   - the update: futures plans retired (active false, nothing else changed), Keep 100% retired and off every plan, Free Reset and
@@ -48,7 +48,7 @@ const BUILT = LP.buildCatalog(OLD); const NEW = BUILT.cat;
 const pct = (size, p) => Math.round(size * p) / 100;
 
 // ---------- the default (fresh database) catalog ----------
-test('default catalog: Sprint, Classic (Recommended), Wide; prices, floors, no activation fee, no resets, FundedSky Trade only', () => {
+test('default catalog: Sprint, Classic (Recommended), Wide; prices, floors, no activation fee, no resets, FundedSky X only', () => {
   // the one-step plans on sale; the two-step plans after them are Draft (tools/qa/lineup_2step.test.js)
   assert.deepEqual(D.plans.map((p) => p.id), ['sprint', 'classic', 'wide', 'sprint2', 'classic2', 'wide2']);
   assert.deepEqual(D.plans.filter((p) => p.active).map((p) => p.id), ['sprint', 'classic', 'wide']);

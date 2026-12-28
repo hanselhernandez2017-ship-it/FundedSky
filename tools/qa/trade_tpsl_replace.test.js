@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade (our engine): one take profit and one stop loss per position, the newest wins. When an entry order's own TP/SL
+// FundedSky X (our engine): one take profit and one stop loss per position, the newest wins. When an entry order's own TP/SL
 // become active (its first fill, part or whole) on a position that already has a whole-position TP and/or SL, the older one of the
 // same kind is cancelled in the same transaction ('Replaced by the ... of a newer order'), audited and rung on the bell. A new SL
 // alone keeps the old TP (and the other way round); a leg that has started to fill is left alone; a flip keeps its own rule.

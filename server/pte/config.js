@@ -46,7 +46,7 @@ function rate(name, amount, start, unsupported) {
 
 function configFor(S, opts) {
   if (!isObj(S) || S.mode !== 'perps') throw new Error('pte config: not a perps trade snapshot');
-  if (S.kind === 'comp') throw new Error('pte config: competition accounts stay on FundedSky Trade');
+  if (S.kind === 'comp') throw new Error('pte config: competition accounts stay on FundedSky X');
   if (S.kind !== 'eval' && S.kind !== 'funded') throw new Error('pte config: unknown account kind ' + S.kind);
   const o = Object.assign({}, DEF, isObj(opts) ? opts : {});
   const start = num(S.start); if (!(start > 0)) throw new Error('pte config: no starting balance');

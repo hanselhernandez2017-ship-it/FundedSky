@@ -38,7 +38,7 @@ import { setOneClick } from '../ticket/confirm.js';
 
 export const PHONE_MAX = 767;
 
-const LOGO = '<a class="logo" href="#/trade" aria-label="FundedSky perps, trade"><span>fundedsky</span><i>perps</i></a>';
+const LOGO = '<a class="logo" href="#/trade" aria-label="FundedSky X, trade"><span>fundedsky</span><i>X</i></a>';
 const FOOT = 'Simulated Trading: No Real Money And No Orders On Any Exchange';
 function themeBtn(theme) {
   const next = theme === 'light' ? 'dark' : 'light';

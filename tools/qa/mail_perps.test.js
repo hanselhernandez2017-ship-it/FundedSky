@@ -53,27 +53,27 @@ test('no futures words in any email that is sent (subject, preview, HTML and tex
   }
 });
 
-test('no login credentials in the account emails: FundedSky Trade instead', () => {
+test('no login credentials in the account emails: FundedSky X instead', () => {
   for (const key of ['ready', 'funded', 'unpaused']) {
     const { e, html, text } = renderAll(key);
     assert.ok(!(e.r || []).some(([k]) => /^(username|password|server|login)$/i.test(k)), `${key} still has a credentials row`);
-    assert.equal(e.go, 'trade_url', `${key} button should open FundedSky Trade`);
-    assert.match(plain(html), /FundedSky Trade/, key);
-    assert.match(text, /Open FundedSky Trade: https?:\/\/trade\./, `${key}: text version button line`);
+    assert.equal(e.go, 'trade_url', `${key} button should open FundedSky X`);
+    assert.match(plain(html), /FundedSky X/, key);
+    assert.match(text, /Open FundedSky X: https?:\/\/trade\./, `${key}: text version button line`);
   }
 });
 
-test('FundedSky Trade merge values: passed through, or safe defaults', () => {
+test('FundedSky X merge values: passed through, or safe defaults', () => {
   const d = M.fillVars('ready', {});
-  assert.match(d.trade_url, /^https?:\/\/trade\./); assert.equal(d.trade_cta, 'Open FundedSky Trade'); assert.equal(d.trade_acct, '');
+  assert.match(d.trade_url, /^https?:\/\/trade\./); assert.equal(d.trade_cta, 'Open FundedSky X'); assert.equal(d.trade_acct, '');
   const g = M.fillVars('ready', { trade_url: 'https://trade.fundedsky.com/?acct=T77', trade_cta: 'Trade T77', trade_acct: 'T77' });
   assert.equal(g.trade_url, 'https://trade.fundedsky.com/?acct=T77'); assert.equal(g.trade_cta, 'Trade T77'); assert.equal(g.trade_acct, 'T77');
   // a bad address never becomes the button: the default is used
   assert.match(M.fillVars('ready', { trade_url: 'javascript:alert(1)' }).trade_url, /^https?:\/\/trade\./);
-  assert.match(M.fillVars('ready', { trade_url: null, trade_cta: '' }).trade_cta, /^Open FundedSky Trade$/);
+  assert.match(M.fillVars('ready', { trade_url: null, trade_cta: '' }).trade_cta, /^Open FundedSky X$/);
   // the button links to trade_url, not the dashboard
   const e = tpl('ready'); const html = M.render(e, M.fillVars('ready', Object.assign({}, D.SAMPLE, { url: 'https://fundedsky.com/app', trade_url: 'https://trade.fundedsky.com/?acct=T9' })), BRAND);
-  assert.match(html, /href="https:\/\/trade\.fundedsky\.com\/\?acct=T9"[^>]*>Open FundedSky Trade</);
+  assert.match(html, /href="https:\/\/trade\.fundedsky\.com\/\?acct=T9"[^>]*>Open FundedSky X</);
   // the Trading Account row only when the send has one
   assert.doesNotMatch(M.render(e, M.fillVars('ready', Object.assign({}, D.SAMPLE, { trade_acct: '' })), BRAND), />Trading Account</);
 });

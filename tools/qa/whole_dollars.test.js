@@ -6,7 +6,7 @@
 //     saved card, a free-account code, add-ons with discounts, fixed and "up to $X" codes with cents, floor and cap cases
 //   - the order, the stored amounts, the test-mode charge and the receipt all agree exactly; whole-dollar receipts show no ".00",
 //     an old order with cents keeps its cents
-//   - the live lineup (Sprint, Classic, Wide and their 2-Step routes on FundedSky Trade, Dec 22): prices are read from the catalog,
+//   - the live lineup (Sprint, Classic, Wide and their 2-Step routes on FundedSky X, Dec 22): prices are read from the catalog,
 //     never typed in, so a price change does not stop these checks; its evaluations cannot be reset and have no activation fee
 //
 //   node --test tools/qa/whole_dollars.test.js                                                        (pure tests only)

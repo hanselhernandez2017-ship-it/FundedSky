@@ -1,4 +1,4 @@
-// Which trading page trade.<base> serves: Trade 2 (web/dist/trade2.html) or the current FundedSky Trade (web/dist/trade.html).
+// Which trading page trade.<base> serves: Trade 2 (web/dist/trade2.html) or the current FundedSky X (web/dist/trade.html).
 // Used by the /trade page route in server/index.js; the switch is written by GET/POST /api/admin/trade/v2 (server/trade/adminapi.js).
 //
 //   kv trade.v2  { mode: 'off' | 'staff' | 'all', beta: [users.id, ...], by?, at? }   (no row = mode 'off', the kill switch)

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Risk detectors on FundedSky Trade (perps) fills (lane risk-detect, risk audit items 2, 4 and 5):
+// Risk detectors on FundedSky X (perps) fills (lane risk-detect, risk audit items 2, 4 and 5):
 //   1. riskperps.js: positions rebuilt from trade_fills; hedging across linked accounts, copy trading, group trading, very short holds,
 //      doubling after losses, max size on every trade and a payout right after funding fire on synthetic fills, and stay silent on
 //      ordinary independent trading.

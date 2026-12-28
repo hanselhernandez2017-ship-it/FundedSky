@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// FundedSky Trade: Hyperliquid HTTP 429 handling (server/trade/hl.js Backoff, server/trade/feed.js). A stub fetch answers 429 and
+// FundedSky X: Hyperliquid HTTP 429 handling (server/trade/hl.js Backoff, server/trade/feed.js). A stub fetch answers 429 and
 // then 200 from the fixtures; nothing here reaches Hyperliquid. No database needed.
 //
 //   node --test tools/qa/trade_feed429.test.js

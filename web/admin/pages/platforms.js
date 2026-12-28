@@ -111,7 +111,7 @@ function startBoard(root) {
   const days30 = Array.from({ length: 30 }, (_, k) => day(29 - k));
   // ===== Trading Platforms ===== /*LIVE*/
   const F = window.FSG; const BO = F.BO;
-  // FundedSky Trade control board (server/trade/adminapi.js, /api/admin/trade): markets with their leverage class, open-interest cap
+  // FundedSky X control board (server/trade/adminapi.js, /api/admin/trade): markets with their leverage class, open-interest cap
   // and status (Open, Close Only, Halted), Halt All, feed health, and the trade account lookup with staff actions. Every change asks
   // for a reason in a drawer first; the server checks the role (admin, risk), saves it in kv and writes the audit row.
   // The old futures platform settings are no longer set here; what was saved stays readable under Futures Platforms (Read Only).
@@ -122,7 +122,7 @@ function startBoard(root) {
   const STN = { open: 'Open', close_only: 'Close Only', halted: 'Halted' };
   const STB = (s) => b(STN[s] || 'Open', s === 'halted' ? 'err' : s === 'close_only' ? 'draft' : 'live');
   const WRITE = () => !!(C && C.can && C.can.write);
-  const NOWRITE = 'Only admins and the risk team can change FundedSky Trade controls. You can see everything here.';
+  const NOWRITE = 'Only admins and the risk team can change FundedSky X controls. You can see everything here.';
   const pxF = (v) => (v == null || !isFinite(v) ? '—' : (+v).toLocaleString('en-US', { maximumSignificantDigits: 6 }));
   const ageF = (ms) => (ms == null ? '—' : ms < 1000 ? 'Now' : ms < 60000 ? Math.round(ms / 1000) + 's' : ms < 3600000 ? Math.round(ms / 60000) + ' min' : Math.round(ms / 3600000) + ' h');
   const pctF = (f) => (f == null ? null : (Math.round(f * 1e6) / 1e4).toLocaleString('en-US', { maximumFractionDigits: 4 }) + '%');
@@ -133,7 +133,7 @@ function startBoard(root) {
   // a reason for the audit log, asked in the confirm drawer; resolves with the reason or null when cancelled
   const ask = (o) => F.form({ title: o.title, change: o.change, intro: o.intro, warn: o.warn, ok: o.ok, dng: !!o.dng, fields: (o.fields || []).concat([{ k: 'reason', label: 'Reason', type: 'textarea', rows: 3, max: 300, req: 'Add a reason.', check: (v) => (v.length < 3 ? 'Add a reason (at least 3 characters).' : ''), hint: 'Saved in the audit log with your name.' }]) });
   const errNote = () => (CERR ? `<p class="note tc-err" role="alert">${esc(CERR)}</p>` : '');
-  const loading = () => `<div class="card m0"><div class="empty">${CERR ? esc(CERR) : 'Loading FundedSky Trade…'}</div></div>`;
+  const loading = () => `<div class="card m0"><div class="empty">${CERR ? esc(CERR) : 'Loading FundedSky X…'}</div></div>`;
   S.mq = ''; S.mf = 'all'; S.aq = ''; S.acct = null; S.ares = null; S.aqDone = null; S.af = 'all'; S.lq = '';
   const ACTION_NAME = { 'trade.market.status': 'Market Status', 'trade.market.oi': 'Open-Interest Cap', 'trade.halt.all': 'Halt All', 'trade.halt.resume': 'Resume Trading', 'trade.staff.pause': 'Account Paused', 'trade.staff.unpause': 'Account Unpaused', 'trade.staff.close': 'Account Closed' };
   const actDetail = (r) => { const m = r.meta || {}; if (r.action === 'trade.market.status') return `${esc(r.target)}: ${esc(STN[m.from] || m.from)} → ${esc(STN[m.to] || m.to)}`; if (r.action === 'trade.market.oi') return `${esc(r.target)}: ${esc(pctF(m.from) || 'Plan Default')} → ${esc(pctF(m.to) || 'Plan Default')}`; if (r.action.startsWith('trade.staff.')) return `${esc(r.target)}${m.fs ? ' · ' + esc(m.fs) : ''}${m.ok === false ? ' · ' + b('Failed', 'err') : ''}`; return 'All markets'; };
@@ -221,7 +221,7 @@ function startBoard(root) {
     const body = d ? `${kv(FEE_PAIRS.map((p) => [p.name, `Taker ${bpsF(d[p.t])} bps (${fpct(d[p.t])}) · Maker ${bpsF(d[p.m])} bps (${fpct(d[p.m])})`]))}<p class="hint">Crypto: ${feeExample(d.takerBps, null)}</p>` : `<div class="empty">${FEE.err ? esc(FEE.err) : 'Loading…'}</div>`;
     return card('Trading Fees', '', `<div class="cb">${body}</div>`, `<button class="pill sm" data-act="go" data-v="fees" style="margin-left:auto">${FEEADMIN ? 'Change Fees' : 'View Fees'}</button>`, 'tc-fee tc-v2'); }
   function vFees() { const d = FEE.d;
-    const head = ph('Trading Fees', 'What FundedSky Trade charges on each fill, as a share of the position value, with one pair for crypto and one for stocks, indices and commodities. The taker fee is for orders that fill at once (market orders, and limit orders that cross the book); the maker fee is for limit orders that rest on the book first. A change applies to the next fill; fills already made never change.', '<button class="pill sm" data-act="reload">Refresh</button>');
+    const head = ph('Trading Fees', 'What FundedSky X charges on each fill, as a share of the position value, with one pair for crypto and one for stocks, indices and commodities. The taker fee is for orders that fill at once (market orders, and limit orders that cross the book); the maker fee is for limit orders that rest on the book first. A change applies to the next fill; fills already made never change.', '<button class="pill sm" data-act="reload">Refresh</button>');
     if (!d) return `${head}${FEE.err ? `<p class="note tc-err" role="alert">${esc(FEE.err)}</p><button class="pill sm" data-act="reload">Try Again</button>` : '<div class="card m0"><div class="empty">Loading…</div></div>'}`;
     const x = feeDraft(); const dirty = feeDirty(); const off = !FEEADMIN;
     const last = d.history[0]; const who = last ? `Last changed by ${esc(last.by || 'an admin')} · ${esc(F.when(last.at))}` : `Not changed yet: these are the defaults (crypto ${bpsF(d.defaults.takerBps)} / ${bpsF(d.defaults.makerBps)} bps, stocks, indices and commodities ${bpsF(d.defaults.tradfiTakerBps)} / ${bpsF(d.defaults.tradfiMakerBps)} bps).`;
@@ -239,7 +239,7 @@ function startBoard(root) {
       <h4 class="tc-h">Open Engine Accounts by Fee</h4>${table(['Taker', 'Maker', ['Accounts', 'num']], engRows, { empty: 'No open accounts on the engine.' })}</div>`, '', 'tc-mt tc-v2');
     const chg = (r, p) => { const f = r.from || {}; const t = r.to || {}; return f[p.t] === t[p.t] && f[p.m] === t[p.m] ? `<span class="hint nw">${pairTxt(t, p)}</span>` : `<span class="nw">${pairTxt(f, p)} → <b>${pairTxt(t, p)}</b></span>`; };
     const hist = card('Fee Changes', '', table(['When', 'Who', 'Crypto (Taker / Maker)', 'Stocks, Indices, Commodities', 'Reason'], d.history.map((r) => [`<span class="hint nw">${esc(F.when(r.at))}</span>`, esc(r.by || '—'), chg(r, FEE_PAIRS[0]), chg(r, FEE_PAIRS[1]), `<span class="hint">${esc(r.reason)}</span>`]), { cls: 'wrapc', empty: 'No fee changes yet.' }), '', 'tc-mt');
-    return `${head}${card('FundedSky Trade Fees', off ? 'Read Only' : '', `<div class="cb fg">${form}</div>`, '', 'tc-fee tc-v2')}${eng}${hist}`; }
+    return `${head}${card('FundedSky X Fees', off ? 'Read Only' : '', `<div class="cb fg">${form}</div>`, '', 'tc-fee tc-v2')}${eng}${hist}`; }
   function feeSave() {
     const d = FEE.d; if (!d || !FEEADMIN) return; const x = feeDraft(); if (x.bad) { render(); return; } const v = x.v;
     const moved = FEE_PAIRS.filter((p) => v[p.t] !== d[p.t] || v[p.m] !== d[p.m]);
@@ -247,7 +247,7 @@ function startBoard(root) {
     const says = moved.map((p) => `${p.name}: a $10,000 market order pays ${feeOf(v[p.t], 10000)} each way (now ${feeOf(d[p.t], 10000)}), a resting limit order ${feeOf(v[p.m], 10000)} (now ${feeOf(d[p.m], 10000)}).`).join(' ');
     ask({ title: 'Change Trading Fees', change: one ? [one.name + ' (Taker / Maker)', pairTxt(d, one), pairTxt(v, one)] : ['Crypto · Stocks, Indices, Commodities', `${pairTxt(d, FEE_PAIRS[0])} · ${pairTxt(d, FEE_PAIRS[1])}`, `${pairTxt(v, FEE_PAIRS[0])} · ${pairTxt(v, FEE_PAIRS[1])}`],
       intro: `From the next fill: ${says} Fills already made keep their fees.${moved.some((p) => p.id === 'c') ? ' New external-engine accounts get the new crypto pair; open engine accounts keep theirs.' : ''}`,
-      warn: ['Traders pay the new fees from their next fill.', 'This covers every evaluation, funded, competition and practice account on FundedSky Trade. The order ticket shows the new rates within a few seconds.'], ok: 'Save Fees' }).then((r0) => { if (!r0) return;
+      warn: ['Traders pay the new fees from their next fill.', 'This covers every evaluation, funded, competition and practice account on FundedSky X. The order ticket shows the new rates within a few seconds.'], ok: 'Save Fees' }).then((r0) => { if (!r0) return;
       return F.api('/trade/fees', Object.assign({}, v, { reason: r0.reason, confirm: true })).then((r) => { FEE.d = r; S.fee = {}; toast(r.changed ? 'Trading fees saved' : 'Nothing changed'); }); }).catch((e) => toast(e.message));
   }
   function haltCard() { const H = (C && C.halt) || {}; const on = H.all === true; const w = WRITE();
@@ -256,14 +256,14 @@ function startBoard(root) {
       ${on ? `<button class="pill pri" data-act="resumeAll" ${w ? '' : 'disabled'}>Resume Trading</button>` : `<button class="pill dng" data-act="haltAll" ${w ? '' : 'disabled'}>Halt All Markets</button>`}</div>${w ? '' : `<p class="hint tc-only">${NOWRITE}</p>`}`; }
   // the Paper Trading Engine's own page (rollout, webhook, engine accounts): AdminEngine.dc.html is /admin/engine on the live site
   const engineLink = '<a class="pill sm" href="AdminEngine.dc.html">Trading Engine</a>';
-  function vOverview() { if (!C) return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every account trades on.', engineLink)}${loading()}${v2Card()}${feeSummary()}`; const n = counts(); const fd = C.feed || {};
-    return `${ph('FundedSky Trade', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `${engineLink}<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
+  function vOverview() { if (!C) return `${ph('FundedSky X', 'Markets, halts and prices for the platform every account trades on.', engineLink)}${loading()}${v2Card()}${feeSummary()}`; const n = counts(); const fd = C.feed || {};
+    return `${ph('FundedSky X', 'Markets, halts and prices for the platform every evaluation, funded and competition account trades on.', `${engineLink}<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}
       ${haltCard()}
       ${v2Card()}
       ${feeSummary()}
       ${tiles([['Markets', numQ(n.all), fd.on ? 'Listed on the price feed' : 'Price feed is off', '', 'markets'], ['Close Only', numQ(n.co), 'Closing orders only', n.co ? 'warn' : '', 'markets'], ['Halted', numQ(n.h), C.halt && C.halt.all ? 'Halt All is on' : 'No orders, checks wait', n.h || (C.halt && C.halt.all) ? 'bad' : '', 'markets'], ['Stale Prices', fd.on ? numQ(n.stale) : '—', fd.on ? `No good price for ${Math.round((fd.staleMs || 20000) / 1000)}s` : 'Price feed is off', n.stale ? 'warn' : '', 'feed']])}
       ${card('Recent Control Changes', '', table(['When', 'Who', 'Change', 'Detail', 'Reason'], (C.recent || []).map((r) => [`<span class="hint nw">${esc(F.when(r.at))}</span>`, esc(r.by || '—'), `<b>${esc(ACTION_NAME[r.action] || r.action)}</b>`, actDetail(r), `<span class="hint">${esc((r.meta && r.meta.reason) || '')}</span>`]), { cls: 'wrapc', empty: 'No changes yet. Halts, close-only markets, open-interest caps and staff account actions show here.' }))}`; }
-  function vMarkets() { if (!C) return `${ph('Markets', 'Every market on FundedSky Trade.')}${loading()}`; const q = S.mq.trim().toLowerCase(); const w = WRITE(); const all = C.halt && C.halt.all;
+  function vMarkets() { if (!C) return `${ph('Markets', 'Every market on FundedSky X.')}${loading()}`; const q = S.mq.trim().toLowerCase(); const w = WRITE(); const all = C.halt && C.halt.all;
     const L = C.markets.filter((m) => (S.mf === 'all' || (S.mf === 'limited' ? m.status !== 'open' || m.oiPct != null : m.cat === S.mf)) && (!q || (m.label + ' ' + m.name + ' ' + m.id).toLowerCase().includes(q)));
     const acts = (m) => (w ? `<div class="il tc-acts">${['open', 'close_only', 'halted'].filter((s) => s !== m.status).map((s) => `<button class="pill sm${s === 'halted' ? ' dng' : ''}" data-act="mst" data-id="${esc(m.id)}" data-k="${s}">${s === 'open' ? 'Reopen' : STN[s]}</button>`).join('')}<button class="pill sm" data-act="moi" data-id="${esc(m.id)}">OI Cap</button></div>` : '');
     return `${ph('Markets', `Leverage by class, the open-interest cap and the status of each market. Close Only allows closing orders only. Halted stops all orders and fills; rule checks wait and nothing is closed at a stale price.${all ? ' <b>Halt All is on</b>, so every market is halted until trading resumes.' : ''}`)}${errNote()}${w ? '' : `<p class="hint tc-only">${NOWRITE}</p>`}
@@ -278,8 +278,8 @@ function startBoard(root) {
   function vFeed() { if (!C) return `${ph('Feed Health', 'Prices from Hyperliquid.')}${loading()}`; const fd = C.feed || {}; const n = counts();
     const L = C.markets.filter((m) => !m.gone).slice().sort((x, y) => (y.stale - x.stale) || ((y.ageMs || 0) - (x.ageMs || 0)));
     return `${ph('Feed Health', `Every fill, rule check and liquidation uses these prices. A market with no good price for ${Math.round((fd.staleMs || 20000) / 1000)} seconds is stale: it stops filling and its checks wait until prices are fresh.`, `<button class="pill sm" data-act="reload">Refresh</button>`)}${errNote()}${ctxNote(fd)}
-      ${tiles([['Price Feed', fd.on ? esc(fd.name === 'replay' ? 'Replay (Local)' : fd.name === 'hyperliquid' ? 'Hyperliquid' : fd.name || 'On') : 'Off', fd.on ? `${numQ(fd.markets)} markets listed` : 'FundedSky Trade is switched off', fd.on ? '' : 'warn'], ['Connection', fd.on ? (fd.socket ? 'Connected' : 'Reconnecting') : '—', fd.on ? `${numQ((fd.stats || {}).reconnects || 0)} reconnects` : '', fd.on && !fd.socket ? 'bad' : ''], ['Last Message', fd.on && fd.lastMsg ? ageF(C.now - fd.lastMsg) : '—', fd.on && fd.marketsAt ? `Market data ${ageF(C.now - fd.marketsAt)} ago` : ''], ['Stale Markets', fd.on ? numQ(n.stale) : '—', fd.on ? `${numQ((fd.stats || {}).rejected || 0)} bad prices ignored` : '', n.stale ? 'warn' : '']])}
-      <div class="card m0">${table(['Market', ['Last Price', 'num'], 'Last Good Price', ['Age', 'num'], 'State'], fd.on ? L.map((m) => [`<b>${esc(m.label)}</b><div class="hint">${esc(m.name)}</div>`, `<span class="mono">${pxF(m.mark)}</span>`, `<span class="hint nw">${m.midAt ? esc(F.time(m.midAt)) : '—'}</span>`, `<span class="mono">${ageF(m.ageMs)}</span>`, m.stale ? b(m.feedHalt === 'delisted' ? 'Delisted' : m.feedHalt === 'no price' ? 'No Price' : 'Stale', 'err') : b('Fresh', 'live')]) : [], { empty: 'The price feed is off, so there are no prices to check. It starts when FundedSky Trade is switched on.' })}</div>`; }
+      ${tiles([['Price Feed', fd.on ? esc(fd.name === 'replay' ? 'Replay (Local)' : fd.name === 'hyperliquid' ? 'Hyperliquid' : fd.name || 'On') : 'Off', fd.on ? `${numQ(fd.markets)} markets listed` : 'FundedSky X is switched off', fd.on ? '' : 'warn'], ['Connection', fd.on ? (fd.socket ? 'Connected' : 'Reconnecting') : '—', fd.on ? `${numQ((fd.stats || {}).reconnects || 0)} reconnects` : '', fd.on && !fd.socket ? 'bad' : ''], ['Last Message', fd.on && fd.lastMsg ? ageF(C.now - fd.lastMsg) : '—', fd.on && fd.marketsAt ? `Market data ${ageF(C.now - fd.marketsAt)} ago` : ''], ['Stale Markets', fd.on ? numQ(n.stale) : '—', fd.on ? `${numQ((fd.stats || {}).rejected || 0)} bad prices ignored` : '', n.stale ? 'warn' : '']])}
+      <div class="card m0">${table(['Market', ['Last Price', 'num'], 'Last Good Price', ['Age', 'num'], 'State'], fd.on ? L.map((m) => [`<b>${esc(m.label)}</b><div class="hint">${esc(m.name)}</div>`, `<span class="mono">${pxF(m.mark)}</span>`, `<span class="hint nw">${m.midAt ? esc(F.time(m.midAt)) : '—'}</span>`, `<span class="mono">${ageF(m.ageMs)}</span>`, m.stale ? b(m.feedHalt === 'delisted' ? 'Delisted' : m.feedHalt === 'no price' ? 'No Price' : 'Stale', 'err') : b('Fresh', 'live')]) : [], { empty: 'The price feed is off, so there are no prices to check. It starts when FundedSky X is switched on.' })}</div>`; }
   // trade accounts: found on the server by FundedSky account id, trade id or email
   function findAccts() { const q = S.aq.trim(); if (q === S.aqDone) return; S.aqDone = q; if (q.length < 2) { S.ares = null; return; } S.ares = 'busy';
     F.api('/trade/accounts?q=' + encodeURIComponent(q)).then((d) => { if (S.aq.trim() === q) { S.ares = d.rows; render(); } }).catch((e) => { S.ares = { err: e.message }; render(); }); }
@@ -312,12 +312,12 @@ function startBoard(root) {
     F.api('/trade/accounts?q=' + encodeURIComponent(fs)).then((d) => { const hit = (d.rows || []).filter((r) => r.fs === fs); if (hit.length === 1 && S.aq === fs) openAcct(hit[0].id); else render(); }).catch((e) => toast(e.message));
   }
   function openAcct(id) { S.acct = { id, d: null, err: '' }; S.drawer = { t: 'acct' }; F.api('/trade/accounts/' + id).then((d) => { if (S.acct && S.acct.id === id) S.acct.d = d; render(); }).catch((e) => { if (S.acct) S.acct.err = e.message; render(); }); }
-  // Futures platforms, read only: accounts sold before FundedSky Trade keep their platform name; the old settings are shown, not changed
+  // Futures platforms, read only: accounts sold before FundedSky X keep their platform name; the old settings are shown, not changed
   const OLDSET = { autoCreate: 'Open Accounts Automatically After Payment', retrySetup: 'Retry Failed Setup Steps 3 Times', autoReset: 'Apply Resets Automatically After Payment', closeInactive: 'Close Accounts With No Trades for 30 Days', proBlock: 'Block Trading Until the Market Data Declaration Is Signed', defPlat: 'Default Platform' };
   function vLegacy() { const pst = F.paged('plat.accts', '/accounts/page', { q: S.lq.trim(), per: 50, era: 'futures' }, render); const L = (pst.rows || []).map(toPA); const st = F.st('platforms.settings', {}) || {};
     const keys = Object.keys(st).filter((k) => st[k] !== undefined && st[k] !== null && st[k] !== '');
     const val = (v) => (v === true ? 'On' : v === false ? 'Off' : esc(String(v)));
-    return `${ph('Futures Platforms (Read Only)', 'Accounts sold before FundedSky Trade, with the platform they were sold on, and the platform settings as they were last saved. Nothing here can be changed; new accounts all trade on FundedSky Trade.')}
+    return `${ph('Futures Platforms (Read Only)', 'Accounts sold before FundedSky X, with the platform they were sold on, and the platform settings as they were last saved. Nothing here can be changed; new accounts all trade on FundedSky X.')}
       <div class="card m0"><div class="ch lgf"><input type="search" placeholder="Search Account or Trader" value="${esc(S.lq)}" data-live="lq" data-key="lq" aria-label="Search accounts"></div>
       ${table(['Account', 'Trader', 'Platform', 'Status', 'Opened'], L.map((a) => [`<span class="il">${XL('Risk', 'accounts?acct=' + a.id, a.id, 'lnk mono')}${a.f ? b('Funded', 'sched plain') : ''}</span>`, UL(a.t, a.uid), esc(a.plat || '—'), b(a.st, a.st === 'Active' ? 'live' : a.st === 'Paused' || a.st === 'Passed' ? 'draft' : 'ended'), `<span class="hint">${a.made}</span>`]), { empty: F.pagedEmpty(pst, 'accounts') ? 'Loading accounts…' : S.lq.trim() ? 'No futures accounts match.' : 'No accounts were sold on a futures platform.' })}${F.pager('plat.accts')}</div>
       ${card('Saved Platform Settings', 'Read Only', keys.length ? kv(keys.map((k) => [esc(OLDSET[k] || (k.startsWith('live') ? k.slice(4) + ' Connection Is Live' : k)), val(st[k])])) : '<div class="empty">No platform settings were saved.</div>', '', 'tc-mt')}`; }
@@ -328,7 +328,7 @@ function startBoard(root) {
   const APP = { title: 'Trading Platforms', searchPh: 'Find a Market',
     search: (q) => (C ? C.markets.filter((m) => (m.label + ' ' + m.name).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map((m) => [m.label + ' · ' + (m.name || m.id), STN[m.status], 'findM', m.label]) : []),
     stats: () => { const n = counts(); const all = C && C.halt && C.halt.all; return [['Trading', !C ? '—' : all ? 'Halted' : 'On', all ? 'warnt' : ''], ['Halted Markets', C ? n.h : '—', n.h ? 'warnt' : ''], ['Stale Prices', C && C.feed.on ? n.stale : '—', n.stale ? 'warnt' : ''], ['Waiting to Be Funded', HAND.length]]; },
-    areas: [{ h: 'FundedSky Trade' }, { id: 'ov', n: 'Overview', b: () => (C && C.halt && C.halt.all ? '!' : null), bad: true, tabs: [['overview', 'Overview']] }, { id: 'mk', n: 'Markets', b: () => (C ? counts().h + counts().co || null : null), tabs: [['markets', 'Markets'], ['feed', 'Feed Health', () => (C ? counts().stale || null : null), 1]] },
+    areas: [{ h: 'FundedSky X' }, { id: 'ov', n: 'Overview', b: () => (C && C.halt && C.halt.all ? '!' : null), bad: true, tabs: [['overview', 'Overview']] }, { id: 'mk', n: 'Markets', b: () => (C ? counts().h + counts().co || null : null), tabs: [['markets', 'Markets'], ['feed', 'Feed Health', () => (C ? counts().stale || null : null), 1]] },
       { id: 'fee', n: 'Trading Fees', tabs: [['fees', 'Trading Fees']] }, { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
       { h: 'Earlier' }, { id: 'old', n: 'Futures Platforms', tabs: [['legacy', 'Read Only']] }],
     views: { overview: vOverview, markets: vMarkets, feed: vFeed, fees: vFees, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
@@ -434,7 +434,7 @@ function startBoard(root) {
   DEEP();
   window.addEventListener('hashchange', () => { if (!root.isConnected) return; if ('drawer' in S) S.drawer = null; DEEP(); render(); const mm = root.querySelector('.main'); if (mm) mm.scrollTop = 0; });
   if (APP.tick) { const tk = setInterval(() => { if (!root.isConnected) { clearInterval(tk); return; } APP.tick(); }, 3000); }
-  // FundedSky Trade controls: admins, risk and finance (the server refuses other roles)
+  // FundedSky X controls: admins, risk and finance (the server refuses other roles)
   loadC();
   loadV2();
   loadFees();

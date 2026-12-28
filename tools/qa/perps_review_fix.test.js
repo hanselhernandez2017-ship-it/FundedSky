@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Reviewer part 1 (money and engine) fixes for FundedSky Trade, on real engine fills with a fake price feed:
+// Reviewer part 1 (money and engine) fixes for FundedSky X, on real engine fills with a fake price feed:
 //   competition ranking from trade_fills and end() closing at the mark; Fee Back capped at each account's share of its order;
 //   the UTC day rolls before a resting fill is judged; staff Close/Pause from the Trading board through perpsw with a second
 //   person and a neutral reason; a paused funded account cannot request a payout; the per-trader funded cap; the deploy-overlap
@@ -87,7 +87,7 @@ test.after(async () => {
 });
 
 // ---------- 1. competitions ----------
-T2('comps: entrants trading on FundedSky Trade are ranked from trade_fills; end() closes at the mark and stores the winner', async () => {
+T2('comps: entrants trading on FundedSky X are ranked from trade_fills; end() closes at the mark and stores the winner', async () => {
   const id = 'C-QA' + crypto.randomBytes(2).toString('hex').toUpperCase(); const today = comps.todayUTC();
   const before = await db.one("SELECT v FROM kv WHERE k='content.competitions'"); const W0 = await db.one("SELECT v FROM kv WHERE k='store.competitions.winners'"); const T0 = await db.one("SELECT v FROM kv WHERE k='store.competitions.tiers'");
   const ann = await db.one("SELECT v FROM kv WHERE k='comps.announced'");
@@ -129,7 +129,7 @@ T2('comps: entrants trading on FundedSky Trade are ranked from trade_fills; end(
   }
 });
 
-T2('comps: end() waits (nothing ends) while a FundedSky Trade account cannot close; staff get a 409', async () => {
+T2('comps: end() waits (nothing ends) while a FundedSky X account cannot close; staff get a 409', async () => {
   const id = 'C-QB' + crypto.randomBytes(2).toString('hex').toUpperCase(); const today = comps.todayUTC();
   const before = await db.one("SELECT v FROM kv WHERE k='content.competitions'"); const ann = await db.one("SELECT v FROM kv WHERE k='comps.announced'");
   const content = require('../../server/content');

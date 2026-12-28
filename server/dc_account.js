@@ -7,7 +7,7 @@
 // Not linked: "Link your FundedSky account first", with a button to Settings › Profile. Banned or deleted profiles get nothing.
 // Mock and test traders are not filtered: they see their own data like anyone else.
 //
-// The numbers are FundedSky Trade's own (the account is a FundedSky Trade account, shown as T<id>):
+// The numbers are FundedSky X's own (the account is a FundedSky X account, shown as T<id>):
 // - the trade account row (trade_accounts, linked by fs_account) holds the rules snapshot (trade_accounts.rules, from rules.js
 //   snapshotForTrade) and the day start equity; the engine (trade/engine.js state) gives the live equity and the rule lines, the same
 //   numbers the trade screen and the back office show. Without the engine the balance is shown and the live fields say so.
@@ -73,7 +73,7 @@ const cmd = (what, fn) => async (ctx) => (tooFast(String(ctx.uid || '')) ? { now
 // ---------- accounts ----------
 // The account option as typed or picked: FS-50K-1234 style ids only
 const acctArg = (v) => { const s = String(v == null ? '' : v).trim().toUpperCase(); return /^[A-Z0-9][A-Z0-9-]{1,39}$/.test(s) ? s : ''; };
-// Everything the answers need for one trader: the FundedSky accounts, their FundedSky Trade accounts, payouts and competitions
+// Everything the answers need for one trader: the FundedSky accounts, their FundedSky X accounts, payouts and competitions
 async function load(u) {
   const core = require('./core'); const cat = await core.catalog(); const uid = u.id;
   const [accts, pays, trades] = await Promise.all([
@@ -90,7 +90,7 @@ function pick(L, arg, max) {
   if (!L.open.length) return { msg: 'You have no open accounts right now.' };
   return { list: L.open.slice(0, max), more: Math.max(0, L.open.length - max) };
 }
-// ---------- the FundedSky Trade view of one account ----------
+// ---------- the FundedSky X view of one account ----------
 const KIND = { eval: 'Evaluation', funded: 'Funded', comp: 'Competition' };
 const planName = (L, a) => { const p = ((L.cat && L.cat.plans) || []).find((y) => y.id === a.plan); return String((p && (p.short || p.name)) || a.plan || '').replace(/ Plan$/, '').replace(/^./, (ch) => ch.toUpperCase()); };
 const guard = (p, ms) => Promise.race([Promise.resolve().then(() => p), new Promise((_, rej) => setTimeout(() => rej(new Error('timed out')), ms).unref())]);
@@ -132,11 +132,11 @@ function eligibility(a, x, pay, u) {
   const rs = pay.reasons.slice(0, 3).map((r) => '• ' + String(r).replace(/\.\s*$/, ''));
   return 'Not yet:\n' + rs.join('\n') + (pay.reasons.length > 3 ? `\n• and ${pay.reasons.length - 3} more (see Payouts in your dashboard)` : '');
 }
-// One account's embed: the FundedSky Trade account (T<id>), equity, day start equity and the rule lines. pay: finconn's payoutState for a
+// One account's embed: the FundedSky X account (T<id>), equity, day start equity and the rule lines. pay: finconn's payoutState for a
 // funded account. cm: the competition, for a competition account; u: the asker
 function accountEmbed(v, pay, now, cm, u) {
   const a = v.a; const S = v.S; const lv = v.lv; const F = []; const reset = DC().tstamp(resetAt(now), 't');
-  if (!v.t) { F.push(field('FundedSky Trade Account', 'Not opened yet. It appears in FundedSky Trade as soon as your account is ready.', false)); return DC().embed({ title: titleOf(v), description: `**${a.phase}**`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F }); }
+  if (!v.t) { F.push(field('FundedSky X Account', 'Not opened yet. It appears in FundedSky X as soon as your account is ready.', false)); return DC().embed({ title: titleOf(v), description: `**${a.phase}**`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F }); }
   const eq = lv.equity != null ? lv.equity : lv.balance; const since = eq != null ? eq - v.start : null;
   F.push(field(lv.live ? 'Equity' : 'Balance', eq == null ? '—' : `${money(eq)} (${signed(since)} since start)` + (lv.live ? '' : '\nLive equity is unavailable right now'), true));
   F.push(field('Day Start Equity', lv.dse != null ? `${money(lv.dse)}\nSet at 00:00 UTC, next ${reset}` : `Set at the next 00:00 UTC (${reset})`, true));
@@ -151,7 +151,7 @@ function accountEmbed(v, pay, now, cm, u) {
   F.push(field('Leverage', levText(S.lev), false));
   F.push(field('Status', lv.status === 'active' ? 'Active' : String(lv.status).replace(/^./, (ch) => ch.toUpperCase()), true));
   F.push(field('Payout Eligibility', eligibility(a, { split: S.payout ? S.payout.split : null }, pay, u), false));
-  return DC().embed({ title: titleOf(v), description: `**${a.phase}** on FundedSky Trade`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F });
+  return DC().embed({ title: titleOf(v), description: `**${a.phase}** on FundedSky X`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id)), fields: F });
 }
 async function accountRun(ctx) {
   const who = await asker(ctx); if (who.answer) return who.answer; const u = who.u;
@@ -193,7 +193,7 @@ async function rulesRun(ctx) {
   const arg = acctArg(ctx.opts.account); if (ctx.opts.account != null && String(ctx.opts.account).trim() && !arg) return 'That is not an account number. Pick one from the list as you type.';
   const L = await load(u); const p = pick(L, arg, 1); if (p.msg) return p.msg; const a = p.list[0];
   const v = await viewOf(L, a); const cm = a.comp ? L.compsAll.find((c) => c.id === a.comp) : null;
-  if (!v.t) return `${a.id} has no FundedSky Trade account yet, so it has no rules to show. They appear as soon as the account is opened.`;
+  if (!v.t) return `${a.id} has no FundedSky X account yet, so it has no rules to show. They appear as soon as the account is opened.`;
   const F = ruleRows(v, cm).slice(0, 24).map(([n, l, w, st]) => field(n, `${l}\n${w === '—' ? '' : w + ' · '}**${st}**`, true));
   const e = DC().embed({ title: 'Rules for This Account', description: `${titleOf(v)}\nRules only change for new accounts. Every plan and size: Resources in your dashboard.`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id) + '&tab=rules'), fields: F });
   return { content: !arg && L.open.length > 1 ? `Your newest open account. You have ${L.open.length}; pick another with the account option.` : '', embeds: [e] };
@@ -305,7 +305,7 @@ async function faqChoices(ctx) {
 const ACCT_OPT = { type: 3, name: 'account', description: 'One of your open accounts (leave empty for all)', required: false, autocomplete: true, max_length: 40 };
 module.exports = {
   commands: {
-    account: { def: { description: 'Your FundedSky Trade account: equity, day start equity, loss lines, leverage and payouts', options: [ACCT_OPT] }, run: cmd('/account', accountRun) },
+    account: { def: { description: 'Your FundedSky X account: equity, day start equity, loss lines, leverage and payouts', options: [ACCT_OPT] }, run: cmd('/account', accountRun) },
     rules: { def: { description: 'The perps trading rules of one of your accounts', options: [Object.assign({}, ACCT_OPT, { description: 'One of your open accounts (leave empty for the newest)' })] }, run: cmd('/rules', rulesRun) },
     promo: { def: { description: 'The current FundedSky promo code' }, run: cmd('/promo', promoRun) },
     refer: { def: { description: 'Your affiliate link, or how to become an affiliate' }, run: cmd('/refer', referRun) },

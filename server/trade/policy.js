@@ -1,4 +1,4 @@
-// FundedSky Trade: account rules, asked by engine.js inside the account's locked transaction.
+// FundedSky X: account rules, asked by engine.js inside the account's locked transaction.
 //
 // practice  $50,000 simulated (kv trade.cfg startBalance), resettable, no rules beyond margin and liquidation (engine.js).
 // eval | funded | comp  prop accounts (trade_accounts.fs_account = accounts.id, rules = rules.snapshotForTrade). Before an order:

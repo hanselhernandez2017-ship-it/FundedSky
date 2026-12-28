@@ -247,7 +247,7 @@ const TRADING_PHASES = ['active'];
 // during the day; it is told once ('below') and closeDay decides at the rollover. The daily loss limit is unchanged.
 function applyTrade(cat, a, t, opt = {}) {
   if (!TRADING_PHASES.includes(a.phase)) return { a: { ...a }, events: [], ignored: true };
-  // Perps accounts are judged by FundedSky Trade (perpsCheck on equity, in the engine), never here: the trade moves the numbers only
+  // Perps accounts are judged by FundedSky X (perpsCheck on equity, in the engine), never here: the trade moves the numbers only
   if (isPerps(cat, a)) { const b = { ...a }; b.balance = round2(Number(b.balance) + Number(t.pnl)); b.today_pnl = round2(Number(b.today_pnl) + Number(t.pnl)); b.last_trade_at = t.ts || new Date(); return { a: b, events: [] }; }
   const r = rulesFor(cat, a); const ev = [];
   a = { ...a };
@@ -448,7 +448,7 @@ function payoutStop(a, cb) {
 // Max loss is static (from the starting balance) on evaluations. A funded block with maxLossType 'trailing_lock' (owner, Dec 22 2026)
 // trails: the line is the highest closed balance minus the max loss, it never moves down, and it stops (locks) at the starting balance
 // (trailLines). The daily loss limit is a breach, measured from the day's starting equity (the
-// higher of balance and equity at 00:00 UTC). Trading days are UTC days. Checks run in FundedSky Trade (perpsCheck); applyTrade
+// higher of balance and equity at 00:00 UTC). Trading days are UTC days. Checks run in FundedSky X (perpsCheck); applyTrade
 // and closeDay never breach or pass a perps account.
 const PERPS_LEV = Object.freeze({ btc_eth: 10, top10: 5, crypto: 3, equity: 4, metals_energy: 8, fx: 0 });
 // The top-10 coins by market value (BTC and ETH have their own class first). A rule set's own top10 list replaces this one.
@@ -628,7 +628,7 @@ function levCap(S, ins) {
   return Math.max(0, Math.floor(cap));
 }
 
-// The rules FundedSky Trade keeps on a prop trade account (trade_accounts.rules), or null for a futures account.
+// The rules FundedSky X keeps on a prop trade account (trade_accounts.rules), or null for a futures account.
 // lines: the equity levels (max loss, target); the daily line moves with each day's starting equity (perpsLines).
 function snapshotForTrade(cat, a) {
   if (!a || !isPerps(cat, a)) return null;

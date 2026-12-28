@@ -1,4 +1,4 @@
-/* FundedSky Trade v2: the live entry (trade.<base>, built by scripts/build-trade2.js --live). The engine is the live adapter
+/* FundedSky X v2: the live entry (trade.<base>, built by scripts/build-trade2.js --live). The engine is the live adapter
    (nothing on window can replace it); there is no mock and there are no demo states here, and the build fails if either gets in.
 
    Addresses:
@@ -40,5 +40,5 @@ boot((q) => {
   };
 }, () => (document.documentElement.dataset.fsEngine === '1'
   /* served for an engine account (server/index.js marks the page): the old platform would only send it back here */
-  ? 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="' + location.protocol + '//' + location.host.replace(/^trade\./, 'app.') + '/">Open Dashboard</a>'
-  : 'FundedSky Trade could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>'));
+  ? 'FundedSky X could not start. <a href="">Try Again</a> or <a href="' + location.protocol + '//' + location.host.replace(/^trade\./, 'app.') + '/">Open Dashboard</a>'
+  : 'FundedSky X could not start. <a href="">Try Again</a> or <a href="?v=1">Use The Old Platform</a>'));

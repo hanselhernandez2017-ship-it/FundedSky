@@ -59,7 +59,7 @@ ${file === 'home.html' ? '</script><script src="/static/welcome.js" defer></scri
 ${tail}
 </script></body></html>`);
   };
-  page('home.html', 'FundedSky: Get Funded to Trade Perps. Keep 80% of the Profit.', 'Trade crypto perps and more on FundedSky Trade. Pass one evaluation with no time limit, then keep 80% of the profit. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
+  page('home.html', 'FundedSky: Get Funded to Trade Perps. Keep 80% of the Profit.', 'Trade crypto perps and more on FundedSky X. Pass one evaluation with no time limit, then keep 80% of the profit. One-time payment, no monthly fees, payouts reviewed in 1 to 2 business days.', { page: 'home' });
   page('packs.html', 'FundedSky Packs: Open a Pack, Change Your Account', 'Free packs come with every multi-account order: checkout discounts, payout perks and collectible status cards. The odds for every pack are published.', { page: 'packs' });
   page('competitions.html', 'FundedSky Competitions: Trade for Free, Win a Funded Account', 'Free trading competitions with a practice account. See the live leaderboard, the prizes and past winners. The top traders win funded accounts.', { page: 'competitions' });
   // the blog list and the article page (server/index.js /blog routes); their titles and tags are set per page by server/seo.js

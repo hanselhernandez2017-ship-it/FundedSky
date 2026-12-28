@@ -144,7 +144,7 @@ T2('switch.pick: a funded account never opens on the engine, in any mode, new or
 });
 
 // ---------- purchase -> provisioning -> active ----------
-T2('mode off (default): a staff purchase opens on FundedSky Trade; nothing is queued for the engine', async () => {
+T2('mode off (default): a staff purchase opens on FundedSky X; nothing is queued for the engine', async () => {
   await setMode('off'); const st = await mkUser('support');
   const { id } = await buy(st); const t = await ta(id);
   assert.equal(t.engine, 'fs'); assert.equal(t.status, 'active'); assert.equal(t.ext_id, null);
@@ -187,7 +187,7 @@ T2('staff mode: a staff purchase queues a PTE account in the purchase transactio
   const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]);
   const again = await db.tx((c) => B.openFor(c, a)); assert.equal(again.created, false); assert.equal(Number(again.id), Number(t.id));
 });
-T2('staff mode: a trader purchase stays on FundedSky Trade; a rolled-back purchase leaves nothing', async () => {
+T2('staff mode: a trader purchase stays on FundedSky X; a rolled-back purchase leaves nothing', async () => {
   await setMode('staff'); const tr = await mkUser('trader');
   const { id } = await buy(tr); const t = await ta(id); assert.equal(t.engine, 'fs'); assert.equal(await prov(t.id), null);
   const st = await mkUser('support');
