@@ -86,3 +86,4 @@ agents propose additions under "Backlog updates" in their report. Status: Todo, 
 - [LEG/SUP] Wording differences once the engine team answers (price source, funding interval, slippage bound, halted markets, daily loss base, funded trailing). Publish only when traders move.
 - [FIN] Payout split in our ledger (profitShareRate 1); Balance Card mode. [RISK] Engine risk flags vs riskscan.
 - [ENG] Trading Engine page: Reconciliation panel (kv pte.reconcile.report) + Run Check Now admin route (reconcile.nightly()).
+- [RISK/ENG] Engine Risk Flag row: lock "What It Does" (server forces Alert Only); feed PTE positions to the leverage/OI detectors; decide what a pause rule does during a payout lock (today: skipped); test the uncertain-answer path of the PTE pause.
