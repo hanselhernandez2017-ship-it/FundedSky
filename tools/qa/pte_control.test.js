@@ -143,6 +143,79 @@ test('dispute opened pauses (CLOSE_ONLY), a repeat does nothing, dispute closed 
   assert.ok(u2.skipped || u2.dup);
 });
 
+test('a newer pause supersedes a queued unpause: when the engine recovers the account stays Close Only', async () => {
+  const G = await makeAccount(6);
+  const k = 'dispute:QA-' + TAG + ':' + G.fsId;
+  assert.equal((await PW.pause(G.fsId, { reason: 'Payment dispute under review', key: k })).status, 'paused');
+  await caughtUp(G); assert.equal((await row(G.taId)).status, 'paused');
+  await next({ status: 500, method: 'PUT', commit: false });
+  const u = await PW.unpause(G.fsId, { reason: 'Payment dispute closed', key: k + ':end' });
+  assert.ok(u.queued, JSON.stringify(u));
+  const p2 = await PW.pause(G.fsId, { reason: 'Payment dispute under review', key: 'dispute:QA2-' + TAG + ':' + G.fsId });
+  assert.ok(p2.already, 'already paused on the engine'); 
+  const old = await db.one('SELECT status, last_error FROM pte_controls WHERE key=$1', ['unpause:' + k + ':end']);
+  assert.equal(old.status, 'done'); assert.match(old.last_error, /^Superseded by pause /);
+  await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [G.taId]);
+  await C.run();
+  assert.equal(acct(G.ext).mode, 'CLOSE_ONLY', 'never reopened by the stale unpause'); assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY']);
+  // a retried webhook repeating the old unpause key does nothing and cancels nothing
+  const again = await PW.unpause(G.fsId, { reason: 'Payment dispute closed', key: k + ':end' }); assert.ok(again.dup);
+  assert.deepEqual(modes(G), ['TRADING_CLOSE_ONLY']);
+});
+
+test('mirror: an unpause (dispute won) supersedes a queued pause, so the account is not trapped in Close Only', async () => {
+  const H = await makeAccount(7);
+  const k = 'dispute:QA-' + TAG + ':' + H.fsId;
+  await next({ status: 500, method: 'PUT', commit: false });
+  const p = await PW.pause(H.fsId, { reason: 'Payment dispute under review', key: k });
+  assert.ok(p.queued, JSON.stringify(p));
+  const u = await PW.unpause(H.fsId, { reason: 'Payment dispute closed', key: k + ':end' });
+  assert.ok(u.skipped, 'nothing to reopen: the pause never reached the engine');
+  const old = await db.one('SELECT status, last_error FROM pte_controls WHERE key=$1', ['pause:' + k]);
+  assert.equal(old.status, 'done'); assert.match(old.last_error, /^Superseded by unpause /);
+  await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [H.taId]);
+  await C.run();
+  assert.deepEqual(modes(H), [], 'no Close Only sent'); assert.equal((await row(H.taId)).status, 'active');
+});
+
+test('a pause sent but not ingested yet still lets the unpause through (status lags the engine by seconds)', async () => {
+  const J = await makeAccount(8);
+  // as if a pause was sent a moment ago and its TRADING_MODE_SET is not applied yet: trade_accounts still says active
+  await db.q("INSERT INTO pte_controls(acct_id, op, key, reason, status) VALUES($1,'pause',$2,'Payment dispute under review','done')", [J.taId, 'pause:lag-' + TAG]);
+  const u = await PW.unpause(J.fsId, { reason: 'Payment dispute closed', key: 'lag-' + TAG + ':end' });
+  assert.equal(u.status, 'active', JSON.stringify(u)); assert.deepEqual(modes(J), ['TRADING_OPEN']);
+  // and the mirror: an unpause sent, the status still paused -> a new pause is sent, not answered "already"
+  await db.q("UPDATE trade_accounts SET status='paused' WHERE id=$1", [J.taId]);
+  const p = await PW.pause(J.fsId, { reason: 'Under review', key: 'lag2-' + TAG });
+  assert.equal(p.status, 'paused', JSON.stringify(p)); assert.deepEqual(modes(J), ['TRADING_OPEN', 'TRADING_CLOSE_ONLY']);
+  await caughtUp(J);
+});
+
+test('staff on the Trading Engine page supersede queued system pauses and unpauses', async () => {
+  const K = await makeAccount(9);
+  await next({ status: 500, method: 'PUT', commit: false });
+  assert.ok((await PW.pause(K.fsId, { reason: 'Under review', key: 'st-' + TAG })).queued);
+  const sup = await C.supersede(K.taId, 'staff', 'staff OPEN');
+  assert.equal(sup.length, 1);
+  await db.q("UPDATE pte_controls SET next_at=now() WHERE acct_id=$1", [K.taId]);
+  await C.run(); assert.deepEqual(modes(K), []);
+});
+
+test('a control waiting on an account still provisioning is alerted after DEFER_ALERT_AT waits', async () => {
+  const L = await makeAccount(10);
+  await db.q("UPDATE trade_accounts SET status='provisioning' WHERE id=$1", [L.taId]);
+  const r = await PW.close(L.fsId, { reason: 'Order refunded', key: 'prov-' + TAG });
+  assert.ok(r.queued && r.waiting, JSON.stringify(r)); assert.equal(acct(L.ext).status, 'ACTIVE');
+  alerts.length = 0;
+  await db.q('UPDATE pte_controls SET defers=$2, next_at=now() WHERE acct_id=$1', [L.taId, C.DEFER_ALERT_AT - 1]);
+  await C.run();
+  assert.ok(alerts.some((t) => t.includes(L.fsId) && /still not open on the engine/.test(t)), alerts.join(' | '));
+  await db.q("UPDATE trade_accounts SET status='active' WHERE id=$1", [L.taId]);
+  await db.q('UPDATE pte_controls SET next_at=now() WHERE acct_id=$1', [L.taId]);
+  await C.run(); assert.equal(acct(L.ext).status, 'CLOSED', 'sent once the account opens');
+  await caughtUp(L);
+});
+
 test('ban (closeTrader): every engine account of the trader closes with "Account closed by FundedSky"', async () => {
   const u = await db.one("INSERT INTO users(tid, email, pass_hash) VALUES($1, $2, 'x') RETURNING id", [TAG + 'U', TAG.toLowerCase() + '@example.test']);
   banUid = u.id;

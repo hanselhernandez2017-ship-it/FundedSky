@@ -776,7 +776,9 @@ function router(h) {
       out = await PW.endReview(id);
       await core.notify(null, a.user_id, out.status === 'paused' ? `Review finished on ${id}` : `Trading is open again on ${id}`, out.status === 'paused' ? 'Our review is done. New trades on this account stay paused for now: support will contact you.' : 'Our review is done. You can trade on this account again. Payouts follow the usual payout rules.', 'account?acct=' + id);
       await core.audit(req.user.id, 'account.endreview', id, { reason: why, from: 'review', to: 'active', trade: 'T' + ta.id, tradeStatus: out.status }); return { ok: true, phase: 'active', status: out.status }; }
-    await core.audit(req.user.id, 'account.' + act, id, Object.assign({}, req.body, { trade: 'T' + ta.id, status: out && out.status }));
+    await core.audit(req.user.id, 'account.' + act, id, Object.assign({}, req.body, { trade: 'T' + ta.id, status: out && out.status }, out && out.queued ? { queued: true, error: out.error } : {}));
+    // Trading Engine accounts: the engine did not confirm yet (down, timeout, refused for now); server/pte/control.js keeps retrying
+    if (out && out.queued) return { ok: true, status: out.status, queued: true, msg: 'Queued: the engine hasn\'t confirmed yet; we keep retrying.' };
     return { ok: true, status: out && out.status };
   }
   r.post('/accounts/:id/:action', h(async (req) => {

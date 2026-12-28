@@ -390,12 +390,13 @@ async function closeTrader(actorId, userId, why, note) {
   // FundedSky Trade (perps) accounts close through the engine (perpsw.close; the bridge mirrors phase and breach_reason), never here
   const PW = require('./perpsw'); const perps = [...(await PW.tradeMap((await db.all("SELECT id FROM accounts WHERE user_id=$1 AND phase IN ('active','passed','review')", [userId])).map((x) => x.id))).keys()];
   const closed = (await db.all("UPDATE accounts SET phase='closed', closed_at=now(), breach_reason=$2 WHERE user_id=$1 AND phase IN ('active','passed','review') AND NOT (id = ANY($3)) RETURNING id", [userId, CLOSED_BY_FS, perps])).map((x) => x.id);
-  const notClosed = [];
-  for (const id of perps) { try { const r = await PW.close(id, { reason: CLOSED_BY_FS, actor: actorId }); if (r && r.status === 'closed' && !r.already) closed.push(id); }
+  const notClosed = []; const queued = [];
+  // queued: a Trading Engine account the engine has not confirmed closed yet; server/pte/control.js keeps retrying and alerts risk
+  for (const id of perps) { try { const r = await PW.close(id, { reason: CLOSED_BY_FS, actor: actorId }); if (r && r.status === 'closed' && !r.already) closed.push(id); else if (r && r.queued) queued.push(id); }
     catch (e) { notClosed.push(id); console.error('close trader account', id, e.message); require('./integrations').alert('payout', `:warning: ${id} (FundedSky Trade) could not be closed (${e.message}). Close it by hand.`).catch(() => {}); } }
   for (const id of closed) await audit(actorId, 'account.close', id, { reason: why });
   require('./discord').syncSoon(userId);
-  if (closed.length || denied.length || left.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, Object.assign({ reason: why, closed, denied, left }, notClosed.length ? { notClosed } : {})]);
+  if (closed.length || denied.length || left.length || queued.length || notClosed.length) await db.q('INSERT INTO audit(actor_id,action,target,meta) SELECT $1, $2, tid, $4 FROM users WHERE id=$3', [actorId || null, 'user.accounts_closed', userId, Object.assign({ reason: why, closed, denied, left }, notClosed.length ? { notClosed } : {}, queued.length ? { queued } : {})]);
   return { closed, denied, left, notClosed };
 }
 // What changed between two saved values, for the audit log: { changes: { key: { from, to } } } for top-level keys (list items by
