@@ -6,13 +6,15 @@
      open() / close()
      focus({ market, iv })      which market and timeframe the q / book / trades / candle events are for
      setAccount(id)             whose `acct` events arrive (server id '123' or 'T123'; null: none)
-     on(event, cb) -> off       hello, mids, q, book, trades, candle, status, acct, signedout: cb(data, market, iv)
+     on(event, cb) -> off       hello, mids, q, book, trades, candle, status, acct, marks, signedout: cb(data, market, iv)
+                                (mids: the markets whose mid moved, 4 times a second, the whole list on connect; marks: the
+                                account's held markets whose mark moved, up to 10 times a second)
                                 'conn': cb({ state, since, reason }) on every connection change
      conn() · focused() · account() (the server id the stream carries) */
 
-const EVENTS = ['hello', 'mids', 'q', 'book', 'trades', 'candle', 'status', 'acct', 'signedout'];
+const EVENTS = ['hello', 'mids', 'q', 'book', 'trades', 'candle', 'status', 'acct', 'marks', 'signedout'];
 const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
-/* mids arrive every second, so this long without any event means the connection is dead */
+/* mids arrive at least every second, so this long without any event means the connection is dead */
 const SILENT_MS = 20000;
 /* after this many failures in a row the state reads 'down' instead of 'reconnecting' (retries go on) */
 const DOWN_AFTER = 5;

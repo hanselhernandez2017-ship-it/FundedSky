@@ -8,8 +8,11 @@
 // paging (limit, before, after), candle paging (before), market specs on every row, and a stable `code` on every refusal.
 //
 // The stream is one EventSource per tab: GET /api/trade/stream?m=<market>&iv=<interval>&acct=<id>. Events:
-//   hello {feed}, mids {id: mid} every second for the market list (one payload shared by every stream; at most 500 streams), q (the focused market's quote), book, trades, candle,
-//   status {id, halted, why, status}, acct (the whole account, on every change and every 3 s while it has positions or orders).
+//   hello {feed}, mids {id: mid} for the market list (the whole list when the stream opens, then every 250 ms the markets whose mid
+//   moved, or the whole list again after a second with none; one payload shared by every stream; at most 500 streams), q (the focused
+//   market's quote), book, trades, candle, status {id, halted, why, status}, acct (the whole account, on every change and every 3 s
+//   while it has positions or orders), marks {id: mark} (the marks the account's figures use, for the markets it holds, sent at most
+//   10 times a second when one moves; Trade 2 moves P&L, equity, margin and rule figures to them between acct events, marks.js).
 // Market status (the control board, engine.marketStatus / statusNow): status 'open' | 'close_only' | 'halted' on every market row,
 // on q and status events (sent again whenever the board changes), per position in the account state, and in the account list.
 // halted on a market row is true for a stale feed or a board halt; the staff reason is never sent to traders.
@@ -43,13 +46,20 @@ const keysIn = (v) => {
 
 const STREAMS = new Set(); const PER_IP = new Map();
 const MAX_PER_IP = 8; const MAX_ALL = 500;
-// the market list's mids, built once a second and sent to every open stream (not once per stream)
-let MIDS = { t: 0, s: '' }; let midsTimer = null;
+// the market list's mids, built every MIDS_MS and sent to every open stream (one payload, not one per stream): only the markets
+// whose mid moved since the last send (allMids comes over Hyperliquid's socket, so this costs no request weight), or the whole list
+// when a second has passed with nothing sent (the browser's stream watchdog and "Delayed" status count on an event every second).
+// A new stream gets the whole list once (midsAll).
+const MIDS_MS = 250;
+let MIDS = { t: 0, o: {} }; let midsTimer = null;
+const midsAll = () => { const F = require('./feed').get(); const o = {}; for (const i of F.list()) { const q = F.q.get(i.id); if (q && q.mid != null) o[i.id] = q.mid; } return o; };
+const midsEvent = (o) => `event: mids\ndata: ${JSON.stringify(o)}\n\n`;
 function midsTick() {
   if (!STREAMS.size) { clearInterval(midsTimer); midsTimer = null; return; }
-  const F = require('./feed').get(); const o = {}; for (const i of F.list()) { const q = F.q.get(i.id); if (q && q.mid != null) o[i.id] = q.mid; }
-  MIDS = { t: Date.now(), s: `event: mids\ndata: ${JSON.stringify(o)}\n\n` };
-  for (const S of STREAMS) { if (S.pte) continue; try { S.res.write(MIDS.s); } catch (e) { /* closed */ } }
+  const o = midsAll(); const d = {}; let n = 0; for (const k of Object.keys(o)) if (MIDS.o[k] !== o[k]) { d[k] = o[k]; n++; }
+  const now = Date.now(); if (!n && now - MIDS.t < 1000) return;
+  const s = midsEvent(n ? d : o); MIDS = { t: now, o };
+  for (const S of STREAMS) { if (S.pte) continue; try { S.res.write(s); } catch (e) { /* closed */ } }
 }
 
 // ---------- trading accounts ----------
@@ -418,7 +428,7 @@ function mount(app, { h, limit }) {
     STREAMS.add(S);
     if (m) { F.watch(m, 'book'); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv); }
     send('hello', Object.assign({ feed: F.name, market: m, iv, signedIn: !!S.user, status: m ? E.statusNow(m) : 'open' }, m ? {} : { unavailable: want }));
-    const onTick = (id) => { if (id === m) S.dirty.q = true; };
+    const onTick = (id) => { if (id === m) S.dirty.q = true; if (held.has(id)) marksSoon(); };
     const onBook = (id) => { if (id === m) { S.dirty.book = true; S.dirty.q = true; } };
     const onTrades = (id, L) => { if (id === m) { S.trades.push(...L); if (S.trades.length > 50) S.trades.splice(0, S.trades.length - 50); } };
     const onCandle = (id, civ, bar) => { if (id === m && civ === iv) S.dirty.candle = bar; };
@@ -426,27 +436,45 @@ function mount(app, { h, limit }) {
     // the control board changed a market's status: the focused market's status again, and the account (its positions' statuses)
     const onControls = () => { onStatus(m); pushAcct(); };
     F.on('tick', onTick); F.on('book', onBook); F.on('ctx', onTick); F.on('trades', onTrades); F.on('candle', onCandle); F.on('halt', onStatus); F.on('resume', onStatus);
-    // account updates for the signed-in user
-    let acctTimer = null; let hasLive = false;
-    const pushAcct = () => { if (!S.acct || acctTimer) return; acctTimer = setTimeout(async () => { acctTimer = null; try { const st = await stateOf(S.acct); if (st) { hasLive = !!(st.sum.positions.length || st.orders.length); send('acct', st); } } catch (e) { /* next time */ } }, 120); };
+    // account updates for the signed-in user: a change is read 25 ms after it is announced (a fill's several events become one
+    // read), one read at a time, and a change announced during a read is read again after it, so states are never sent out of order
+    let acctTimer = null; let hasLive = false; let reading = false; let again = false;
+    // held: the markets of the last state sent, with the mark that state used (marks below sends only the ones that moved since)
+    let held = new Map();
+    const readAcct = async () => {
+      acctTimer = null; if (reading) { again = true; return; } reading = true;
+      try { const st = await stateOf(S.acct); if (st && STREAMS.has(S)) { hasLive = !!(st.sum.positions.length || st.orders.length); held = new Map(st.sum.positions.map((p) => [p.market, p.mark])); send('acct', st); } } catch (e) { /* next time */ } finally { reading = false; }
+      if (again && STREAMS.has(S)) { again = false; pushAcct(); }
+    };
+    const pushAcct = () => { if (!S.acct || acctTimer) return; acctTimer = setTimeout(readAcct, 25); };
+    // the marks the account's figures use (engine summary: the feed's quote mark), for the markets it holds, when one moved
+    const marks = () => {
+      if (!held.size) return; let d = null;
+      for (const [id, was] of held) { const q = F.quote(id); const mk = q && q.mark; if (mk > 0 && mk !== was) { (d = d || {})[id] = mk; held.set(id, mk); } }
+      if (d) send('marks', d);
+    };
+    // a held market's mid or mark moved: its mark goes out at once, at most every 50 ms (the 100 ms tick below also checks, for a
+    // Hyperliquid mark that has just gone stale, when the engine falls back to the mid)
+    let marksTimer = null; let marksAt = 0;
+    const marksSoon = () => { if (marksTimer) return; marksTimer = setTimeout(() => { marksTimer = null; marksAt = Date.now(); marks(); }, Math.max(0, 50 - (Date.now() - marksAt))); };
     const onAcct = (id) => { if (id === S.acct) pushAcct(); };
     if (S.acct) pushAcct();
     E.on('acct', onAcct); E.on('liquidated', onAcct); E.on('controls', onControls); if (m && E.statusNow(m) !== 'open') onStatus(m);
     const tick = () => {
-      if (!m) return; const D = S.dirty;
+      marks(); if (!m) return; const D = S.dirty;
       if (D.q) { D.q = false; const q = F.quote(m); if (q) send('q', quoteOut(m, q)); }
       if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { m, bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t }); }
       if (S.trades.length) { send('trades', S.trades.splice(0)); }
       if (D.candle) { send('candle', D.candle); D.candle = null; }
     };
     const every = (ms, fn) => { const h0 = setInterval(fn, ms); S.timers.push(h0); };
-    every(100, tick); if (!midsTimer) { midsTimer = setInterval(midsTick, 1000); if (midsTimer.unref) midsTimer.unref(); } every(3000, () => { if (hasLive) pushAcct(); }); every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });
+    every(100, tick); if (!midsTimer) { midsTimer = setInterval(midsTick, MIDS_MS); if (midsTimer.unref) midsTimer.unref(); } every(3000, () => { if (hasLive) pushAcct(); }); every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });
     // a session signed out elsewhere (or expired) stops getting account updates
     every(60000, async () => { if (!S.sess) return; try { const ok = await require('../db').one('SELECT 1 FROM sessions WHERE token=$1 AND expires_at > now()', [S.sess]); if (!ok) { send('signedout', {}); res.end(); } } catch (e) { /* keep going */ } });
-    if (Date.now() - MIDS.t < 3000) res.write(MIDS.s); else midsTick();
+    res.write(midsEvent(midsAll()));
     const close = () => {
       if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
-      for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer);
+      for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer); if (marksTimer) clearTimeout(marksTimer);
       F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
       E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls);
       if (m) { F.unwatch(m, 'book'); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv); }

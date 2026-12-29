@@ -67,6 +67,15 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
     everyone; prop accounts' open-interest cap at most `thinOiPct` % unless kv `trade.markets` sets one. The ticket shows them
     (`GET /api/trade/limits?m=&acct=`).
 - **Mark:** Hyperliquid's mark while under 5 s old, else the last good mid (liquidation and TP/SL).
+- **Live figures** (Dec 29 2026): the stream's `marks` event carries the mark the server's own figures use for each market the
+  account holds (our engine: `feed.quote().mark`, sent within 50 ms of a tick and checked every 100 ms; engine accounts: `remark()`'s
+  rule, every 100 ms), only when one moved. Trade 2 (`engine/live/marks.js`) moves positions, P&L, equity, margin, free margin,
+  liquidation prices, rule figures and Risk Settings figures to them with the server's formulas and draws once per animation frame;
+  every `acct` state replaces them. The `acct` read follows an engine event after 25 ms (was 120), one read at a time. Market-list
+  `mids` go out every 250 ms with only the markets that moved (the whole list on connect and after a quiet second). Measured on the
+  lane: price tick to P&L / equity on screen 1.4-1.6 s mean (2.7-3.7 s worst) before, about 35-70 ms mean (under 250 ms worst) after;
+  fill to screen about 200 ms before, 75-110 ms after. Tests `tools/qa/trade_live_marks.test.js` (against `engine.summary`,
+  `rules.perpsCheck` and the engine accounts' `remark`).
 - **Margin:** cross margin (v1). Initial = notional / leverage; maintenance = notional / (2 × Hyperliquid max leverage).
 - **Payout lock** (owner, Dec 22 2026): a payout request on a funded account needs no open positions (payquote) and cancels its
   waiting orders. `trade_accounts.pay_lock` = the open payout's code (requested, approved or failed, a held Rise send included) until

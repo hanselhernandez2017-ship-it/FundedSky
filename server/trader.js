@@ -54,17 +54,25 @@ function liveEquity(ta, P, L) {
   if (ta.engine === 'pte') return require('./pte/live').view(ta, L) || { eq: bal, live: false, open: false, unknown: false };
   try { const F = require('./trade/feed').get(); if (!F || !P.length) return { eq: bal, live: false }; const sm = require('./trade/engine').summary(ta, P, [], (id) => F.quote(id), (id) => F.instrument(id)); return Number.isFinite(sm.equity) ? { eq: sm.equity, live: true } : { eq: bal, live: false }; } catch (e) { return { eq: bal, live: false }; }
 }
-function perpsOverlay(cat, a, x, r, q, ta, C) {
-  const P = (C.tpos || {})[ta.id] || [];
-  const S = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S) return;
-  const { eq, live, open, unknown } = liveEquity(ta, P, C.plive);
+// The price-dependent part of the overlay: equity, the day's base, the rule lines and room, today's loss and whether the room is
+// tight (Careful). Shared by perpsOverlay (the page) and live() (its refresh), so both show the same numbers. null without a snapshot.
+function perpsLive(cat, a, ta, P, L) {
+  const S = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S) return null;
+  const { eq, live, open, unknown } = liveEquity(ta, P, L);
   const dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
   const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: open != null ? open : P.length > 0, status: ta.status });
   if (unknown) ck.left = Object.assign({}, ck.left, { daily: null, max: null });
+  const used = Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
+  const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
+  return { S, eq, live, open, unknown, dse, ck, used, dll, ml, tight };
+}
+function perpsOverlay(cat, a, x, r, q, ta, C) {
+  const P = (C.tpos || {})[ta.id] || [];
+  const v = perpsLive(cat, a, ta, P, C.plive); if (!v) return;
+  const { S, eq, live, unknown, dse, ck, used, dll, ml } = v;
   let reason = ''; try { reason = require('./trade/api').reasonOf(ta) || ''; } catch (e) { reason = ''; }
   if (x.breach && ta.status === 'breached') reason = x.breach;
   const nm = { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[ta.status] || 'Active';
-  const used = Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
   x.perps = { tid: 'T' + ta.id, tstatus: ta.status, tname: nm, reason: ta.status === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, lines: ck.lines, left: ck.left,
@@ -83,10 +91,7 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
     x.lifetime = null; x.target = x.start; x.goal = 0;
   }
   if (ta.status !== 'active') { x.status = nm; x.st = ta.status === 'passed' ? 'ok' : ta.status === 'paused' ? 'wa' : ta.status === 'breached' ? 'no' : 'sk'; }
-  else if (x.status === 'Careful' || x.status === 'On Track') {
-    const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
-    x.status = tight ? 'Careful' : 'Active'; x.st = tight ? 'no' : 'ok';
-  }
+  else if (x.status === 'Careful' || x.status === 'On Track') { x.status = v.tight ? 'Careful' : 'Active'; x.st = v.tight ? 'no' : 'ok'; }
   const url = (() => { try { return require('./trade/bridge').tradeUrl(); } catch (e) { return 'https://trade.fundedsky.com'; } })();
   x.perps.url = ta.status === 'active' || ta.status === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;
 }
@@ -382,4 +387,22 @@ async function migrateOrderNames() {
     if (ch) await db.q('UPDATE orders SET lines=$2 WHERE id=$1', [o.id, JSON.stringify(L)]); }
   await db.q("INSERT INTO kv(k,v) VALUES('mig.orders.names','true'::jsonb) ON CONFLICT (k) DO NOTHING");
 }
-module.exports = { migrateOrderNames, certId, certIdOld, boot, acctView, certOff, LIFE, lifeCerts, myCodes, pointsPage };
+// GET /api/trader/live: the price-dependent SkyX figures of the trader's own perps accounts, for the dashboard to refresh its open
+// Accounts and Account pages without reading the whole boot (web/src/tr_pages3.js liveTick, every 2 s while the page is visible).
+// The same functions as boot() (perpsLive): our engine from trade_positions at the feed's marks, engine (PTE) accounts from the engine
+// through pte/live.js (its 5 s cache: at most one engine read per account per 5 s however many tabs ask). Only this user's rows.
+async function live(user) {
+  const tas = await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [user.id]); if (!tas.length) return { accounts: [] };
+  const ids = tas.map((t) => t.id); const fsIds = tas.map((t) => t.fs_account);
+  const [cat, A, P] = await Promise.all([core.catalog(), db.all('SELECT * FROM accounts WHERE user_id=$1 AND id = ANY($2::text[])', [user.id, fsIds]), db.all('SELECT * FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [ids])]);
+  const L = await require('./pte/live').many(tas).catch(() => ({}));
+  const out = [];
+  for (const ta of tas) {
+    const a = A.find((x) => x.id === ta.fs_account); if (!a || !R.isPerps(cat, a)) continue;
+    const v = perpsLive(cat, a, ta, P.filter((p) => String(p.acct_id) === String(ta.id)), L); if (!v) continue;
+    out.push({ id: a.id, tstatus: ta.status, eq: round2(v.eq), live: v.live, unknown: !!v.unknown, dayStart: round2(v.dse), lines: v.ck.lines, left: v.ck.left, dllUsed: v.used, tight: !!v.tight });
+  }
+  return { accounts: out, at: Date.now() };
+}
+
+module.exports = { live, migrateOrderNames, certId, certIdOld, boot, acctView, certOff, LIFE, lifeCerts, myCodes, pointsPage };
