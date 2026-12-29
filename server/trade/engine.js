@@ -37,6 +37,20 @@
 //                     stack. TP1 may carry on_fill: at its first fill, in the same transaction, the position's stop loss moves to
 //                     break-even (be) and / or becomes a trailing stop (trail), only ever tighter than the current one (afterTp1).
 //                     Engine (PTE) accounts do not have them (api.js).
+//             chase:  a limit order (stored as type 'limit' with a chase column) placed at the best bid (buy) / best ask (sell), never
+//                     through it (post-only: it never takes, so every fill is a maker fill at its own price, as any waiting limit). The
+//                     price loop moves it to the new best bid (ask) when the book runs away from it (buy: the best bid rose above it;
+//                     sell: the best ask fell below it), at most once per chaseMinMs (500 ms) per order; it never moves away from the
+//                     market (a falling bid leaves a buy where it is, and it fills there when the ask comes down to it, like any limit).
+//                     It ends, the unfilled rest cancelled with a bell and an audit row (trade.order.chase_end), when the best price is
+//                     more than chase.max % (0.1-10, default 1) from its first price, or after chase.ttl seconds (10-3600, default 300).
+//                     A move is one UPDATE (no account lock, like a trailing stop); margin and the position cap were checked at placement
+//                     at the furthest price it may chase to (a buy's first price + max %), and are checked again at the fill
+//                     (execResting), like every waiting limit. It cannot be moved by hand (cancel it and place a new one). Engine (PTE)
+//                     accounts do not have it (api.js refuses type 'chase'; Trade 2 hides it, caps.chase).
+//             slip:   a market order may carry its own max slippage (percent, 0.1-10): the walk then stops at min(slip, maxSlipPct) from
+//                     the mid instead of maxSlipPct (never above the engine's bound); the max-at-market refusal and the rest-cancelled
+//                     reason use the same bound. Other order types ignore it.
 // Thin        a market on thinMarkets, on a dex in thinDexes, or with 24h volume under thinVolume ($10M) is thin: leverage at
 //             most thinMaxLev (3) for every account, and for prop accounts an open-interest cap of at most thinOiPct (0.25%)
 //             unless kv trade.markets sets one for that market. limits() says so for the order ticket.
@@ -124,7 +138,7 @@ const PROP_KINDS = ['eval', 'funded', 'comp'];
 
 // kv trade.cfg overrides any of these (numbers; thinMarkets and thinDexes are lists of market ids and dex names)
 const DEF = { startBalance: 50000, takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 1000,
-  execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [] };
+  execDelayMs: 300, depthWindowMs: 3000, thinVolume: 10e6, thinMaxLev: 3, thinOiPct: 0.25, thinMarkets: [], thinDexes: [], chaseMinMs: 500 };
 const r6 = (x) => Math.round(x * 1e6) / 1e6;
 const r10 = (x) => Math.round(x * 1e10) / 1e10;
 const r2 = (x) => Math.round(x * 100) / 100;
@@ -625,7 +639,9 @@ function create(o) {
   }
   // trail (trailing stops only): { by 'px' | 'pct', value, activation, from (trail_base, null while waiting for its entry), best (trail_ext), active }
   const trailOut = (r) => ({ by: r.trail_by, value: +r.trail_val, activation: r.trail_act != null ? +r.trail_act : null, from: r.trail_base != null ? +r.trail_base : null, best: r.trail_ext != null ? +r.trail_ext : null, active: r.trail_ext != null });
-  const orderOut = (r) => Object.assign({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at }, r.trail_by ? { trail: trailOut(r) } : {}, r.leg_pct != null ? { leg: { no: r.leg_no, pct: +r.leg_pct }, then: r.on_fill || null } : {});
+  const orderOut = (r) => Object.assign({ id: r.id, cid: r.cid, market: r.market, side: r.side, type: r.type, px: r.px, trig: r.trigger_px, sz: r.sz, filled: +r.filled_sz, avg: r.avg_px, reduceOnly: r.reduce_only, parent: r.parent_id, status: r.status, reason: r.reason, lev: r.lev, at: r.created_at, upd: r.updated_at }, r.trail_by ? { trail: trailOut(r) } : {}, r.leg_pct != null ? { leg: { no: r.leg_no, pct: +r.leg_pct }, then: r.on_fill || null } : {}, r.chase ? { chase: chaseOut(r.chase) } : {});
+  // chase (chase orders only): { maxPct, ttlSec, from (its first price), until (ms), moves }
+  const chaseOut = (c) => ({ maxPct: +c.max, ttlSec: +c.ttl, from: +c.from, until: +c.until, moves: +c.n || 0 });
   // History for one account's current epoch, newest first. o: { limit (1-500, default 200), before (id: older rows), after (id: newer
   // rows, the `limit` next after it, so catching up never skips one) }. Orders page on (updated_at, id), the order they are listed in; fills and funding on id.
   const ID = /^\d{1,18}$/;
@@ -665,12 +681,15 @@ function create(o) {
     if (!ins) bad('That market is not available.');
     if (typeof b.cid !== 'string' || !CID.test(b.cid)) bad('The order is missing its id. Refresh the page and try again.');
     const side = b.side === 'buy' || b.side === 'sell' ? b.side : bad('Choose Buy / Long or Sell / Short.');
-    const type = b.type === 'market' || b.type === 'limit' ? b.type : bad('Choose Market or Limit.');
+    const type = b.type === 'market' || b.type === 'limit' || b.type === 'chase' ? b.type : bad('Choose Market, Limit or Chase.');
     // numbers come as numbers or number text only: a list ([1]) or true is not read as a number
     const num = (v) => (typeof v === 'number' || (typeof v === 'string' && NUMTXT.test(v)) ? +v : NaN);
     const sz0 = num(b.sz); if (!(sz0 > 0) || !Number.isFinite(sz0)) bad('Enter a size above zero.');
     const sz = INS.roundSz(sz0, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${stepTxt(ins)}.`);
     let px = null; if (type === 'limit') { const p = num(b.px); if (!(p > 0) || !Number.isFinite(p)) bad('Enter a limit price.'); px = INS.roundPx(p, ins.szDec); }
+    // chase: its own limits (percent, seconds); the price comes from the book (placeOrder). slip: a market order's own max slippage
+    const chase = type === 'chase' ? chaseIn(b.chase, num) : null;
+    const slip = slipIn(b.slip, num);
     const opt = (k) => (b[k] == null || b[k] === '' ? null : num(b[k]) > 0 && Number.isFinite(num(b[k])) ? INS.roundPx(num(b[k]), ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
     const sl = opt('sl'); const trail = trailIn(b.trail, ins) || null;
     if (trail && sl != null) bad(BOTH_SL);
@@ -678,8 +697,35 @@ function create(o) {
     const be = b.beAfterTp1 === true; const trailAfter = trailIn(b.trailAfterTp1, ins) || null;
     if ((be || trailAfter) && !tps) bad(NEED_LEGS);
     const reduceOnly = roIn(b.reduceOnly);
-    return { ins, market: m, cid: b.cid, side, type, sz, px, reduceOnly, tp, sl, trail, tps, onFill: be || trailAfter ? Object.assign({}, be ? { be: true } : {}, trailAfter ? { trail: { by: trailAfter.by, value: trailAfter.val } } : {}) : null };
+    return { ins, market: m, cid: b.cid, side, type, sz, px, reduceOnly, tp, sl, trail, tps, chase, slip, onFill: be || trailAfter ? Object.assign({}, be ? { be: true } : {}, trailAfter ? { trail: { by: trailAfter.by, value: trailAfter.val } } : {}) : null };
   }
+  // chase limits: { max: percent 0.1-10 (default 1), ttl: whole seconds 10-3600 (default 300) }; anything else is refused
+  const CHASE_FIXED = 'A chase order moves its own price. Cancel it and place a new one to change it.';
+  const CHASE = { max: 1, ttl: 300, maxLo: 0.1, maxHi: 10, ttlLo: 10, ttlHi: 3600 };
+  function chaseIn(v, num) {
+    if (v != null && (typeof v !== 'object' || Array.isArray(v))) bad('Chase settings are not valid. Refresh the page and try again.');
+    const x = v || {}; const pick = (k) => (x[k] == null || x[k] === '' ? null : num(x[k]));
+    const max = pick('maxPct'); const ttl = pick('ttlSec');
+    if (max != null && !(max >= CHASE.maxLo && max <= CHASE.maxHi)) bad(`The max chase distance must be between ${CHASE.maxLo}% and ${CHASE.maxHi}%.`);
+    if (ttl != null && !(Number.isInteger(ttl) && ttl >= CHASE.ttlLo && ttl <= CHASE.ttlHi)) bad(`The chase time limit must be a whole number of seconds from ${CHASE.ttlLo} to ${CHASE.ttlHi} (60 minutes).`);
+    return { max: max != null ? r6(max) : CHASE.max, ttl: ttl != null ? ttl : CHASE.ttl };
+  }
+  // a market order's max slippage: percent 0.1-10 -> fraction, or null (the engine's bound); placeOrder never lets it above maxSlipPct
+  function slipIn(v, num) {
+    if (v == null || v === '') return null; const p = num(v);
+    if (!(p >= 0.1 && p <= 10)) bad('Max slippage must be between 0.1% and 10%.');
+    return r6(p / 100);
+  }
+  // where a chase order rests now: the best bid (buy) / best ask (sell) of the book, never at or through the other side of the book or
+  // of the quote (crosses() fills a waiting limit on the quote): null when there is no such price (empty or crossed)
+  function chaseTarget(side, book, q, ins) {
+    if (!book || !book.bids || !book.asks || !book.bids.length || !book.asks.length) return null;
+    const bb = +book.bids[0][0]; const ba = +book.asks[0][0]; const qb = q && +q.bid > 0 ? +q.bid : null; const qa = q && +q.ask > 0 ? +q.ask : null;
+    if (side === 'buy') { const px = Math.min(bb, qb != null ? qb : bb); const ask = Math.min(ba, qa != null ? qa : ba); const r = INS.roundPx(px, ins.szDec); return r > 0 && r < ask ? r : null; }
+    const px = Math.max(ba, qa != null ? qa : ba); const bid = Math.max(bb, qb != null ? qb : bb); const r = INS.roundPx(px, ins.szDec); return r > 0 && r > bid ? r : null;
+  }
+  // the furthest price a chase may move to (its first price + / - max %)
+  const chaseBound = (side, ch) => (side === 'buy' ? +ch.from * (1 + ch.max / 100) : +ch.from * (1 - ch.max / 100));
   const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
   // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
   // pay_lock (a payout on this account is open, bridge.payLockSync): like paused, only reduce and close (cancels never come here)
@@ -706,7 +752,9 @@ function create(o) {
     return { order: orderOut(r), dup: true };
   }
   async function placeOrder(acctId, input) {
-    const c = await config(); const o = parse(input); const { ins } = o;
+    const c0 = await config(); const o = parse(input); const { ins } = o;
+    // a market order's own max slippage narrows the engine's bound for this order only (walk, max at market, reasons); never wider
+    const c = o.type === 'market' && o.slip != null ? Object.assign({}, c0, { maxSlipPct: Math.min(c0.maxSlipPct, o.slip) }) : c0;
     // an order already made with this cid is returned as it is, before any price checks
     const dup = await byCid(db, acctId, o.cid); if (dup) return dup;
     await controls(); await OFF.ensure(); halted(ins);
@@ -734,6 +782,8 @@ function create(o) {
       gateIn(a, o.reduceOnly ? 'reduce' : 'open');
       const q = halted(ins); const lev = levOf(a, o.market);
       if (O.filter((x) => x.status === 'open').length >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
+      // chase: rests at the best bid (buy) / best ask (sell) of the book now, never through it (post-only)
+      if (o.chase) { const cp = chaseTarget(o.side, (await feed.bookFor(o.market, c.bookMaxAge)) || book, q, ins); if (cp == null) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409); o.px = cp; }
       const pos = P.find((p) => p.market === o.market); const psz = pos ? +pos.sz : 0; const dirn = o.side === 'buy' ? 1 : -1;
       let sz = o.sz;
       if (o.reduceOnly) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); sz = Math.min(sz, Math.abs(psz)); }
@@ -769,11 +819,13 @@ function create(o) {
         const refPx = o.type === 'market' ? w.avg : w && w.filled > 0 ? Math.max(px, (w.avg * w.filled + px * (sz - w.filled)) / sz) : px;
         const ntl = sz * refPx; if (!o.reduceOnly && ntl < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
         const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
+        // a chase buy may move up to its first price + max %: margin and the position cap are checked at that price (a sell only moves down)
+        const capPx = o.chase && dirn > 0 ? INS.roundPx(chaseBound('buy', { from: px, max: o.chase.max }), ins.szDec) : refPx;
         // the position cap on the position after this order, also when it flips to the other side (a market flip, or a limit that
         // would otherwise rest and then be cancelled whole when it fills, dropping its closing part too)
-        if (POL.grows(psz, dirn, sz) && Math.abs(psz + dirn * sz) * refPx > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
+        if (POL.grows(psz, dirn, sz) && Math.abs(psz + dirn * sz) * capPx > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         const s = summary(a, P, O, quote, inst);
-        const need = inc * refPx / lev + ntl * feesFor(c, ins).taker / 1e4;
+        const need = inc * capPx / lev + sz * capPx * feesFor(c, ins).taker / 1e4;
         // an order that closes the opposite position and opens the other way (Reverse, a flip): the part that fills now closes the
         // position first, so its margin is back before the new side opens. Only the opening part (inc) needs margin, checked
         // against free plus what that close frees (closeFrees, at this order's average fill price). A limit's resting part frees
@@ -791,7 +843,8 @@ function create(o) {
         // take profit levels: each on the profit side of that price, TP1 nearest, and each big enough at this order's size
         const legSz = o.tps ? legsCheck(o.tps, refPx, isLong, ins, sz) : null;
         if (o.onFill && o.onFill.trail) trailCheck({ by: o.onFill.trail.by, val: o.onFill.trail.value, act: null }, refPx, isLong, ins, 'the entry price');
-        const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, o.type, px, sz, lev, o.reduceOnly]);
+        const ch = o.chase ? { max: o.chase.max, ttl: o.chase.ttl, from: px, until: clock.now() + o.chase.ttl * 1000, n: 0 } : null;
+        const ord = await t.one('INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,px,sz,lev,reduce_only,chase) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *', [a.id, a.epoch, o.cid, o.market, o.side, ch ? 'limit' : o.type, px, sz, lev, o.reduceOnly, ch ? JSON.stringify(ch) : null]);
         for (const [k, px] of [['tp', o.tp], ['sl', o.sl]]) if (px != null) {
           const dir = (k === 'tp') === isLong ? 'above' : 'below';
           await t.q("INSERT INTO trade_orders(acct_id,epoch,cid,market,side,type,trigger_px,trigger_dir,sz,lev,reduce_only,parent_id,status) VALUES($1,$2,$3,$4,$5,$6,$7,$8,NULL,$9,true,$10,'waiting')", [a.id, a.epoch, o.cid + '~' + k, o.market, isLong ? 'sell' : 'buy', k, px, dir, lev, ord.id]);
@@ -1088,6 +1141,54 @@ function create(o) {
     if (moved && now - (trailPushed.get(+u.acct_id) || 0) >= 1000) { trailPushed.set(+u.acct_id, now); E.emit('acct', +u.acct_id, null); }
     return moved;
   }
+  // ---------- chase orders (header "chase") ----------
+  // chaseAt: order id -> when it last moved (ms, clock); chasePush: coalesced 'acct' events so the trader sees the new price soon,
+  // at most every 300 ms per account and always the last move
+  const chaseAt = new Map(); const chasePush = new Map();
+  function pushAcct(acctId) {
+    const k = +acctId; if (chasePush.has(k)) return;
+    const h = setTimeout(() => { chasePush.delete(k); E.emit('acct', k, null); }, 300); if (h.unref) h.unref(); chasePush.set(k, h);
+  }
+  // one move: to the best bid (buy) / ask (sell) when the book ran away from the order, at most once per chaseMinMs; past its max
+  // distance it ends. One conditional UPDATE (its price as memory knows it), no account lock: a fill holding the order's row first wins.
+  async function chaseStep(s, r, q) {
+    const ch = r.chase; if (!ch || r.status !== 'open' || r.type !== 'limit') return false;
+    const id = String(r.id); const now = clock.now(); if (now - (chaseAt.get(id) || 0) < cfg.chaseMinMs) return false;
+    const ins = inst(r.market); if (!ins) return false;
+    const tgt = chaseTarget(r.side, await feed.bookFor(r.market, cfg.bookMaxAge), q, ins); if (tgt == null) return false;
+    const buy = r.side === 'buy'; const cur = +r.px;
+    if (buy ? tgt <= cur : tgt >= cur) return false;
+    const lim = chaseBound(r.side, ch);
+    if (buy ? tgt > lim + 1e-12 : tgt < lim - 1e-12) { await chaseEnd(s, r, 'distance', tgt); return false; }
+    const u = await db.one("UPDATE trade_orders SET px=$2, chase = chase || jsonb_build_object('n', COALESCE((chase->>'n')::int, 0) + 1), updated_at=now() WHERE id=$1 AND status='open' AND chase IS NOT NULL AND px=$3 RETURNING *", [r.id, tgt, r.px]);
+    if (!u) {
+      // memory was out of date (filled, cancelled or moved meanwhile): read it again
+      const x = await db.one('SELECT * FROM trade_orders WHERE id=$1', [r.id]);
+      if (s.orders.has(r.id)) { if (x && x.status === 'open') s.orders.set(r.id, x); else { s.orders.delete(r.id); chaseAt.delete(id); } }
+      return false;
+    }
+    chaseAt.set(id, now); if (s.orders.has(r.id)) s.orders.set(r.id, u); pushAcct(u.acct_id);
+    return true;
+  }
+  // why 'time' (its time limit) | 'distance' (the best price went past its max distance, best: that price): the unfilled rest is
+  // cancelled (with any TP / SL still waiting for it), the trader gets a bell and it is audited
+  async function chaseEnd(s, r, why, best) {
+    chaseAt.delete(String(r.id));
+    const done = await locked(r.acct_id, async (t, a) => {
+      const x = await t.one("SELECT * FROM trade_orders WHERE id=$1 AND acct_id=$2 AND status='open' AND chase IS NOT NULL FOR UPDATE", [r.id, a.id]); if (!x) return null;
+      const ch = x.chase; const ins = inst(x.market) || { label: x.market, szDec: 8 }; const label = ins.label || x.market; const base = baseOf(ins) || '';
+      const filled = +x.filled_sz; const rest = r10(+x.sz - filled); const mins = Math.round(+ch.ttl / 6) / 10;
+      const cause = why === 'time' ? `it reached its ${+ch.ttl % 60 ? +ch.ttl + ' second' : mins + ' minute'} time limit` : `the price moved more than ${+ch.max}% from where it started (${+ch.from})`;
+      const reason = clean(`Chase ended: ${cause}.${filled > 0 ? ` ${filled} of ${+x.sz} filled; the rest was cancelled.` : ''}`, 300);
+      await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [x.id, reason]);
+      await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [x.id]);
+      await auditIn(t, a, 'trade.order.chase_end', { order: x.id, market: x.market, side: x.side, why, from: +ch.from, px: +x.px, best: best != null ? best : null, max: +ch.max, ttl: +ch.ttl, moves: +ch.n || 0, sz: +x.sz, filled, rest });
+      await require('../core').notify(t, a.user_id, `Chase Order Ended on ${label}`, `Your ${label} chase ${x.side} order stopped because ${cause}. ${filled > 0 ? `${filled} ${base} filled; the unfilled ${rest} ${base} was cancelled.` : `Nothing filled; the order was cancelled.`}`, a.fs_account ? 'account?acct=' + a.fs_account : 'accounts');
+      return x.id;
+    });
+    if (!done && s && s.orders.has(r.id)) { const x = await db.one('SELECT * FROM trade_orders WHERE id=$1', [r.id]); if (!x || x.status !== 'open') s.orders.delete(r.id); else s.orders.set(r.id, x); }
+    return done;
+  }
   // a TP / SL on the right side of ref (long: TP above, SL below; short the other way), the same sentences as placeOrder.
   // refName: 'the entry price' (a TP / SL waiting on its entry order) or 'the mark price' (a position's: it triggers on the mark)
   function tpslSide(k, px, isLong, ref, refName) {
@@ -1192,6 +1293,7 @@ function create(o) {
         return { order: orderOut(u) };
       }
       if (r.type !== 'limit') bad('Only waiting limit, take profit and stop loss orders can be changed.', 409);
+      if (r.chase) bad(CHASE_FIXED, 409);
       if (has('trigger')) bad('A limit order has no trigger price. Change its price instead.');
       if (!has('price') && !has('size')) bad('Enter a new price or size.');
       gateIn(a, r.reduce_only ? 'reduce' : 'open');
@@ -1332,10 +1434,15 @@ function create(o) {
   async function processMarket(m) {
     if (busy.has(m)) return; busy.add(m);
     try {
-      await controls(); const s = byMarket.get(m); const q = quote(m); if (!s || !q || q.halted) return;
+      await controls(); const s = byMarket.get(m); const q = quote(m);
+      // chase orders past their time limit end even while the market is halted (a cancel needs no price)
+      if (s) for (const r of [...s.orders.values()]) if (r.chase && clock.now() >= +r.chase.until) await chaseEnd(s, r, 'time').catch((e) => console.error('[trade] chase end ' + r.id, e.message));
+      if (!s || !q || q.halted) return;
       // trailing stops follow a new best mark first (tighten only), then every order is checked against the same mark
       if (+q.mark > 0) for (const r of [...s.orders.values()]) if (r.trail_by && r.type === 'sl' && !(+r.filled_sz > 0)) await trailStep(s, r, +q.mark).catch((e) => console.error('[trade] trailing ' + r.id, e.message));
       for (const r of [...s.orders.values()].filter((x) => crosses(x, q)).sort(priority)) await execResting(r.id, r.acct_id).catch((e) => console.error('[trade] order ' + r.id, e.message));
+      // chase orders still waiting follow the book (after the fills: a price that came to them fills them where they are)
+      for (const r of [...s.orders.values()]) if (r.chase) await chaseStep(s, r, q).catch((e) => console.error('[trade] chase ' + r.id, e.message));
       for (const id of [...s.accts]) await checkLiqFast(id).catch((e) => console.error('[trade] liquidation check ' + id, e.message));
       for (const id of [...s.accts]) await PSN.fast(id, acctCache.get(id)).catch((e) => console.error('[trade] personal check ' + id, e.message));
       ticks.price = new Date();
@@ -1675,6 +1782,7 @@ function create(o) {
     for (const m of [...byMarket.keys()]) await processMarket(m);
     pruneTaken(); ticks.price = new Date();
     { const old = Date.now() - 10000; for (const [k, v] of trailPushed) if (v < old) trailPushed.delete(k); }
+    { const open = new Set(); for (const sl of byMarket.values()) for (const id of sl.orders.keys()) open.add(String(id)); for (const k of [...chaseAt.keys()]) if (!open.has(k)) chaseAt.delete(k); }
     // trailMem: kept a minute after its last write (far longer than any refresh), and only while the order is still in memory
     { const open = new Set(); for (const sl of byMarket.values()) for (const id of sl.orders.keys()) open.add(String(id)); const old = Date.now() - 60000; for (const [k, v] of trailMem) if (v.at < old && !open.has(k)) trailMem.delete(k); }
   }
@@ -1692,7 +1800,7 @@ function create(o) {
     // the board's settings stay current here even when they were changed by another server (no 'change' event reaches us)
     if (!fixedCtrl()) { const h = setInterval(() => { controls(true).catch(() => {}); }, CTRL_MS); if (h.unref) h.unref(); timers.push(h); }
   }
-  function stop() { PSN.stop(); ADM().events.removeListener('change', onCtrlChange); ADM().events.removeListener('cfg', onCfgChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
+  function stop() { PSN.stop(); ADM().events.removeListener('change', onCtrlChange); ADM().events.removeListener('cfg', onCfgChange); for (const h of timers) clearInterval(h); timers.length = 0; for (const h of pending.values()) clearTimeout(h); pending.clear(); for (const h of chasePush.values()) clearTimeout(h); chasePush.clear(); if (listening) { feed.removeListener('tick', onTick); feed.removeListener('book', onTick); feed.removeListener('ctx', onTick); feed.removeListener('markets', syncWatch); listening = false; } }
 
   // personal risk controls (server/trade/personal.js), on the engine's own functions: a personal close walks the book like a stop
   const PSN = require('./personal').bind({ db, feed, quote, inst, summary, fresh, take, fill, firmAfter, config, locked, scopeIds, acctLabel: (a) => (a.kind === 'practice' ? 'your Practice account' : a.fs_account || 'T' + a.id) });

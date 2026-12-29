@@ -250,6 +250,34 @@ T2('limit orders copy the price; modify and cancel follow; Cancel All cancels co
   assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [man.order.id])).status, 'open', 'the manual order stays');
 });
 
+T2('chase orders are copied as chase orders: each follower rests at the best bid and follows the book itself; cancel follows; market slippage is copied', async () => {
+  prices(); const S = await setup(50000, [100000, 25000]); const [f1, f2] = S.F;
+  const body = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'chase', sz: 1, chase: { maxPct: 2, ttlSec: 120 } };
+  const r = await lead('order', S.L, body, () => E.placeOrder(S.L.id, body));
+  near(+r.order.px, 99.9); assert.equal(r.order.chase.maxPct, 2);
+  const act = await lastAction(S.L.id, 'order'); const rs = await results(act.id);
+  const fo = {};
+  for (const [f, sz] of [[f1, 2], [f2, 0.5]]) {
+    const x = rs.find((y) => +y.follower_acct === f.id); assert.equal(x.status, 'resting', JSON.stringify(x));
+    const o = await db.one('SELECT * FROM trade_orders WHERE id=$1', [x.follower_order_id]); fo[f.id] = o.id;
+    near(+o.px, 99.9); near(+o.sz, sz); assert.equal(o.type, 'limit'); assert.equal(+o.chase.max, 2); assert.equal(+o.chase.ttl, 120); assert.ok(o.cid.startsWith('cp_'));
+  }
+  // the book moves up: the engine moves every chase (leader and followers) on its own; nothing new is copied
+  const before = await maxAct();
+  F.set('BTC-PERP', { mid: 100.5 }); F.setBook('BTC-PERP', ladder(100.4, 0.1, 50, 30, -1), ladder(100.6, 0.1, 50, 30, 1)); await E.processMarket('BTC-PERP');
+  near(+(await db.one('SELECT px FROM trade_orders WHERE id=$1', [r.order.id])).px, 100.4);
+  for (const f of [f1, f2]) near(+(await db.one('SELECT px FROM trade_orders WHERE id=$1', [fo[f.id]])).px, 100.4);
+  assert.equal(await maxAct(), before, 'engine moves are not copy actions');
+  await lead('cancel', S.L, { id: String(r.order.id) }, () => E.cancel(S.L.id, String(r.order.id)));
+  for (const f of [f1, f2]) assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [fo[f.id]])).status, 'cancelled');
+  // a market order's own max slippage goes to the followers too: 0.15% holds the walk to the first ask level (50 at 100.6, mid 100.5)
+  prices(); const m = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 10, slip: 0.15 };
+  await lead('order', S.L, m, () => E.placeOrder(S.L.id, m));
+  const ma = await lastAction(S.L.id, 'order'); assert.equal(+ma.payload.slip, 0.15);
+  for (const x of await results(ma.id)) assert.equal(x.status, 'done', JSON.stringify(x));
+  near(await pos(f1.id), 20); near(await pos(f2.id), 5);
+});
+
 T2('TP/SL on the position and leverage are copied; a follower with nothing copied is left alone', async () => {
   prices(); const S = await setup(50000, [100000, 25000]); const [f1, f2] = S.F;
   await order(S.L, { side: 'buy', sz: 1 });

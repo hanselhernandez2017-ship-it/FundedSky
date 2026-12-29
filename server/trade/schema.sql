@@ -79,6 +79,9 @@ CREATE TABLE IF NOT EXISTS trade_orders (
 -- Take profit levels ("brackets", engine.js header "tp levels"): up to 3 sized take profit legs of one entry order. leg_no 1-3 (TP1 nearest),
 -- leg_pct the share of the entry (percent; the last level takes the rest), sz re-sized from the entry's filled size on each of its fills.
 -- on_fill (TP1 only): what its first fill does to the position's stop loss: { be: true } break-even, { trail: { by, value } } trailing, or both.
+-- Chase (engine.js header "chase"): a limit order (type 'limit') that rests at the best bid (buy) / best ask (sell) and is moved to the new best
+-- as the book runs away from it. chase: { max (percent from its first price), ttl (seconds), from (first price), until (ms epoch), n (moves) }.
+-- NULL: an ordinary order.
 -- trade_orders is written all day: each column is added in a DO block that checks the catalog first, so once applied a boot takes no lock
 -- on it (a bare ADD COLUMN IF NOT EXISTS takes ACCESS EXCLUSIVE before it finds the column). The first time, lock_timeout gives up after
 -- 5 s instead of queueing every order behind it (55P03; migrate.js tradeSchema() tries the whole file again, then fails the boot so the
@@ -88,7 +91,7 @@ DO $$
 DECLARE c TEXT; was TEXT := current_setting('lock_timeout');
 BEGIN
   PERFORM set_config('lock_timeout', '5s', true);
-  FOREACH c IN ARRAY ARRAY['trail_by TEXT', 'trail_val NUMERIC', 'trail_act NUMERIC', 'trail_base NUMERIC', 'trail_ext NUMERIC', 'leg_no SMALLINT', 'leg_pct NUMERIC', 'on_fill JSONB'] LOOP
+  FOREACH c IN ARRAY ARRAY['trail_by TEXT', 'trail_val NUMERIC', 'trail_act NUMERIC', 'trail_base NUMERIC', 'trail_ext NUMERIC', 'leg_no SMALLINT', 'leg_pct NUMERIC', 'on_fill JSONB', 'chase JSONB'] LOOP
     IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'trade_orders' AND column_name = split_part(c, ' ', 1)) THEN
       EXECUTE 'ALTER TABLE trade_orders ADD COLUMN ' || c;
     END IF;

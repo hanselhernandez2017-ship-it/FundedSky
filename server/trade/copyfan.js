@@ -266,7 +266,7 @@ function create(deps) {
   const pick = (b, keys) => { const x = {}; for (const k of keys) { if (!Object.prototype.hasOwnProperty.call(b, k)) continue; const v = b[k]; x[k] = typeof v === 'boolean' ? v : v && typeof v === 'object' ? JSON.parse(JSON.stringify(v).slice(0, 2000) || 'null') : strIn(v); } return x; };
   // what is kept of the leader's request (the leader's own call checks it before anything is copied)
   function reqOf(kind, b) {
-    if (kind === 'order') return pick(b, ['market', 'side', 'type', 'sz', 'px', 'trigger', 'tif', 'reduceOnly', 'tp', 'sl', 'tps', 'beAfterTp1', 'trailAfterTp1', 'trail']);
+    if (kind === 'order') return pick(b, ['market', 'side', 'type', 'sz', 'px', 'trigger', 'tif', 'reduceOnly', 'tp', 'sl', 'tps', 'beAfterTp1', 'trailAfterTp1', 'trail', 'chase', 'slip']);
     if (kind === 'modify') return Object.assign(pick(b, ['price', 'size', 'trigger']), { id: strIn(b.orderId != null ? String(b.orderId) : b.id != null ? String(b.id) : null, 80) });
     if (kind === 'cancel') return { id: strIn(b.id != null ? String(b.id) : null, 80) };
     if (kind === 'tpsl') return pick(b, ['market', 'tp', 'sl', 'trail']);
@@ -527,6 +527,13 @@ function create(deps) {
       if (type === 'limit') body.px = px;
       if (type === 'stop-market') body.trigger = num(res.trig) != null ? num(res.trig) : num(p.trigger);
       if (p.tif && type === 'limit') body.tif = p.tif;
+      // a leader's chase order (our engine: a limit with a chase column, so res.type is 'limit') is copied as a chase with the same
+      // limits: each follower's own order rests at the best price of the same book and follows it; the leader's moves are made by
+      // the engine, not routes, so they are never copied one by one. A follower on another engine gets a plain limit at the
+      // leader's price. A market order's own max slippage goes with it (our engine only).
+      const fsF = (f.row.engine || 'fs') === 'fs';
+      if (act.kind !== 'close' && p.type === 'chase' && fsF) { body.type = 'chase'; delete body.px; delete body.tif; if (p.chase && typeof p.chase === 'object') body.chase = p.chase; }
+      if (type === 'market' && act.kind !== 'close' && fsF && p.slip != null && p.slip !== '') body.slip = p.slip;
       if (!sz.ro) {
         // TP / SL legs ride only on an order that opens (LEGS: dropped again when a flip is retried as its closing part)
         for (const k of ['tp', 'sl']) if (p[k] != null && p[k] !== '') body[k] = p[k];
