@@ -2,11 +2,10 @@
    Desktop: one table per tab (variant ''). Phone: cards (variant 'phone' under the chart, 'portfolio' on the Portfolio
    screen, which always shows all markets). Rows are keyed by position market / order id and updated part by part, so ticks
    never replace a button, an open editor or a swiped card. Order of the rows is held while the pointer is on them.
-   Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe), spark.js (since entry line). */
+   Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe). */
 
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { createSparks } from './spark.js';
 import { size, price, usd, tone, pairName } from '../core/format.js';
 import { columns, cardParts } from './rows.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
@@ -62,12 +61,6 @@ function mountTables(el, ctx, opts) {
   let hover = false;
   let gen = 0;
   const cache = new Map();
-  let sparkQueued = false;
-  const spark = createSparks(ctx, () => {
-    if (sparkQueued) return;
-    sparkQueued = true;
-    requestAnimationFrame(() => { sparkQueued = false; if (loaded.positions) paint(); });
-  });
 
   const ranges = '<span class="tb-ranges" data-ranges role="group" aria-label="Time range" hidden>' + RANGES.map(([v, l, long]) => '<button class="tb-chip" data-days="' + v + '" aria-label="' + long + '" title="' + long + '">' + l + '</button>').join('') + '</span>';
   /* the phone trade screen links on to the Portfolio screen from the end of the tab row (design A, no bottom menu) */
@@ -197,7 +190,7 @@ function mountTables(el, ctx, opts) {
     const p = perms();
     const nar = narrow();
     el.classList.toggle('tb-slim', nar);
-    const cols = phone ? null : columns(ctx, tab, p, spark, nar);
+    const cols = phone ? null : columns(ctx, tab, p, nar);
     const rows = rowsOf(tab, cols);
     const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
     if (!rows.length) {
@@ -282,7 +275,7 @@ function mountTables(el, ctx, opts) {
     for (const r of rows) {
       const key = keyOf(tab, r);
       let rec = cache.get(key);
-      const card = phone ? cardParts(ctx, tab, r, p, spark, !portfolio) : null;
+      const card = phone ? cardParts(ctx, tab, r, p, !portfolio) : null;
       const parts = phone ? card.parts.map((x) => x[1]) : cols.map((c) => c.html(r));
       if (!rec) { rec = makeRow(key, cols, card && card.parts); cache.set(key, rec); fresh.push(rec.node); }
       parts.forEach((html, i) => {

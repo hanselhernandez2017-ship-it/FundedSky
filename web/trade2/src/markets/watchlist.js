@@ -6,7 +6,6 @@
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, pct, pairName } from '../core/format.js';
-import { paintSpark, REFRESH_MS } from './spark.js';
 import { glyph, starBtn, toggleFav, STATUS_WORD } from './shared.js';
 
 export function mountWatchlist(el, ctx, opts) {
@@ -31,7 +30,6 @@ export function mountWatchlist(el, ctx, opts) {
       + '<span class="mk-wic">' + glyph(m) + starBtn(ctx, m.id) + '</span>'
       + '<button type="button" class="mk-wgo"' + (cur ? ' aria-current="true"' : '') + ' title="' + esc(pairName(m.id) + ' \u00b7 ' + m.name + (st ? ' \u00b7 ' + st : '') + (page ? '' : ' (drag to reorder)')) + '">'
       + '<span class="mk-wn"><b>' + esc(m.base) + '</b><small' + (st ? ' class="wa"' : '') + '>' + esc(st || m.name) + '</small></span>'
-      + '<span class="mk-spk" data-k="s"></span>'
       + '<span class="mk-wp"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span></button>'
       + '<button type="button" class="mk-wgrip" aria-label="Move ' + esc(pairName(m.id)) + ', use the arrow keys">' + ICON.grip + '</button></div>';
   }
@@ -53,7 +51,6 @@ export function mountWatchlist(el, ctx, opts) {
     list = el.querySelector('.mk-wll');
     lasts.clear();
     paint();
-    sparks();
   }
 
   function paint() {
@@ -76,14 +73,6 @@ export function mountWatchlist(el, ctx, opts) {
       const c = r.querySelector('[data-k="c"]');
       setText(c, pct(t.change24hPct));
       c.className = 'num ' + (t.change24hPct >= 0 ? 'up' : 'dn');
-    }
-  }
-
-  function sparks() {
-    if (!list) return;
-    for (const r of list.children) {
-      const t = tickers.get(r.dataset.id);
-      if (t) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 48, h: 22 } : { w: 32, h: 18 });
     }
   }
 
@@ -173,7 +162,7 @@ export function mountWatchlist(el, ctx, opts) {
 
   el.addEventListener('pointerdown', down);
   const offs = [
-    ctx.engine.subscribe('tickers', {}, (all) => { const first = !tickers.size; tickers = new Map(all.map((t) => [t.market, t])); paint(); if (first) sparks(); }),
+    ctx.engine.subscribe('tickers', {}, (all) => { tickers = new Map(all.map((t) => [t.market, t])); paint(); }),
     ctx.store.watch('favs', () => {
       if (collapsed()) return;
       const stars = () => [...el.querySelectorAll('[data-star]')];
@@ -197,6 +186,5 @@ export function mountWatchlist(el, ctx, opts) {
     })
   ];
   render();
-  const redraw = setInterval(sparks, REFRESH_MS);
-  return () => { clearInterval(redraw); endDrag(false); el.removeEventListener('pointerdown', down); offs.forEach((f) => f()); el.classList.remove('mk-wl', 'page', 'col'); };
+  return () => { endDrag(false); el.removeEventListener('pointerdown', down); offs.forEach((f) => f()); el.classList.remove('mk-wl', 'page', 'col'); };
 }

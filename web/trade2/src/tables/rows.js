@@ -92,7 +92,7 @@ const shareTrade = (r) => shareButton(pairName(r.market) + ' ' + (r.direction ? 
 const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" data-mkt="' + esc(r.market) + '" title="Show ' + esc(pairName(r.market)) + '">' + coinIcon(r.market, 16) + esc(pairName(r.market)) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
-export function columns(ctx, tab, perms, spark, narrow) {
+export function columns(ctx, tab, perms, narrow) {
   const M = (r) => ctx.market(r.market);
   const market = (sticky) => col('market', 'Market', (r) => r.market, marketBtn, { left: true, stick: sticky });
   const time = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => when(r[key]), { left: true });
@@ -113,7 +113,7 @@ export function columns(ctx, tab, perms, spark, narrow) {
     /* TP over SL, so the cell stays clear of the sticky Close column */
     const tpslCell = (r, m) => (r.tp || r.sl || (r.tps && r.tps.length) ? two(tpNow(r, m), slNow(r, m)) : DASH);
     const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + (stack ? '<span class="sh-row">' : '') + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r) + (stack ? '</span></span>' : ''), { left: true, stick: true });
-    /* A narrow panel (about 1024-1279px wide screens): Since Entry goes, Mark sits under Entry and the market's pill under its
+    /* A narrow panel (about 1024-1279px wide screens): Mark sits under Entry and the market's pill under its
        name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
     if (narrow) return [
       marketCol(true),
@@ -133,7 +133,6 @@ export function columns(ctx, tab, perms, spark, narrow) {
       liq,
       margin,
       pnl,
-      col('spark', 'Since Entry', null, (r) => spark(r, 64, 22)),
       tpsl,
       close
     ];
@@ -232,7 +231,7 @@ const headRow = (market, pills, right) => coinIcon(market, 20) + '<b class="tb-s
 const btn = (act, label, cls) => '<button class="btn ' + (cls || '') + '" data-act="' + act + '">' + label + '</button>';
 
 /* -> { parts: [[class, html]], swipe: [[act, label, cls, icon]] } */
-export function cardParts(ctx, tab, r, perms, spark, compact) {
+export function cardParts(ctx, tab, r, perms, compact) {
   const m = ctx.market(r.market);
   if (tab === 'positions' && compact) {
     /* Under the chart (design A phone): a slim row, market and side over size / entry / liq, PnL and ROE on the right.
@@ -255,7 +254,6 @@ export function cardParts(ctx, tab, r, perms, spark, compact) {
       parts: [
         ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + pill(r.marginMode === 'cross' ? 'Cross' : 'Isolated') + shareTrade(r))],
         ['tb-hero', '<div title="' + esc(fundNote(r)) + '"><span class="mu">Unrealized PnL</span><b class="num ' + t + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b></div><span class="pill tb-roe num ' + (t === 'dn' ? 'no' : t === 'up' ? 'ok' : '') + '">ROE ' + pct(r.roe) + '</span>'],
-        ['tb-chart', spark(r, 320, 44)],
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
           ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
         ['tb-quickwrap', perms.canClose ? phoneQuick(ctx, perms.env, r) : ''],
