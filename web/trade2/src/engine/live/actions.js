@@ -4,6 +4,9 @@
    Freshness:
      - the stream (THE one EventSource, stream.js) follows the newest `account` subscription and carries its whole state on
        every change (and every 3 s while it has positions or orders);
+     - between those states, the stream's `marks` event (the marks of the markets that account holds, at most 10 a second) moves
+       its positions, P&L, equity, margin and rule figures to the new marks with the server's own formulas (marks.js), drawn at
+       most once per animation frame; the next server state replaces them;
      - another subscribed account is polled every 3 s, the account list every 5 s while `accounts` is subscribed;
      - every action reads the account again when it answers, so the tables never wait for the stream.
    Events: the server sends no fill or order events, so they are derived from each new state of a subscribed account: new or
@@ -13,6 +16,7 @@ import { api, get, query } from './http.js';
 import { notify } from '../../core/notify.js';
 import { ERR, refuse } from '../adapter.js';
 import { toId, serverId, ms, toCaps, toAccount, toBook, toOrder, toFill, toFunding } from './accounts.js';
+import { remark } from './marks.js';
 
 const LIST_MS = 5000;
 const POLL_MS = 3000;
@@ -57,6 +61,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
   let seq = 0;
   /* server id of the account the ticket is on: capabilities follow its caps */
   let selected = null;
+  /* the streamed account's marks since its last server state (marks.js), and that state moved to them (made once per change) */
+  let marks = {};
+  let marksSid = null;
+  let moved = null;
+  let frame = 0;
 
   function safe(cb, v) {
     try { cb(v); } catch (e) { console.error(e); }
@@ -106,13 +115,22 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     })().finally(() => { listing = null; });
     return listing;
   }
-  const accountsNow = () => order.map((sid) => toAccount(rows.get(sid), (full.get(sid) || {}).st));
+  /* the state the screen shows: the server's, moved to the newer marks for the streamed account */
+  function liveOf(sid, st) {
+    if (!st || sid !== marksSid || sid !== stream.account()) return st;
+    if (!moved || moved.base !== st) moved = { base: st, st: remark(st, marks) };
+    return moved.st;
+  }
+  const shownState = (sid) => liveOf(sid, (full.get(sid) || {}).st);
+  const accountsNow = () => order.map((sid) => toAccount(rows.get(sid), shownState(sid)));
 
   function takeState(st, fromStream) {
     if (!st || !st.acct) return;
     const sid = String(st.acct.id);
     const prev = (full.get(sid) || {}).st;
     full.set(sid, { st, at: Date.now() });
+    /* a server state is the truth: marks received before it are dropped (the server sends the ones that moved since) */
+    if (sid === marksSid) { marks = {}; moved = null; }
     if (sid === selected) applyCaps();
     /* an account the list does not have yet (made since the list was read) */
     if (!rows.has(sid)) loadList(true).then(pushAccounts, quiet);
@@ -140,11 +158,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     return loadState(sid);
   }
   const payloadOf = (sid) => {
-    const c = full.get(sid);
-    if (!c) return null;
+    const st = shownState(sid);
+    if (!st) return null;
     const id = toId(sid);
-    const b = toBook(c.st, id);
-    return { account: toAccount(rows.get(sid), c.st), positions: b.positions, orders: b.orders };
+    const b = toBook(st, id);
+    return { account: toAccount(rows.get(sid), st), positions: b.positions, orders: b.orders };
   };
 
   /* ---------- channels ---------- */
@@ -185,6 +203,24 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
   }
 
   stream.on('acct', (st) => takeState(st, true));
+  /* newer marks for the streamed account: the account and the list are drawn again on the next animation frame (a hidden tab,
+     where frames do not run, every half second) */
+  stream.on('marks', (d) => {
+    const sid = stream.account();
+    if (!sid || !d || typeof d !== 'object') return;
+    if (sid !== marksSid) { marksSid = sid; marks = {}; }
+    let any = false;
+    for (const [id, v] of Object.entries(d)) if (+v > 0 && marks[id] !== +v) { marks[id] = +v; any = true; }
+    if (!any || !full.has(sid)) return;
+    moved = null;
+    if (frame) return;
+    const draw = () => {
+      frame = 0;
+      pushAccount(sid);
+      pushAccounts();
+    };
+    frame = typeof requestAnimationFrame === 'function' && !(typeof document !== 'undefined' && document.hidden) ? requestAnimationFrame(draw) : setTimeout(draw, 500);
+  });
   stream.on('signedout', () => clear());
 
   function clear() {
@@ -192,6 +228,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     order = [];
     full.clear();
     cursors.clear();
+    marks = {};
+    marksSid = null;
+    moved = null;
     select(null);
     listAt = Date.now();
     pushAccounts();
@@ -559,17 +598,17 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
         if (e.code === ERR.UNKNOWN_ACCOUNT || e.code === ERR.NOT_SIGNED_IN) return null;
         throw e;
       }
-      return toAccount(rows.get(sid), full.get(sid).st);
+      return toAccount(rows.get(sid), shownState(sid));
     },
     async getPositions(id, { fresh = false } = {}) {
       const sid = serverId(id);
       if (!sid || !(await signedIn())) return [];
-      return toBook(await (fresh ? freshState(sid) : stateOf(sid)), toId(sid)).positions;
+      return toBook(liveOf(sid, await (fresh ? freshState(sid) : stateOf(sid))), toId(sid)).positions;
     },
     async getOpenOrders(id, { fresh = false } = {}) {
       const sid = serverId(id);
       if (!sid || !(await signedIn())) return [];
-      return toBook(await (fresh ? freshState(sid) : stateOf(sid)), toId(sid)).orders;
+      return toBook(liveOf(sid, await (fresh ? freshState(sid) : stateOf(sid))), toId(sid)).orders;
     },
     getOrderHistory: (id, { limit = 200, since = null } = {}) => history(id, 'orders', limit, since),
     getFills: (id, { limit = 200, since = null } = {}) => history(id, 'fills', limit, since),

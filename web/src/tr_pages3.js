@@ -596,4 +596,30 @@
   const syncTheme = () => { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if ((c !== 'light' && c !== 'dark') || c === S.theme) return; S.theme = c; document.documentElement.dataset.theme = c; try { localStorage.setItem('fs_theme', c); } catch (e) { /* private mode */ } render(); };
   addEventListener('pageshow', syncTheme); addEventListener('focus', syncTheme); document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTheme(); });
   addEventListener('resize', () => { cancelAnimationFrame(fitClock._r); fitClock._r = requestAnimationFrame(fitClock); });
+  // SkyX accounts move with the market. While the Accounts or an Account page is open and the tab is visible, their equity, rule room,
+  // today's loss and Careful status are read again every 2 s (GET /api/trader/live: the same functions as the boot data, server/trader.js
+  // perpsLive). The page is drawn again only when a number changed and nothing is being typed, picked or read in a drawer or menu
+  // (otherwise once that is over). A trade account whose status changed (a breach, a pass) loads the page again, as a reload would.
+  const LIVE_MS = 2000; let liveRun = false; let livePend = false;
+  const liveBusy = () => !!(S.drawer || S.bell || S.prof || S.more || S.sbm || S.afm || S.pal || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || (window.getSelection && String(getSelection()).length));
+  const liveKey = (x) => JSON.stringify([x.perps.eq, x.perps.live, x.perps.unknown, x.perps.left, x.dllUsed, x.status]);
+  async function liveTick() {
+    if (liveRun || document.hidden || !root.isConnected || !['accounts', 'account'].includes(S.page) || !ACC.some((a) => a.perps && (a.perps.tstatus === 'active' || a.perps.tstatus === 'paused'))) return;
+    liveRun = true;
+    try {
+      const r = await fetch('/api/trader/live', { credentials: 'same-origin', cache: 'no-store' }); if (!r.ok) return; const j = await r.json(); let moved = false; let reload = false;
+      for (const v of (j && j.accounts) || []) {
+        const x = ACC.find((a) => a.id === v.id); if (!x || !x.perps) continue;
+        if (v.tstatus !== x.perps.tstatus) { reload = true; continue; }
+        const was = liveKey(x);
+        Object.assign(x.perps, { eq: v.eq, live: v.live, unknown: v.unknown, dayStart: v.dayStart, lines: v.lines, left: v.left }); x.dllUsed = v.dllUsed; if (v.lines && v.lines.max != null) x.floor = v.lines.max;
+        if (v.tstatus === 'active' && (x.status === 'Careful' || x.status === 'Active')) { x.status = v.tight ? 'Careful' : 'Active'; x.st = v.tight ? 'no' : 'ok'; }
+        if (liveKey(x) !== was) moved = true;
+      }
+      if (liveBusy()) { livePend = livePend || moved || reload; return; }
+      if (reload) { location.reload(); return; }
+      if (moved || livePend) { livePend = false; render(); }
+    } catch (e) { /* the next tick tries again */ } finally { liveRun = false; }
+  }
+  setInterval(liveTick, LIVE_MS); document.addEventListener('visibilitychange', () => { if (!document.hidden) liveTick(); });
   render(true); if (S.tab._sc) { delete S.tab._sc; setTimeout(toBody, 60); } // a ticket was just sent: show its thread

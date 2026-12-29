@@ -864,6 +864,9 @@ function create(deps) {
   // One SSE stream for a PTE account (api.js counts it against its per-IP and total limits and closes it). Events as api.js:
   // hello, mids, q, book, trades, candle, status (engine prices, our board), acct (state()) on open, every 3 s while it has
   // positions or orders, every 15 s otherwise, and after a board change. Returns cleanup().
+  // mids: the whole list on open, then every 250 ms the markets whose mid moved (the whole list again after a second with none).
+  // marks {id: mark}: the marks remark() would use for the markets held, sent at most 10 times a second when one moves, so Trade 2
+  // moves P&L, equity, margin and rule figures between acct events (web/trade2/src/engine/live/marks.js, the same formulas).
   function stream(req, res, row, S) {
     const send = (ev, d) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); } catch (e) { /* closed */ } };
     res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
@@ -872,6 +875,19 @@ function create(deps) {
     const D = { q: null, book: null, trades: [], candle: null }; let off = null; let gone = false; let acctBusy = false; let again = false; let hasLive = false; let lastAcct = 0;
     // last full state and row (for remark between reads); markets held but not on screen are watched too, so their mark is live
     let last = null; let lastRow = null; const posWatch = new Map();
+    // the mids and marks this stream last sent (both are sent only when they move)
+    let midsSent = {}; let midsAt = 0; let held = new Map();
+    const sendAcct = (st) => { held = new Map(st.sum.positions.map((p) => [p.market, p.mark])); send('acct', st); };
+    const sendMids = (all) => {
+      const o = M().mids(); const d = {}; let n = 0; for (const k of Object.keys(o)) if (midsSent[k] !== o[k]) { d[k] = o[k]; n++; }
+      const now = Date.now(); if (!all && !n && now - midsAt < 1000) return; midsSent = o; midsAt = now; send('mids', all || !n ? o : d);
+    };
+    // remark()'s rule: a mark above zero on a market that is not halted
+    const sendMarks = () => {
+      if (!held.size) return; let d = null;
+      for (const [id, was] of held) { const q = M().quote(id) || {}; const mk = num(q.mark); if (mk > 0 && !q.halted && mk !== was) { (d = d || {})[id] = mk; held.set(id, mk); } }
+      if (d) send('marks', d);
+    };
     const every = (ms, fn) => { const t = setInterval(fn, ms); if (t.unref) t.unref(); S.timers.push(t); };
     const watchHeld = (markets) => {
       const want = new Set(markets.filter((m) => m && m !== S.m && M().has(m)));
@@ -882,7 +898,7 @@ function create(deps) {
       if (gone) return; if (acctBusy) { again = true; return; } acctBusy = true;
       try {
         const r = await DB().one('SELECT * FROM trade_accounts WHERE id=$1', [row.id]);
-        if (r && handles(r)) { const st = await state(r); hasLive = !!(st.sum.positions.length || st.orders.length); lastAcct = Date.now(); last = st; lastRow = r; if (!gone) { watchHeld(st.sum.positions.map((p) => p.market)); send('acct', st); } }
+        if (r && handles(r)) { const st = await state(r); hasLive = !!(st.sum.positions.length || st.orders.length); lastAcct = Date.now(); last = st; lastRow = r; if (!gone) { watchHeld(st.sum.positions.map((p) => p.market)); sendAcct(st); } }
       } catch (e) { /* next time */ } finally { acctBusy = false; }
       if (again && !gone) { again = false; pushAcct(); }
     };
@@ -903,19 +919,20 @@ function create(deps) {
       let st = 'open'; try { st = m ? E().statusNow(m) : 'open'; } catch (e) { /* engine not started */ }
       send('hello', Object.assign({ feed: 'pte', market: m, iv, signedIn: true, status: st }, want && !m ? { unavailable: want } : {}));
       if (m) off = M().watch(m, { iv, onQuote: (q) => { D.q = q; }, onBook: (b) => { D.book = b; }, onTrades: (L) => { D.trades.push(...L); if (D.trades.length > 50) D.trades.splice(0, D.trades.length - 50); }, onCandle: (b) => { D.candle = b; }, onStatus: (s) => send('status', s) });
-      send('mids', M().mids());
+      sendMids(true);
       pushAcct();
     });
     every(100, () => {
+      sendMarks();
       if (D.q) { send('q', D.q); D.q = null; }
       if (D.book) { send('book', { m: S.m, bids: D.book.bids.slice(0, 20), asks: D.book.asks.slice(0, 20), t: D.book.t }); D.book = null; }
       if (D.trades.length) send('trades', D.trades.splice(0));
       if (D.candle) { send('candle', D.candle); D.candle = null; }
     });
+    every(250, () => sendMids(false));
     every(1000, () => {
-      send('mids', M().mids());
-      // between full reads: positions, P&L and the rule figures at the current mark
-      if (last && lastRow && !acctBusy) { try { const st = remark(lastRow, last); if (st) { last = st; send('acct', st); } } catch (e) { /* next read */ } }
+      // between full reads: positions, P&L and the rule figures at the current mark (an older Trade 2 has no marks event)
+      if (last && lastRow && !acctBusy) { try { const st = remark(lastRow, last); if (st) { last = st; sendAcct(st); } } catch (e) { /* next read */ } }
     });
     every(3000, () => { if (hasLive || Date.now() - lastAcct > 15000) pushAcct(); });
     every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });

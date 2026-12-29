@@ -14,6 +14,7 @@
 | Account reset checkout `/reset?acct=` | `rs_app.js`, `rs.css` |
 | Styles | `tr.css`, `tr_shell.css`, `tr_panel.css`, `tr_light.css` (light theme: `.fsbo.light`), `tr_fix.css` (latest fixes, loaded last) |
 | Server data for the app | `server/trader.js`, `server/core.js` |
+| Live SkyX figures: Accounts and Account pages read `GET /api/trader/live` every 2 s while visible (paused when hidden), patch equity, rule room, today's loss and Careful, and redraw only when a number moved and no drawer, menu, field or selection is open (a trade account status change reloads the page) | `tr_pages3.js` `liveTick`; `server/trader.js` `live()` / `perpsLive()` (shared with the boot overlay) |
 
 ## Conventions
 - State is in `S`; `render()` redraws.
