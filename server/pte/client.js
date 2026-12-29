@@ -381,6 +381,19 @@ async function call(method, path, o = {}) {
   }
 }
 
+// ---------- service checks (GET /health, GET /ready) ----------
+// The spec gives these no body (200 "ok" / "ready", 503 when not), so call()'s JSON reading would make a plain-text 200 a
+// BAD_RESPONSE. probe() reads the status only: no credentials, one try, its own request-rate bucket. -> { status } or throws
+// HttpError TIMEOUT / NETWORK / NOT_CONFIGURED.
+async function probe(path) {
+  if (path !== '/health' && path !== '/ready') throw new TypeError('Not a PTE service check.');
+  const c = await creds();
+  await bucketOf('probe').take(1);
+  try { const r = await send(c.base + path, 'GET', { accept: 'application/json, text/plain;q=0.9, */*;q=0.1' }); return { status: r.status }; } catch (e) {
+    throw new HttpError({ code: e.kind === 'timeout' ? 'TIMEOUT' : 'NETWORK', method: 'GET', path });
+  }
+}
+
 // ---------- engine images (server/pte/logos.js) ----------
 // An instrument's iconUrl can be a path on the engine (/v1/instruments/AAPL-PERP/icon). asset(path) reads it from the configured
 // engine only: base + path, through send()'s transport (same agents, netguard.guardedLookup on https), so it can never reach
@@ -467,4 +480,4 @@ function rateStats() {
 }
 const setRate = (n) => { rate = Math.max(1, +n || 15); for (const b of buckets.values()) b.setRate(rate); };
 
-module.exports = { call, token, tokenInfo, dropToken, wsUrl, baseUrl, asset, assetPath, engineHost, HttpError, SENTENCES, configure, setCredentials, reset, rateStats, setRate, createBucket, prioOf, PRIO };
+module.exports = { call, probe, token, tokenInfo, dropToken, wsUrl, baseUrl, asset, assetPath, engineHost, HttpError, SENTENCES, configure, setCredentials, reset, rateStats, setRate, createBucket, prioOf, PRIO };

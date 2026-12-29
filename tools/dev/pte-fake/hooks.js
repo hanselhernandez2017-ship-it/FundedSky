@@ -11,6 +11,7 @@
 //   /v1/webhook (GET, PUT), /rotate-secret, /test, /deliveries, /deliveries/redrive  (platform role)
 //   POST /_fake/webhook {maxAttempts?, retryMs?}            shorten retries to reach 'dead' quickly
 //   POST /_fake/webhook/replay {id}                          send one delivery again (duplicate)
+//   POST /_fake/webhook/general {tenant?, accountId?, ...}   one general TRADING_MODE_SET, tenantId omitted by default
 const crypto = require('crypto');
 
 const TYPES = /^(ACCOUNT_|PHASE_|RULE_|PAYOUT_|TRADING_|BALANCE_|RISK_FLAG$|DAILY_REPORT$|PING$)/;
@@ -100,6 +101,17 @@ function createHooks(state, opts = {}) {
       if (b.maxAttempts) maxAttempts = b.maxAttempts;
       if (b.retryMs) retryMs = [].concat(b.retryMs);
       return [200, { maxAttempts, retryMs }];
+    }
+    // { tenant?: 'omit' | 'null' | 'other' | 'same', accountId?, mode?, instrumentId?, sequence? }: one general TRADING_MODE_SET
+    // delivery (webhook only, not the journal or the stream). Default 'omit', as production sent them on Dec 28.
+    if (path === '/_fake/webhook/general' && method === 'POST') {
+      const ev = { eventId: 'gen-' + crypto.randomUUID(), accountId: typeof b.accountId === 'string' ? b.accountId : '', sequence: Number.isInteger(b.sequence) ? b.sequence : 0, tsUs: Date.now() * 1000, type: 'TRADING_MODE_SET',
+        data: { mode: 'TRADING_' + (b.mode || 'CLOSE_ONLY'), automatic: true, reason: 'market anomaly', ...(b.instrumentId ? { instrumentId: b.instrumentId } : {}) } };
+      const t = b.tenant || 'omit';
+      if (t === 'null') ev.tenantId = null; else if (t === 'other') ev.tenantId = 'other-' + state.tenantId; else if (t === 'same') ev.tenantId = state.tenantId;
+      if (!url) return [409, 'no webhook url'];
+      queue(ev);
+      return [202, { eventId: ev.eventId }];
     }
     if (path === '/_fake/webhook/replay' && method === 'POST') {
       const d = list.find((x) => x.id === b.id);

@@ -18,7 +18,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `rest.js` | the v1 REST paths and the `/_fake/*` controls below |
 | `market.js` | book, ticker, trades, candles |
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
-| `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay` |
+| `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 
 ## Test controls (POST, JSON, no auth)
 
@@ -34,6 +34,8 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `/_fake/flag` | `{detector?, accounts?, score?}`: new risk flag |
 | `/_fake/expire` | `{subject?}`: expire tokens. Open sockets are closed only when no subject is given |
 | `/_fake/next` | `{status, method?, path?, commit?, code?, retryAfter?}`: one fault for the next matching REST request (not market data or webhooks). `status` is 202, 429, 500 or `"drop"`. `commit:false` means the command never ran; the default runs it and then fails the reply |
+| `/_fake/service` | `{mode}`: `"gateway"` answers like production on Dec 28 (`/health` 404, `/ready` a plain-text 200), `"down"` both 503, anything else JSON 200 |
+| `/_fake/webhook/general` | `{tenant?, accountId?, mode?, instrumentId?, sequence?}`: one general `TRADING_MODE_SET` delivery (webhook only). `tenant`: `"omit"` (default, as production sent them), `"null"`, `"other"`, `"same"` |
 | `/_fake/reset` | wipe accounts, tokens and prices; sockets are closed. Webhook settings stay |
 
 ## What `state.js` gives the other files

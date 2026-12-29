@@ -112,6 +112,14 @@ async function mapAccounts(extIds) {
 const linkOf = (map, ext) => map[ext] || { account: ids.parseAccount(ext), userId: null };
 
 // Settled pieces of the status board: one engine call failing never hides the rest
+// GET /health and /ready (no body in the spec): 2xx up; 404 / 405 / 501 the gateway does not offer it (shown as Not Offered, not as a
+// failure: production's gateway answers /health with 404); 503 and anything else is a failed check with a plain reason.
+const PROBE_DOWN = { '/health': 'The engine says its event or price processing has stopped.', '/ready': 'The engine gateway says it is not ready.' };
+const probePart = (P, path) => P.probe(path).then(({ status }) => {
+  if (status >= 200 && status < 300) return { ok: true, data: { status, offered: true } };
+  if ([404, 405, 501].includes(status)) return { ok: true, data: { status, offered: false } };
+  return { ok: false, error: (status === 503 ? PROBE_DOWN[path] : 'The engine answered this check with HTTP ' + status + '.'), status, code: 'CHECK_FAILED' };
+}, (e) => ({ ok: false, error: isEng(e) ? e.message : 'Could not read this.', code: e && e.code, status: e && e.status }));
 const part = (p) => p.then((x) => ({ ok: true, data: x }), (e) => ({ ok: false, error: isEng(e) ? e.message : 'Could not read this.', code: e && e.code, status: e && e.status }));
 
 module.exports = function mount(r, h, deps = {}) {
@@ -141,8 +149,8 @@ module.exports = function mount(r, h, deps = {}) {
     let engine = null;
     if (s.connected) {
       const [health, ready, webhook, restrictions] = await Promise.all([
-        part(P.call('GET', '/health').then((x) => ({ status: x.status }))),
-        part(P.call('GET', '/ready').then((x) => ({ status: x.status }))),
+        probePart(P, '/health'),
+        probePart(P, '/ready'),
         part(P.call('GET', '/v1/webhook', { as: PLATFORM }).then((x) => x.data)),
         part(P.call('GET', '/v1/trading', { as: PLATFORM }).then((x) => x.data))
       ]);

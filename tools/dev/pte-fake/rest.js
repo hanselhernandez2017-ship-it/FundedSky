@@ -40,8 +40,18 @@ module.exports = function rest(route, state) {
     bracketTakeProfit: o.bracket && o.bracket.tp !== undefined ? dec(o.bracket.tp) : null,
   });
 
-  route('GET', '/health', null, () => ok({ status: 'ok' }));
-  route('GET', '/ready', null, () => ok({ status: 'ready' }));
+  // state.service (POST /_fake/service): '' JSON bodies; 'gateway' as production answered on Dec 28 (/health 404, /ready a plain-text
+  // 200); 'down' both 503
+  route('GET', '/health', null, () => {
+    if (state.service === 'gateway') throw new Fail(404, 'NOT_FOUND', 'no route');
+    if (state.service === 'down') return { status: 503, raw: Buffer.from('event consumption stopped'), type: 'text/plain' };
+    return ok({ status: 'ok' });
+  });
+  route('GET', '/ready', null, () => {
+    if (state.service === 'gateway') return { status: 200, raw: Buffer.from('ready'), type: 'text/plain' };
+    if (state.service === 'down') return { status: 503, raw: Buffer.from('not ready'), type: 'text/plain' };
+    return ok({ status: 'ready' });
+  });
 
   route('POST', '/v1/auth/tokens', null, (c) => {
     const [kind, value] = String(c.req.headers.authorization || '').split(' ');
@@ -159,6 +169,7 @@ module.exports = function rest(route, state) {
   fake('funding', (b) => targets(b).forEach((a) => state.funding(a, b.instrumentId, Number(b.rate))));
   fake('halt', (b) => state.setControl({ mode: b.mode || 'HALT', reason: b.reason || 'test', instrumentId: b.instrumentId }, 'OPERATOR'));
   fake('flag', (b) => state.addFlag(b));
+  fake('service', (b) => { state.service = ['gateway', 'down'].includes(b.mode) ? b.mode : ''; return { service: state.service || 'json' }; });
   fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
   /* one-shot fault for the next matching request: { status, method, path, commit } */
   fake('next', (b) => { state.faults.push({ commit: true, ...b }); });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Tests for server/pte/hook.js (POST /api/hooks/pte, Paper Trading Engine webhooks, plan lane 7):
-// good signature 200 + inbox row; bad, missing or old t 400; tenant mismatch 400; event id mismatch 400; repeat 200 with no new row;
+// good signature 200 + inbox row; bad, missing or old t 400; another tenant 200 ignored (not saved); no tenant saved (general items);
+// event id mismatch 400; repeat 200 with no new row;
 // two v1 during a secret rotation; save failure 500; the answer goes before the ingester is kicked; not set up 503.
 // The secret and tenant come from a stub (conf), the ingester from a stub (kick): nothing here reaches the engine.
 //
@@ -117,10 +118,46 @@ test('hook: a body changed after signing is refused', async () => {
   const f = fakeDb(); const ev = event(); const d = delivery(ev); d.body = Buffer.from(JSON.stringify(Object.assign({}, ev, { accountId: 'acc_2' })));
   const r = await run(d, f.stubs); assert.equal(r.code, 400); assert.equal(f.rows.size, 0);
 });
-test('hook: another tenant is refused (400), even when correctly signed', async () => {
-  const f = fakeDb();
-  for (const tenantId of ['tenant-other', '', undefined, 5]) { const r = await run(delivery(event({ tenantId })), f.stubs); assert.equal(r.code, 400, String(tenantId)); }
-  assert.equal(f.rows.size, 0); assert.ok(logged.some((l) => l.e === 'tenant mismatch'));
+test('hook: another tenant, correctly signed, is answered 200 ignored: nothing saved, nothing kicked, the shape logged without the value', async () => {
+  const f = fakeDb(); P._notes['tenant ignored'] = undefined;
+  for (const tenantId of ['tenant-other', 'tenant-test-2', 5, { id: TENANT }, [TENANT]]) {
+    const r = await run(delivery(event({ tenantId })), f.stubs);
+    assert.equal(r.code, 200, JSON.stringify(tenantId)); assert.deepEqual(r.body, { ok: true, ignored: 'tenant' });
+  }
+  assert.equal(f.rows.size, 0); assert.equal(kicks.length, 0);
+  const l = logged.filter((x) => x.e === 'tenant ignored');
+  assert.equal(l.length, 1, 'once a minute'); assert.equal(l[0].ok, false);
+  assert.match(l[0].d, /^tenantId present, 12 chars, mismatch \(ours 11\); type PHASE_PASSED, seq 7, account set; event evt_/);
+  assert.ok(!/tenant-other/.test(l[0].d), 'never the value');
+  P._notes['tenant ignored'] = undefined;
+  await run(delivery(event({ tenantId: { id: 'x' } })), f.stubs);
+  assert.match(logged[logged.length - 1].d, /^tenantId non-string \(object\);/);
+});
+test('hook: no tenant (missing, null, blank) with a valid signature is saved (general items), 200, and the shape logged', async () => {
+  const f = fakeDb(); P._notes['tenant missing, saved'] = undefined;
+  const g = event({ accountId: '', sequence: 0, type: 'TRADING_MODE_SET', data: { mode: 'TRADING_CLOSE_ONLY', instrumentId: 'BTCUSDT-PERP', automatic: true } }); delete g.tenantId;
+  const r = await run(delivery(g), f.stubs);
+  assert.equal(r.code, 200); assert.deepEqual(r.body, { ok: true });
+  assert.deepEqual(f.rows.get(g.eventId).slice(1, 4), ['TRADING_MODE_SET', '', 0]); assert.deepEqual(JSON.parse(f.rows.get(g.eventId)[4]), g);
+  assert.deepEqual(kicks, [{ accountId: '', eventId: g.eventId, type: 'TRADING_MODE_SET', sequence: 0 }]);
+  const l = logged.find((x) => x.e === 'tenant missing, saved'); assert.ok(l); assert.equal(l.ok, true);
+  assert.equal(l.d, 'tenantId missing; type TRADING_MODE_SET, seq 0, account empty');
+  for (const tenantId of [null, '', '   ']) { const ev = event({ tenantId, accountId: '', sequence: 0, type: 'TRADING_MODE_SET' }); assert.equal((await run(delivery(ev), f.stubs)).code, 200); assert.ok(f.rows.has(ev.eventId), JSON.stringify(tenantId)); }
+  // still signed: a missing tenant never lets an unsigned or wrongly signed body in
+  const bad = event({ accountId: '', sequence: 0, type: 'TRADING_MODE_SET' }); delete bad.tenantId;
+  assert.equal((await run(delivery(bad, { secret: OLD }), f.stubs)).code, 400); assert.equal((await run(delivery(bad, { sig: false }), f.stubs)).code, 400);
+  assert.ok(!f.rows.has(bad.eventId));
+});
+test('tenantOf(): trims and ignores case; tenant_id or tenant only when tenantId is absent; shapes never hold the value', () => {
+  assert.deepEqual(P.tenantOf({ tenantId: TENANT }, TENANT), { use: 'ours', shape: '11 chars' });
+  assert.equal(P.tenantOf({ tenantId: ' ' + TENANT + '\n' }, TENANT).use, 'ours');
+  assert.match(P.tenantOf({ tenantId: ' ' + TENANT }, TENANT).shape, /spaces trimmed/);
+  assert.match(P.tenantOf({ tenantId: TENANT.toUpperCase() }, TENANT).shape, /case differs/);
+  assert.equal(P.tenantOf({ tenant_id: TENANT }, TENANT).use, 'ours'); assert.equal(P.tenantOf({ tenant: 'x' }, TENANT).shape, 'tenant present, 1 chars, mismatch (ours 11)');
+  assert.equal(P.tenantOf({ tenantId: null, tenant_id: TENANT }, TENANT).use, 'none', 'tenantId wins when present');
+  assert.deepEqual(P.tenantOf({}, TENANT), { use: 'none', shape: 'missing' });
+  assert.deepEqual(P.tenantOf({ tenantId: 42 }, '42'), { use: 'ours', shape: 'number' });
+  assert.equal(P.tenantOf({ tenantId: true }, TENANT).use, 'other');
 });
 test('hook: X-PTE-Event-Id must match the signed eventId', async () => {
   const f = fakeDb(); const ev = event();
