@@ -9,8 +9,7 @@ import { siteBase } from '../shell/links.js';
 import { acctNo, nameHtml, nameText, phaseLabel, sizeText } from '../accounts/parts.js';
 import { copyPill, fmtScale } from './pills.js';
 import { CONSENT_TEXT, SKIP_DISCLOSURE } from './text.js';
-import { reasonText } from './reasons.js';
-import { attempt, changed, loadCopy, groupFor, onCount, accountsWord, byId, noOf } from './state.js';
+import { attempt, changed, loadCopy, groupFor, onCount, accountsWord, byId, noOf, stopping, isStop, stopInfo, ordersText, positionsText, staffOff, staffStopped, STAFF_OFF, STAFF_STOPPED } from './state.js';
 
 const MAX = { fs: 10, pte: 5 };
 const EXAMPLE_SIZE = 0.5;
@@ -121,9 +120,12 @@ function mountCopy(el, ctx, o) {
     return '<div class="cp-empty" role="alert"><span class="no">' + ICON.warn + '</span><b>Could Not Load Copy Trading</b><p>Your accounts and any running copy group aren\u2019t affected.</p></div>'
       + foot('', btn('close', 'Close') + btn('retry', 'Try Again', 'pri'));
   }
+  /* the last group to stop was stopped by staff: said until the trader starts another */
+  const staffNote = () => (staffStopped((copy().ended || [])[0]) ? banner('wa', 'Copying Stopped', STAFF_STOPPED) : '');
   function empty() {
     const url = siteBase('checkout');
-    return '<div class="cp-empty"><span class="sk">' + ICON.copy + '</span><b>Copy Trading Needs Two Accounts</b><p>You need at least two of your own active accounts on the same trading system. Practice accounts count.</p></div>'
+    const note = staffNote();
+    return (note ? '<div class="cp-body">' + note + '</div>' : '') + '<div class="cp-empty"><span class="sk">' + ICON.copy + '</span><b>Copy Trading Needs Two Accounts</b><p>You need at least two of your own active accounts on the same trading system. Practice accounts count.</p></div>'
       + foot('', btn('close', 'Close') + (url ? '<a class="btn pri" href="' + url + '">Get An Account</a>' : ''));
   }
 
@@ -164,6 +166,7 @@ function mountCopy(el, ctx, o) {
     const ready = L && n > 0 && st.consent && !st.busy;
     const label = st.busy ? spin + 'Starting\u2026' : n ? 'Start Copying To ' + n + (n === 1 ? ' Account' : ' Accounts') : 'Start Copying';
     return '<div class="cp-body"><p class="cp-intro">Copy orders between your own accounts: one leads, the others follow.</p>'
+      + staffNote()
       + (st.error ? banner('no', st.error.title, st.error.text) : '')
       + leaderPick(L)
       + '<div class="cp-lab">Followers <span>' + n + ' selected \u00b7 ' + max + ' max</span></div>'
@@ -195,9 +198,10 @@ function mountCopy(el, ctx, o) {
       const a = acctFor(f);
       const gone = !f.on && f.accountStatus !== 'active';
       const state = gone ? esc((STATUS_WORD[f.accountStatus] || 'Can\u2019t Trade') + ' \u00b7 no longer copying') : paused ? 'Paused' : f.on ? fmtScale(f.scale) : 'Off, no new copies';
-      return '<div class="cp-row' + (gone ? ' left' : '') + '">' + tile(a, 'cpe', gone) + who(a, state)
+      const note = !gone && staffOff(f) ? '<span class="cp-staff">' + STAFF_OFF + '</span>' : '';
+      return '<div class="cp-row' + (gone ? ' left' : '') + '">' + tile(a, 'cpe', gone) + (note ? '<span class="cp-who"><b class="ac-full">' + nameHtml(a) + '</b>' + sub(a, state) + note + '</span>' : who(a, state))
         + (gone ? '<button type="button" class="btn sm" data-dismiss="' + f.acct + '"' + (st.busy ? ' disabled' : '') + '>Dismiss</button>'
-          : '<button type="button" role="switch" class="cp-sw" data-toggle="' + f.acct + '" aria-checked="' + (f.on && !paused) + '" aria-label="Copy to ' + esc(acctNo(a)) + '"' + (paused || st.busy ? ' disabled' : '') + '><i></i></button>'
+          : '<button type="button" role="switch" class="cp-sw" data-toggle="' + f.acct + '" aria-checked="' + (f.on && !paused) + '" aria-label="Copy to ' + esc(acctNo(a)) + '"' + (paused || st.busy || f.staffLock ? ' disabled' : '') + '><i></i></button>'
             + '<button type="button" class="btn sm" data-remove="' + f.acct + '"' + (st.busy ? ' disabled' : '') + ' aria-label="Remove ' + esc(acctNo(a)) + '">Remove</button>')
         + '</div>';
     }).join('');
@@ -235,7 +239,7 @@ function mountCopy(el, ctx, o) {
     const n = f.length;
     const first = f[0];
     return '<div class="cp-body">' + banner('no', 'Copying Stopped, ' + n + (n === 1 ? ' Position' : ' Positions') + ' Still Open',
-      f.map((x) => x.name + (x.market ? ' ' + pairName(x.market) : '') + ' couldn\u2019t be closed.' + (x.why ? ' ' + x.why : '')).join(' ') + ' Close ' + (n === 1 ? 'it on that account.' : 'them on those accounts.')) + '</div>'
+      f.map((x) => (x.market ? x.name + ' ' + pairName(x.market) : 'A copied position on ' + x.name) + ' couldn\u2019t be closed.').join(' ') + ' Close ' + (n === 1 ? 'it on that account.' : 'them on those accounts.')) + '</div>'
       + foot('', btn('close', 'Done') + (ctx.account('T' + first.acct) ? '<button type="button" class="btn pri" data-switch="T' + first.acct + '">Switch To ' + esc(first.name) + '</button>' : ''));
   }
 
@@ -344,8 +348,10 @@ function mountCopy(el, ctx, o) {
     st.busy = 'leader';
     st.error = null;
     paint();
+    stopping.add(g.id);
     const r = await attempt(() => ctx.engine.copyEnd(g.id, 'keep'));
     if (r && r.ok === false) {
+      stopping.delete(g.id);
       st.busy = '';
       st.error = { title: 'Could Not Save', text: r.message };
       paint();
@@ -368,8 +374,10 @@ function mountCopy(el, ctx, o) {
     paint();
     const before = close ? await attempt(() => ctx.engine.copyActivity(g.id)) : null;
     const base = before && before.actions && before.actions.length ? before.actions[0].id : 0;
+    stopping.add(g.id);
     const r = await attempt(() => ctx.engine.copyEnd(g.id, st.choice));
     if (r && r.ok === false) {
+      stopping.delete(g.id);
       st.busy = '';
       st.error = { title: 'Could Not Save', text: r.message };
       paint();
@@ -378,25 +386,31 @@ function mountCopy(el, ctx, o) {
     let done = !close;
     let left = [];
     let closed = 0;
+    let anyClosed = false;
+    let cancelled = 0;
     /* the server closes after it answers: wait a little for every follower's close */
     for (let i = 0; !done && i < CLOSE_WAIT.length; i++) {
       await new Promise((ok) => setTimeout(ok, CLOSE_WAIT[i]));
       const [list, act] = await Promise.all([attempt(() => ctx.engine.copyListEnded()), attempt(() => ctx.engine.copyActivity(g.id))]);
       const ended = list && list.ended && list.ended.find((x) => x.id === g.id);
-      const results = act && act.actions ? act.actions.filter((a) => a.id > base && a.kind === 'close').flatMap((a) => a.results.map((x) => ({ ...x, market: a.market }))) : [];
-      left = results.filter((x) => x.status === 'failed' || x.status === 'skipped');
-      closed = results.filter((x) => x.status === 'done' || x.status === 'partial').length;
+      const results = act && act.actions ? act.actions.filter((a) => a.id > base && isStop(a)).flatMap((a) => a.results.map((x) => ({ ...x, market: x.market || a.market, stop: a.stop }))) : [];
+      const info = results.map((x) => stopInfo(x, x.stop));
+      left = results.filter((x, k) => info[k].open);
+      closed = info.reduce((n, x) => n + x.closed, 0);
+      anyClosed = info.some((x) => x.anyClosed);
+      cancelled = info.reduce((n, x) => n + x.cancelled, 0);
       done = !!ended && ended.followers.every((f) => f.closeDone !== false);
     }
     st.group = null;
-    st.stopped = left.map((x) => ({ acct: x.acct, name: noOf(ctx, x), market: x.market, why: x.status === 'failed' ? '' : reasonText(x, { pair: x.market ? pairName(x.market) : 'This market', amount: '' }).text }));
+    st.stopped = left.map((x) => ({ acct: x.acct, name: noOf(ctx, x), market: x.market }));
     /* stays busy (nothing repaints into another view) until the account list has caught up */
     if (left.length) st.view = 'stopfail';
     await changed(ctx);
     st.busy = '';
     if (left.length) { paint(); return; }
-    ctx.toast({ title: 'Copying Stopped', tone: close && done ? 'ok' : close ? 'wa' : '',
-      body: !close ? 'Copied positions stay open on each follower. Copied pending orders are cancelled.' : !done ? 'Copied positions are still being closed. Check each follower.' : closed ? 'Closed ' + closed + (closed === 1 ? ' copied position' : ' copied positions') + ' at market.' : 'Copied positions are closed.' });
+    const did = [anyClosed ? positionsText(closed) + ' at market.' : 'No copied positions needed closing.', cancelled ? ordersText(cancelled) + '.' : ''].filter(Boolean).join(' ');
+    ctx.toast({ title: 'Copying Stopped', tone: close && done ? 'ok' : close ? 'wa' : '', key: 'copy-group:' + g.id,
+      body: !close ? 'Copied positions stay open on each follower. Copied pending orders are cancelled.' : !done ? 'Copied positions are still being closed. Check each follower.' : did });
     o.close();
   }
 

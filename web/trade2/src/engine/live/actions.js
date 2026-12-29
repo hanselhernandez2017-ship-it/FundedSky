@@ -86,6 +86,8 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
   };
   const applyCaps = () => { Object.assign(capabilities, capsOf(selected)); };
   const select = (sid) => {
+    /* coming back to an account: what filled while another was on screen is history, not a new fill to announce */
+    if (sid && sid !== selected) skipFills(sid);
     selected = sid;
     applyCaps();
   };
@@ -286,6 +288,10 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     cursors.set(sid, c);
     [c.fill, c.fund] = await Promise.all([newest(sid, 'fills'), newest(sid, 'funding')]);
     return c;
+  }
+  function skipFills(sid) {
+    const c = cursors.get(sid);
+    if (c) c.chain = c.chain.then(async () => { c.fill = await newest(sid, 'fills'); }).catch(quiet);
   }
   async function after(sid, kind, cur) {
     const r = await get('/api/trade/history' + query({ acct: sid, kind, after: cur, limit: 100 }));

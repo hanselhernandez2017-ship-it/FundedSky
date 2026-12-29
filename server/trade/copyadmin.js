@@ -41,7 +41,10 @@ const SKIPS = [
   [/not[ _]offered|isn.t offered|not available on/, 'Market Not Offered'], [/halt|stale|isn.t trading|market[ _]paused/, 'Market Paused'],
   [/not[ _]active|inactive|can.?t trade|cannot trade|breach|has passed|is closed|account[ _](closed|paused|passed)/, 'Account Can\'t Trade'],
   [/rule|leverage/, 'Rule Limit']];
+// the results of a stop (a follower left, or the group stopped)
+const STOPS = { stop_closed: 'Closed', stop_cancelled: 'Orders Cancelled', stop_kept: 'Positions Kept', stop_partial: 'Partly Stopped' };
 function labelOf(status, reason, filled, code) {
+  if (Object.prototype.hasOwnProperty.call(STOPS, code)) return STOPS[code];
   if (status === 'noop') return 'Nothing To Copy';
   if (status === 'failed') return 'Failed';
   if (status === 'resting') return 'Waiting';
