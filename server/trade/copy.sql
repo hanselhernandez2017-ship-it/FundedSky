@@ -1,6 +1,7 @@
 -- SkyX copy trading (owner, Dec 29 2026; plan /tmp/team/copytrade/plan.md): one of a trader's own accounts leads, chosen accounts of the
 -- same trader follow. Loaded by server/migrate.js copySchema() after the trade and engine schemas. Additive and idempotent: safe on
--- every boot. Groups and members are written only by server/trade/copygroups.js; actions and results by the fan-out (copyfan.js).
+-- every boot. Groups and members are written only by server/trade/copygroups.js; actions and results by the fan-out (copyfan.js),
+-- except a switch-off's stop job, queued by copygroups.js setOn in the switch-off's own transaction.
 --
 -- Locks: the first run creates tables whose foreign keys point at trade_accounts, which takes a SHARE ROW EXCLUSIVE lock on it (the
 -- engine writes it all day). The whole file runs under lock_timeout 2 s (set_config local to this one implicit transaction), so a busy

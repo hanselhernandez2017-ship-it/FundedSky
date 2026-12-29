@@ -393,7 +393,7 @@ function mountCopy(el, ctx, o) {
       await new Promise((ok) => setTimeout(ok, CLOSE_WAIT[i]));
       const [list, act] = await Promise.all([attempt(() => ctx.engine.copyListEnded()), attempt(() => ctx.engine.copyActivity(g.id))]);
       const ended = list && list.ended && list.ended.find((x) => x.id === g.id);
-      const results = act && act.actions ? act.actions.filter((a) => a.id > base && isStop(a)).flatMap((a) => a.results.map((x) => ({ ...x, market: x.market || a.market, stop: a.stop }))) : [];
+      const results = act && act.actions ? act.actions.filter((a) => a.id > base && isStop(a) && !(a.stop && a.stop.off)).flatMap((a) => a.results.map((x) => ({ ...x, market: x.market || a.market, stop: a.stop }))) : [];
       const info = results.map((x) => stopInfo(x, x.stop));
       left = results.filter((x, k) => info[k].open);
       closed = info.reduce((n, x) => n + x.closed, 0);

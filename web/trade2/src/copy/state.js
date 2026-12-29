@@ -97,7 +97,7 @@ async function toldStopped(ctx, id) {
   const r = await attempt(() => ctx.engine.copyListEnded());
   const g = r && r.ended && r.ended.find((x) => x.id === id);
   const choice = g && g.followers.length ? (g.followers.some((f) => f.positions === 'close') ? 'close' : 'keep') : '';
-  const text = choice === 'close' ? 'Any copied positions are closed at market. Check each follower. Copied pending orders are cancelled.'
+  const text = choice === 'close' ? 'Copied positions are being closed at market. Check each follower: any that couldn\u2019t close are still open. Copied pending orders are cancelled.'
     : choice === 'keep' ? 'Copied positions stay open on each follower. Copied pending orders are cancelled.'
       : 'Copied pending orders are cancelled. Check each follower for open positions.';
   const staff = staffStopped(g);
@@ -131,7 +131,7 @@ export function countText(c, lead = false) {
   return [c.copied || lead ? 'Copied ' + c.copied : '', c.partly ? 'Partly ' + c.partly : '', c.skipped ? 'Skipped ' + c.skipped : '', c.failed ? 'Failed ' + c.failed : ''].filter(Boolean).join(' \u00b7 ');
 }
 
-/* The job that runs when copying stops (a removed follower, a stopped group): its own kind, or the older form (a close with no
+/* The job that runs when copying stops (a removed follower, a stopped group, a follower switched off: stop.off): its own kind, or the older form (a close with no
    market and nothing filled). It is never a copied order. */
 export const isStop = (a) => a.kind === 'stop' || (a.kind === 'close' && !a.market && !(a.detail && +a.detail.filled > 0));
 /* what one follower's stop did: from the action's `stop` summary when it is this follower's, else from the result's sentence */
@@ -148,15 +148,25 @@ export const positionsText = (n) => 'Closed ' + (n ? n + (n === 1 ? ' copied pos
 function stopText(r, stop) {
   const x = stopInfo(r, stop);
   const parts = [x.anyClosed ? positionsText(x.closed) : '', x.cancelled ? ordersText(x.cancelled) : '', x.kept ? 'Copied positions stay open' : ''].filter(Boolean);
-  if (x.open) parts.push('A copied order or position couldn\u2019t be closed. Check this account');
+  if (x.open) parts.push('A copied order couldn\u2019t be cancelled or a copied position couldn\u2019t be closed. Check this account');
   return (parts.join('. ') || 'Nothing to close or cancel') + '.';
 }
-function tellStop(ctx, action) {
+function tellStop(ctx, action, g) {
   if (action.state !== 'done') return;
   const done = action.results.filter((r) => r.status !== 'noop');
   if (!done.length) return;
   const who = (r) => (byId(ctx, r.acct) ? acctNo(byId(ctx, r.acct)) : r.name);
-  ctx.toast({ title: 'Copying Stopped', body: done.map((r) => who(r) + ': ' + stopText(r, action.stop)).join(' '), tone: done.some((r) => stopInfo(r, action.stop).open) ? 'wa' : '', key: 'copy:' + action.id });
+  const body = done.map((r) => who(r) + ': ' + stopText(r, action.stop)).join(' ');
+  const tone = done.some((r) => stopInfo(r, action.stop).open) ? 'wa' : '';
+  /* a follower switched off (the trader or staff): its copied pending orders were cancelled, its positions stay. It takes the place
+     of the staff switch-off notice (same key), keeping its sentence. */
+  if (action.stop && action.stop.off) {
+    const f = g && g.followers.find((x) => x.acct === done[0].acct);
+    const staff = staffOff(f);
+    ctx.toast({ title: who(done[0]) + ' Stopped Copying', body: (staff ? STAFF_OFF + ' ' : '') + body, tone: staff ? 'wa' : tone, key: 'copy-left:' + done[0].acct });
+    return;
+  }
+  ctx.toast({ title: 'Copying Stopped', body, tone, key: 'copy:' + action.id });
 }
 
 const fmtSz = (ctx, m, v) => ctx.fmt.size(+v, m || undefined);
@@ -208,7 +218,7 @@ function tell(ctx, g, action) {
   const sig = action.state + ':' + action.results.length;
   if (told.get(action.id) === sig) return;
   told.set(action.id, sig);
-  if (isStop(action)) { tellStop(ctx, action); return; }
+  if (isStop(action)) { tellStop(ctx, action, g); return; }
   const c = counts(action);
   const got = c.copied + c.partly;
   const order = action.kind === 'order' || action.kind === 'close';

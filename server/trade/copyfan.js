@@ -46,6 +46,11 @@
 //   (leader_cid 'stop-<member>'), so a restart finishes it (the sweeper re-queues pendingCloses and, for 'keep', pendingCancels;
 //   cancelDone / closeDone mark it). Its result row always carries the base cid with 'close' (a close that filled only in part
 //   too), so every stop-close fill is a copied fill. Each group is drained by one instance at a time (drainLocked, an advisory lock).
+//   Switching a follower off (the trader or staff; owner, Dec 29 2026) runs the same job with stop.off: its copied pending entries of
+//   this stay are cancelled, positions and TP / SL stay, nothing is closed and the member row is not marked (its leaving runs its own
+//   stop). The job is queued in the switch-off's own transaction (copygroups.js setOn), so the sweeper's orphan pass finishes it after
+//   a crash. Copied TP / SL (tpsl, and moving or removing a whole-position TP / SL) reaches only a position holding size this group
+//   copied during the follower's current stay (copiedHere), as closes count it.
 // External engine (PTE): the same, through server/pte/tradeapi.js inside asCopy (every call at the client's 'trade' priority in the
 //   trader's own bucket, PTE_RPS shared with the leader). Leverage is fixed there, so it is never copied.
 'use strict';
@@ -579,6 +584,13 @@ function create(deps) {
     if (m) return { leg: m[2], entry: m[1].startsWith('fspos-') ? null : m[1], market: ctx.market, position: true };
     return { leg: 'entry', entry: id, market: ctx.market, position: false };
   }
+  // the follower's position in this market holds size this group copied during the follower's current stay (groupCopies, as the
+  // close path counts it): a position made only of size kept from an earlier group or stay is the trader's own, so a copied TP / SL
+  // (set, moved or removed on the whole position) never reaches it
+  async function copiedHere(ctx, f, A, market) {
+    const bk = await A.run(() => A.book(f.row, market)); const ours = await groupCopies(ctx.act.group_id, f.acct);
+    return !!copiedOf(bk.pos, bk.fills.map((x) => ({ s: x.s, copied: ours(x.cid) })));
+  }
   async function legCopies(ctx, F, put, fn, nothing) {
     const lo = leaderOrderOf(ctx); const market = lo.market || ctx.market; const label = market ? labelOf(market) : 'this market'; const sym = symOf(market);
     const C = await copiesOf(ctx.act.leader_acct, lo.entry);
@@ -587,7 +599,7 @@ function create(deps) {
       try {
         if (lo.leg !== 'entry' && !c) {
           if (!lo.position || !market) return put(f, { status: 'noop', code: 'noop', reason: nothing });
-          const bk = await A.run(() => A.book(f.row, market)); if (!copiedOf(bk.pos, bk.fills)) return put(f, { status: 'noop', code: 'noop', reason: 'No copied position on this account.' });
+          if (!(await copiedHere(ctx, f, A, market))) return put(f, { status: 'noop', code: 'noop', reason: 'No copied position on this account.' });
           return put(f, await fn(f, A, { tpsl: true, leg: lo.leg, market }));
         }
         if (!c) return put(f, { status: 'noop', code: 'noop', reason: nothing });
@@ -648,7 +660,7 @@ function create(deps) {
     await Promise.all(F.map(async (f) => {
       const A = adapter(f.row);
       try {
-        const bk = await A.run(() => A.book(f.row, market)); if (!copiedOf(bk.pos, bk.fills)) return put(f, { status: 'noop', code: 'noop', reason: 'No copied position on this account.' });
+        if (!(await copiedHere(ctx, f, A, market))) return put(f, { status: 'noop', code: 'noop', reason: 'No copied position on this account.' });
         const x = {}; for (const k of ['tp', 'sl']) if (Object.prototype.hasOwnProperty.call(p, k)) x[k] = p[k] === '' ? null : p[k];
         const trail = p.trail != null && p.trail !== '' && p.trail !== false;
         if (trail && (f.row.engine || 'fs') === 'fs') x.trail = p.trail;
@@ -751,7 +763,7 @@ function create(deps) {
         }
       }
       const st = notClosed.length ? (closed.length || cancelled ? 'partial' : 'failed') : cancelled || closed.length ? 'done' : 'noop';
-      const code = st === 'failed' ? 'failed' : st === 'partial' ? 'stop_partial' : closed.length ? 'stop_closed' : !s.close ? 'stop_kept' : cancelled ? 'stop_cancelled' : 'noop';
+      const code = st === 'failed' ? 'failed' : st === 'partial' ? 'stop_partial' : closed.length ? 'stop_closed' : s.off ? (cancelled ? 'stop_cancelled' : 'noop') : !s.close ? 'stop_kept' : cancelled ? 'stop_cancelled' : 'noop';
       const nPos = (n) => `${n} copied position${n === 1 ? '' : 's'}`;
       const reason = [s.close ? (closed.length ? `Closed ${nPos(closed.length)} at market.` : '') : 'Copied positions kept open.',
         cancelled ? `Cancelled ${cancelled} copied pending order${cancelled === 1 ? '' : 's'}.` : '', notClosed.map((x) => (x.market ? labelOf(x.market) + ': ' : '') + x.reason).join(' ')].filter(Boolean).join(' ') || (s.close ? 'No copied positions or pending orders on this account.' : 'Copied positions kept open. No copied pending orders to cancel.');
@@ -760,13 +772,14 @@ function create(deps) {
       await D().q("UPDATE copy_actions SET payload = jsonb_set(payload, '{result}', $2::jsonb) WHERE id=$1", [act.id, JSON.stringify(result)]);
       // the base cid on every stop result with 'close' (a close that filled only in part too): its fills are copied fills for Risk
       await record(act, f, { status: st, code, reason, size: closed.length ? r9(closedSz) : null, filled: closed.length ? r9(closedSz) : null, cid: s.close ? cidFor(act.leader_acct, act.id, row.id, row.epoch, '') : null });
-      audit('trade.copy.stop', 'T' + row.id, { group: +act.group_id, member: +s.member, positions: result.positions, cancelled, closed, notClosed });
+      audit('trade.copy.stop', 'T' + row.id, { group: +act.group_id, member: +s.member, ...(s.off ? { off: true } : {}), positions: result.positions, cancelled, closed, notClosed });
       if (notClosed.length) { const g = await D().one('SELECT user_id FROM copy_groups WHERE id=$1', [act.group_id]); if (g) sendBell(g.user_id, 'Copy Trading: Copied Position Not Closed', `${f.name}: ${notClosed.map((x) => (x.market ? `the copied ${labelOf(x.market)} position wasn't closed (${x.reason.replace(/[.\s]+$/, '')})` : x.reason.replace(/[.\s]+$/, ''))).join('; ')}. Close it yourself in SkyX.`); }
       const text = [s.close ? (closed.length ? `Closed ${nPos(closed.length)}` : 'Nothing to close') : 'Positions kept open', cancelled ? `Cancelled ${cancelled} pending order${cancelled === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       try { bus.emit('copy', { acct: +act.leader_acct, group: +act.group_id, action: +act.id, kind: 'stop', market: null, stop: result, copied: 0, skipped: 0, failed: st === 'failed' ? 1 : 0, total: 1, text, results: [{ acct: f.acct, name: f.name, status: st, code, reason }] }); } catch (e) { warn('toast', e); }
     }
-    if (s.close) await CG().closeDone(s.member).catch((e) => warn('closeDone ' + s.member, e));
-    await CG().cancelDone(s.member).catch((e) => warn('cancelDone ' + s.member, e));
+    // a switch-off's stop (stop.off) is not the member leaving: its own stop, when it leaves, is still to run
+    if (s.close && !s.off) await CG().closeDone(s.member).catch((e) => warn('closeDone ' + s.member, e));
+    if (!s.off) await CG().cancelDone(s.member).catch((e) => warn('cancelDone ' + s.member, e));
     await D().q("UPDATE copy_actions SET state='done', done_at=now() WHERE id=$1 AND state <> 'done'", [act.id]);
   }
 
@@ -815,6 +828,8 @@ function create(deps) {
     if (ev && ev.action === 'create' && Array.isArray(ev.accts) && ev.accts.length && leaders) leaders.add(+ev.accts[0]);
     loadLeaders().catch((e) => warn('leaders', e));
     if (!ev || !ev.group) return;
+    // a follower switched off: its stop job (copygroups.js setOn) runs now; the sweeper picks it up after a crash
+    if (ev.action === 'off') kick(ev.group);
     D().all('SELECT acct_id FROM copy_members WHERE group_id=$1 AND (left_at IS NULL OR left_at > now() - interval \'1 minute\')', [ev.group]).then((M) => {
       for (const a of new Set(M.map((m) => +m.acct_id).concat((ev.accts || []).map(Number)))) bus.emit('copy', { acct: a, kind: 'group', action: ev.action, group: +ev.group, by: ev.by || null });
     }).catch((e) => warn('group event', e));

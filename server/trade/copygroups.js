@@ -42,7 +42,9 @@ const KINDS = new Set(['eval', 'funded', 'practice']);
 const NOT_FOUND = 'That trading account was not found.';
 const NO_GROUP = 'That Copy Trading group was not found.';
 const NOT_MEMBER = "That account isn't in this Copy Trading group.";
-const STAFF_OFF = 'FundedSky Support switched this account off. Contact Support to switch it back on.';
+// the switch-on refusal of a follower staff switched off; joining a group with a staff-locked account has its own (notStaffLocked)
+const STAFF_OFF = 'FundedSky Support switched this account off. Contact Support for details.';
+const STAFF_LOCKED = (a) => `${nameOf(a)} can't join Copy Trading: FundedSky Support stopped copying on this account. Contact Support for details.`;
 const bus = new EventEmitter();
 bus.setMaxListeners(50);
 // 'keep' | 'close' from the stop dialog (missing: keep)
@@ -130,7 +132,8 @@ async function notInAGroup(t, accts) {
 // the group never clears it, so removing a staff-switched-off follower and adding it back is refused too.
 async function notStaffLocked(t, accts) {
   const L = await t.all('SELECT DISTINCT ON (acct_id) acct_id, off_by FROM copy_members WHERE acct_id = ANY($1::bigint[]) ORDER BY acct_id, id DESC', [accts.map((a) => a.id)]);
-  if (L.some((m) => m.off_by === 'staff')) bad(STAFF_OFF, 409);
+  const hit = accts.find((a) => L.some((m) => m.off_by === 'staff' && String(m.acct_id) === String(a.id)));
+  if (hit) bad(STAFF_LOCKED(hit), 409);
 }
 
 // ---------- views ----------
@@ -212,6 +215,7 @@ async function addMember(userId, groupId, acct, opt) {
 }
 
 // switch a follower on or off. reason: why it is off (default "Switched off by you."). Switching on needs an account that can join.
+// Switched off by the trader or staff: its copied pending orders of this stay are cancelled (queueOffStop); positions and TP / SL stay.
 // The same state again changes nothing (no audit row). Returns the group's view.
 async function setOn(userId, groupId, acct, on, opt) {
   const o = opt || {};
@@ -231,11 +235,21 @@ async function setOn(userId, groupId, acct, on, opt) {
     await t.q('UPDATE copy_members SET is_on=$2, off_reason=$3, off_by=$4, updated_at=now() WHERE id=$1', [m.id, on, why, on ? null : o.by || 'trader']);
     await t.q('UPDATE copy_groups SET updated_at=now() WHERE id=$1', [g.id]);
     await audit(t, o.actor || (o.by === 'system' ? null : userId), on ? 'on' : 'off', g, [a.id], Object.assign({ by: o.by || 'trader', acct: +a.id, name: nameOf(a) }, on ? {} : { reason: why }));
+    // switched off by the trader or staff (owner, Dec 29 2026): its copied pending orders from this stay are cancelled, as when it is
+    // removed; positions and TP / SL stay. The stop job is queued here, in the same transaction, so a crash right after the commit
+    // loses none (the fan-out's sweeper picks up actions left behind). A system switch-off (the follower can't trade) has none.
+    if (!on && o.by !== 'system') await queueOffStop(t, g, m);
     if (o.after) await o.after(t, g);
     return { g, accts: [a.id], view: await viewOf(t, g.id) };
   });
   if (out.accts.length) emit(on ? 'on' : 'off', out.g, out.accts, o.by || 'trader'); return out.view;
 }
+
+// the fan-out's stop job for a follower switched off (copyfan.js stopAction with stop.off): it cancels the copied pending entries of
+// this stay only (copy ids of this membership) and never closes. One per switch-off (leader_cid 'off-<member>-<random>'); it marks
+// nothing on the member row (closeDone / cancelDone are for leaving), so a later removal still runs its own stop.
+const queueOffStop = (t, g, m) => t.q(`INSERT INTO copy_actions(group_id,leader_acct,kind,leader_cid,payload,state,ready_at) VALUES($1,$2,'stop',$3,$4,'ready',now())`,
+  [g.id, g.leader_acct, 'off-' + m.id + '-' + require('crypto').randomBytes(5).toString('hex'), JSON.stringify({ stop: { member: +m.id, acct: +m.acct_id, close: false, off: true } })]);
 
 // a follower leaves the group (its positions and TP/SL stay unless positions is 'close'; the fan-out cancels its copied resting orders, onStop).
 // Removing the last follower ends the group.
@@ -410,9 +424,9 @@ async function activity(userId, groupId, before) {
     for (const k of DETAIL) if (p[k] != null && typeof p[k] !== 'object') d[k] = p[k];
     // leaderOrderId / leaderCid: the leader's order this action copied (Order History matches it exactly); null for a stop or a cancel
     // a stop (kind 'stop': a follower left or the group stopped): what was asked and what happened, for the trader's wording
-    const stop = x.kind === 'stop' && p.stop ? { acct: +p.stop.acct, positions: p.stop.close ? 'close' : 'keep', cancelled: p.result ? +p.result.cancelled || 0 : null,
+    const stop = x.kind === 'stop' && p.stop ? { acct: +p.stop.acct, positions: p.stop.close ? 'close' : 'keep', ...(p.stop.off ? { off: true } : {}), cancelled: p.result ? +p.result.cancelled || 0 : null,
       closed: p.result && Array.isArray(p.result.closed) ? p.result.closed : null, notClosed: p.result && Array.isArray(p.result.notClosed) ? p.result.notClosed : null } : undefined;
-    return { id: +x.id, kind: x.kind, market: x.market, state: x.state, detail: d, ...(stop ? { stop } : {}), leaderOrderId: x.leader_order_id || null, leaderCid: x.leader_cid && !/^stop-/.test(x.leader_cid) ? x.leader_cid : null, at: iso(x.created_at), doneAt: iso(x.done_at),
+    return { id: +x.id, kind: x.kind, market: x.market, state: x.state, detail: d, ...(stop ? { stop } : {}), leaderOrderId: x.leader_order_id || null, leaderCid: x.leader_cid && !/^(stop|off)-/.test(x.leader_cid) ? x.leader_cid : null, at: iso(x.created_at), doneAt: iso(x.done_at),
       results: R.filter((r) => r.action_id === x.id).map((r) => ({ acct: +r.follower_acct, name: nameOf({ id: r.follower_acct, kind: r.acct_kind, fs_account: r.fs_account }), status: r.status, code: r.code || null, reason: r.reason || null, orderId: r.follower_order_id || null, cid: r.follower_cid || null,
         size: r.size, filled: r.filled, avgPx: r.avg_px, latencyMs: r.latency_ms, at: iso(r.created_at) })) };
   });

@@ -19,14 +19,14 @@ const REASONS = {
   rule: ['Rule Limit', () => 'This order would break a rule on this account.'],
   market_not_offered: ['Market Not Offered', (x) => x.pair + ' isn\u2019t offered on this account.'],
   close_only: ['Close Only', (x) => x.pair + ' is close-only. New positions can\u2019t be opened.'],
-  market_paused: ['Market Paused', (x) => x.pair + ' isn\u2019t trading right now.'],
+  market_paused: ['Market Paused', (x) => x.pair + ' wasn\u2019t trading at the time.'],
   payout: ['Payout Requested', () => 'This account has a payout request, so it can\u2019t open new positions. Closes still go through.'],
   inactive: ['Account Can\u2019t Trade', (x) => 'This account can\u2019t trade' + (x.status && x.status !== 'active' ? ' (' + x.status + ')' : '') + '.'],
   close_part: ['Close Only Copied', () => 'Only the closing part was copied, so this account didn\u2019t open the new side.'],
   noop: ['Nothing To Copy', () => 'No position to close on this account.'],
-  late: ['Not Copied In Time', () => 'We couldn\u2019t confirm the leader\u2019s order in time, so it wasn\u2019t copied to this account. It won\u2019t be placed later.'],
+  late: ['Not Copied In Time', () => 'This order couldn\u2019t be copied in time, so it wasn\u2019t placed on this account. It won\u2019t be placed later.'],
   paused: ['Copying Paused', () => 'Copying was paused, so this order wasn\u2019t copied. It won\u2019t be placed later.'],
-  liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size right now. It won\u2019t be placed later.'],
+  liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size at the time. It won\u2019t be placed later.'],
   failed: ['Failed', () => 'Couldn\u2019t place the copy on this account. It won\u2019t be retried. Check this account.'],
   fallback: ['Skipped', () => 'This account couldn\u2019t take this order.']
 };

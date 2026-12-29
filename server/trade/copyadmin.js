@@ -12,7 +12,7 @@
 //   POST /copy/:id/off { acct, reason, confirm }
 //   POST /copy/:id/on { acct, reason, confirm }      -> switches a follower back on (also one switched off by staff; clears the lock)
 //   POST /copy/:id/clear { acct, reason, confirm }   -> clears the staff lock (member.staffLock) of that account's latest stay
-//   Every change answers { ok, changed }. Staff End Group and Switch Off send the trader one bell (TOLD), and every change reaches an
+//   Every change answers { ok, changed }. Staff End Group, Switch Off and Switch Back On send the trader one bell (TOLD), and every change reaches an
 //   open SkyX through the stream ('copy' { kind: 'group' }, copyfan.js).
 'use strict';
 
@@ -23,7 +23,9 @@ const READERS = ['admin', 'risk', 'finance', 'support'];
 const WRITERS = ['admin', 'risk'];
 // skip rate, latency and failures cover this many days
 const DAYS = 30;
-const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.', on: null, clear: null };
+const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.', on: 'Switched back on by FundedSky Support.', clear: null };
+// the bell's line on the copied positions after a staff End Group (wording.md section 12)
+const END_POS = { keep: 'Copied positions stay open on each follower.', close: 'Copied positions are being closed at market; check each follower.' };
 // the trader's bell after a staff change (notifications row, Accounts); never the staff reason
 const bellOf = (uid, title, body) => Promise.resolve().then(() => require('../core').notify(null, uid, title, body, 'accounts')).catch((e) => console.error('[copy] staff bell', e && e.message));
 const NO_GROUP = 'That Copy Trading group was not found.';
@@ -170,7 +172,7 @@ function routes(R, { h, db }) {
     if (b.positions !== 'keep' && b.positions !== 'close') bad('Choose Keep Copied Positions Open or Close Copied Positions At Market.');
     const reason = reasonOf(b); const g = await groupRow(req.params.id); const done = {};
     const view = await CG().end(null, String(g.id), { by: 'staff', actor: req.user.id, reason: TOLD.end, positions: b.positions, after: staffRow(req, 'end', { reason, positions: b.positions }, done) });
-    if (done.changed) bellOf(g.user_id, 'Copy Trading Stopped', `Copying from ${view.leader ? view.leader.name : 'CG' + g.id} has stopped. ${TOLD.end}`);
+    if (done.changed) bellOf(g.user_id, 'Copy Trading Stopped', `FundedSky Support stopped copying from ${view.leader ? view.leader.name : 'CG' + g.id}. ${END_POS[b.positions]} Copied pending orders are cancelled. Contact Support for details.`);
     return { ok: true, changed: !!done.changed };
   }));
 
@@ -180,7 +182,7 @@ function routes(R, { h, db }) {
     const done = {};
     const view = await CG().setOn(null, String(g.id), m[1], false, { by: 'staff', actor: req.user.id, reason: TOLD.off, after: staffRow(req, 'off', { reason, acct: +m[1] }, done) });
     const f = (view.followers || []).find((x) => +x.acct === +m[1]);
-    if (done.changed) bellOf(g.user_id, 'Account Stopped Copying', `${f ? f.name : 'T' + m[1]} no longer copies trades. ${TOLD.off}`);
+    if (done.changed) bellOf(g.user_id, 'Account Stopped Copying', `${f ? f.name : 'T' + m[1]} no longer copies trades. Its positions and TP / SL stay. Copied pending orders are cancelled. ${TOLD.off}`);
     return { ok: true, changed: !!done.changed };
   }));
 
@@ -189,7 +191,9 @@ function routes(R, { h, db }) {
     needWrite(req.user); const b = bodyOf(req); const reason = reasonOf(b); const g = await groupRow(req.params.id);
     const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(b.acct || '')); if (!m) bad('Choose the follower account.');
     const done = {};
-    await CG().setOn(null, String(g.id), m[1], true, { by: 'staff', actor: req.user.id, after: staffRow(req, 'on', { reason, acct: +m[1] }, done) });
+    const view = await CG().setOn(null, String(g.id), m[1], true, { by: 'staff', actor: req.user.id, after: staffRow(req, 'on', { reason, acct: +m[1] }, done) });
+    const f = (view.followers || []).find((x) => +x.acct === +m[1]);
+    if (done.changed) bellOf(g.user_id, 'Copying Switched Back On', `${f ? f.name : 'T' + m[1]} copies ${view.leader ? view.leader.name : 'CG' + g.id}'s orders again, from the next one. ${TOLD.on}`);
     return { ok: true, changed: !!done.changed };
   }));
 

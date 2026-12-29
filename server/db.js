@@ -44,8 +44,10 @@ async function tx(fn) {
 }
 // One connection of its own, outside both pools, for session-level advisory locks held across many queries (the Copy Trading
 // fan-out's lock per group, server/trade/copyfan.js). The caller listens for 'error', and ends it. -> a connected pg Client
+// TCP keepalive (first probe after 10 s idle): a connection that died silently (a network drop, a proxy that forgot it) ends with an
+// 'error' instead of looking alive, so the caller drops the locks it held and takes them again on a fresh connection.
 async function session(name) {
-  const c = new Client({ connectionString: url, ssl, application_name: name || 'fundedsky-session', statement_timeout: 30000 });
+  const c = new Client({ connectionString: url, ssl, application_name: name || 'fundedsky-session', statement_timeout: 30000, keepAlive: true, keepAliveInitialDelayMillis: 10000 });
   await c.connect(); return c;
 }
 // Closes both pools (shutdown)
