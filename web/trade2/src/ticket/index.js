@@ -18,10 +18,17 @@ import { openTradingSettings } from '../shell/settings.js';
 import { confirmOrder, oneClickAllowed, oneClickOn, setOneClick, pendingToast } from './confirm.js';
 import { sizeForRisk, ruleSafeInfo, stopSlip, unitLoss, shownLiq } from '../core/risk.js';
 import { templatesHtml, templateAddHtml, bindTemplates, openSaveTemplate } from './templates.js';
+import { orderBreachPrice } from '../core/breach.js';
 
 /* What the trader last chose, so reopening the phone sheet keeps it. */
 /* unit: null follows the saved Default Size Unit; the ticket's own switch lasts until that setting changes */
-const memo = { type: 'market', stop: 'stop-market', tpsl: false, punit: 'roi', unit: null, def: null, trail: false, trunit: 'pct', lv: 1, be1: false, tr1: false, tr1u: 'pct' };
+/* chd / cht: the chase order's max distance (%) and time limit (minutes), engine defaults 1% / 5 min.
+   keep: the size kept after an order for Keep Size / Keep % (prefs.persistSize / persistPct), so the phone sheet reopens with it */
+const memo = { type: 'market', stop: 'stop-market', tpsl: false, punit: 'roi', unit: null, def: null, trail: false, trunit: 'pct', lv: 1, be1: false, tr1: false, tr1u: 'pct', chd: '1', cht: '5', keep: null };
+/* chase limits (engine.js chaseIn) and max slippage limits (engine.js slipIn; never above the engine's own bound) */
+const CHASE_LIM = { maxLo: 0.1, maxHi: 10, ttlLo: 10, ttlHi: 3600 };
+const SLIP_LO = 0.1;
+const SLIP_HI = 10;
 
 const MINUS = '\u2212';
 const DASH = '\u2014';
@@ -119,6 +126,14 @@ function mountTicket(el, ctx, opts) {
     if (input('trail')) { input('trail').checked = st.trail; input('trunit').value = memo.trunit; }
     if (input('be1')) { input('be1').checked = st.be1; input('tr1').checked = st.tr1; input('tr1u').value = memo.tr1u; } else st.lv = 1;
     qa('[data-in="punit"]').forEach((x) => { x.value = memo.punit; });
+    if (input('chd')) { input('chd').value = memo.chd; input('cht').value = memo.cht; }
+    st.slipEdit = false;
+    /* Keep Size / Keep %: the size kept from the last order on this account and market (the phone sheet was closed after it) */
+    const kp = memo.keep;
+    if (kp && a && kp.acct === a.id && kp.market === m.id) {
+      if (kp.pct != null && prefs().persistPct) st.refill = kp.pct;
+      else if (kp.text && prefs().persistSize && kp.unit === st.unit) input('size').value = kp.text;
+    }
     lpTyped.clear();
     paintShape();
     splitLevels();
@@ -127,7 +142,7 @@ function mountTicket(el, ctx, opts) {
     unsubs = [
       ctx.engine.subscribe('ticker', { market: m.id }, (t) => { tick = t; follow(); paint(); }),
       ctx.engine.subscribe('book', { market: m.id, depth: caps.maxBookDepth || 40 }, (b) => { book = b; follow(); depthMoved(); }),
-      a ? ctx.engine.subscribe('account', { accountId: a.id }, (p) => { pay = p; paint(); }) : () => {},
+      a ? ctx.engine.subscribe('account', { accountId: a.id }, (p) => { pay = p; if (st.refill != null && tick) { const k = st.refill; st.refill = null; setPct(k); } else paint(); }) : () => {},
       a ? ctx.engine.subscribe('events', { accountId: a.id }, tookFill) : () => {}
     ];
   }
@@ -135,7 +150,7 @@ function mountTicket(el, ctx, opts) {
   /* Max At Market (our engine; st.lev.maxSlip from the server's limits): what a market order fills right now, by the engine's rule
      (math.js depthAt). null: not known (another order type, Reduce Only, no book, an engine (PTE) account, signed out). */
   function depthNow(m, side) {
-    const slip = st.lev && st.lev.maxSlip;
+    const slip = slipMax();
     const lv = book && (side === 'buy' ? book.asks : book.bids);
     if (!slip || !lv || !lv.length || !signedIn()) return null;
     return depthAt(lv, book.mid, side, slip, takenNow(m.id, side), m.sizeStep);
@@ -161,6 +176,31 @@ function mountTicket(el, ctx, opts) {
     if (v !== lastDepth) paint();
   }
 
+  /* Max slippage for market orders (our engine: st.lev.maxSlip, the engine's bound, from /api/trade/limits). The trader's own
+     (prefs.maxSlipPct, percent) is used when it is lower; null on an engine (PTE) account, which has no such setting. */
+  function slipMax() {
+    const bound = st.lev && st.lev.maxSlip;
+    if (!bound) return null;
+    const own = +prefs().maxSlipPct;
+    return own >= SLIP_LO && own / 100 < bound ? own / 100 : bound;
+  }
+  /* the percent sent with a market order: only when the trader set one below the engine's bound */
+  function slipReq() {
+    const bound = st.lev && st.lev.maxSlip;
+    const v = slipMax();
+    return bound && v != null && v < bound ? Math.round(v * 1e6) / 1e4 : null;
+  }
+  const pctTxt = (f) => num(f * 100, 3).replace(/\.?0+$/, '') + '%';
+  /* the chase limits typed, checked as the engine checks them: { maxPct, ttlSec } or { bad } */
+  function chaseOf() {
+    const d = read('chd');
+    const mins = read('cht');
+    if (d == null || !(d >= CHASE_LIM.maxLo && d <= CHASE_LIM.maxHi)) return { bad: 'The max distance must be between ' + CHASE_LIM.maxLo + '% and ' + CHASE_LIM.maxHi + '%.', k: 'chd' };
+    const ttl = mins == null ? NaN : Math.round(mins * 60);
+    if (!(ttl >= CHASE_LIM.ttlLo && ttl <= CHASE_LIM.ttlHi)) return { bad: 'The time limit must be from 0.2 to 60 minutes.', k: 'cht' };
+    return { maxPct: Math.round(d * 1e6) / 1e6, ttlSec: ttl };
+  }
+
   /* BBO keeps the price on the best bid (buy) or ask (sell); a fresh Limit ticket starts once at the middle price. */
   function follow() {
     if (!book || !input('price')) return;
@@ -184,6 +224,9 @@ function mountTicket(el, ctx, opts) {
     show('[data-act="mid"]', true);
     show('.tk-tifw', t === 'limit');
     show('[data-row="slip"]', t === 'market');
+    show('[data-row="chase"]', t === 'chase');
+    if (t !== 'market') st.slipEdit = false;
+    show('[data-row="slipedit"]', t === 'market' && st.slipEdit);
     show('[data-row="when"]', st.type === 'stop');
   }
 
@@ -198,7 +241,11 @@ function mountTicket(el, ctx, opts) {
     const trig = st.type === 'stop' ? read('trig') : null;
     const px = limit != null && limit > 0 ? roundTo(limit, m.tick) : null;
     const tg = trig != null && trig > 0 ? roundTo(trig, m.tick) : null;
-    const ref = px || tg || mark;
+    /* a chase order rests at the best bid (buy) / ask (sell); a buy may move up by its max distance, and the engine checks margin there */
+    const chasePx = t === 'chase' && book && book.bids.length && book.asks.length ? (st.side === 'buy' ? book.bids[0][0] : book.asks[0][0]) : null;
+    const ch = t === 'chase' ? chaseOf() : null;
+    const ref = px || chasePx || tg || mark;
+    const capRef = t === 'chase' && st.side === 'buy' && ch && !ch.bad ? ref * (1 + ch.maxPct / 100) : ref;
     const lev = st.lev ? st.lev.leverage : 1;
     const closeOnly = !!a && (a.status === 'payout-review' || a.status === 'close-only' || (!!tick && tick.status === 'close-only'));
     const ro = closeOnly || st.ro;
@@ -207,7 +254,7 @@ function mountTicket(el, ctx, opts) {
     const frees = t === 'market' ? flipFrees(pos, st.side, ref) : 0;
     let max = 0;
     if (ro) max = opposite ? pos.size : 0;
-    else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref, fee: m.takerFee, pos, side: st.side, step: m.sizeStep, frees });
+    else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref: capRef, fee: m.takerFee, pos, side: st.side, step: m.sizeStep, frees });
     /* the account's position limit in this market (the server's rule, /api/trade/limits): what is left after the open position
        and the orders already waiting on this side. Closing the opposite position is never held back. */
     const marginMax = max;
@@ -233,6 +280,7 @@ function mountTicket(el, ctx, opts) {
     const entryFor = (n) => {
       if (t === 'market') { const w = n && book ? walkBook(long ? book.asks : book.bids, n) : null; return w && w.avg ? w.avg : mark; }
       if (px) return px;
+      if (chasePx) return chasePx;
       return tg ? tg * (1 + dir * slip) : mark;
     };
     const risk = isRisk(st.unit);
@@ -258,11 +306,11 @@ function mountTicket(el, ctx, opts) {
        it triggers, which takes liquidity. */
     const tif = t === 'limit' && input('tif') ? input('tif').value : 'gtc';
     const restsAfterStop = px != null && tg != null && (st.side === 'buy' ? px < tg : px > tg);
-    const maker = (t === 'limit' && !crosses && tif !== 'ioc') || (t === 'stop-limit' && restsAfterStop);
+    const maker = (t === 'limit' && !crosses && tif !== 'ioc') || (t === 'stop-limit' && restsAfterStop) || t === 'chase';
     const feeRate = maker ? m.makerFee : m.takerFee;
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
-    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, frees, marginMax, cap, capMax, depth, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
+    const d = { m, a, t, pos, mark, px, tg, ref, capRef, ch, chasePx, lev, closeOnly, ro, opposite, max, frees, marginMax, cap, capMax, depth, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
     /* take profit levels take the place of the one take profit */
     d.lvls = tpslOk && st.tpsl && st.lv > 1 ? levelsOf(d) : null;
     d.tp = tpslOk && st.tpsl && !d.lvls ? tpslPrice(d, 'tp') : null;
@@ -396,7 +444,7 @@ function mountTicket(el, ctx, opts) {
   }
 
   const banner = (tone, lead, text) => ({ tone, lead, text });
-  const slipPct = () => num((st.lev && st.lev.maxSlip ? st.lev.maxSlip : 0.05) * 100, 2).replace(/\.?0+$/, '') + '%';
+  const slipPct = () => pctTxt(slipMax() || 0.05);
   const depthText = (d) => (d.depth > 0
     ? 'Max size at market right now is ' + fmtSize(d.depth, d.m) + ' ' + d.m.base + ' (not enough liquidity within ' + slipPct() + '). Lower the size or use a limit order.'
     : 'Not enough liquidity within ' + slipPct() + ' of the price right now. Use a limit order or try again in a moment.');
@@ -438,7 +486,7 @@ function mountTicket(el, ctx, opts) {
     /* the same refusal as the server's (engine.js maxAtMarketMsg): a market order that opens or adds, bigger than the book holds */
     if (d.depth != null && d.sp.increase > 0 && d.qty > d.depth + m.sizeStep / 2) return { ...out, label: 'Above Max At Market', help: { size: depthText(d) } };
     if (d.ro && d.qty > d.pos.size + m.sizeStep / 2) return { ...out, label: 'Above Position Size', help: { size: 'Reduce Only can close at most ' + fmtSize(d.pos.size, m) + ' ' + m.base + '.' } };
-    const need = d.sp.increase * d.ref / d.lev + d.qty * d.ref * m.takerFee;
+    const need = d.sp.increase * d.capRef / d.lev + d.qty * d.capRef * m.takerFee;
     if (!d.ro && d.sp.increase > 0 && need > a.available + (d.sp.opposite ? d.frees : 0) + 1e-9) {
       const cant = d.marginMax * d.ref < m.minNotional;
       return { ...out, label: cant ? 'Insufficient Margin' : 'Above Max Size', help: { size: cant ? 'Not enough margin: ' + usd(a.available) + ' is available.' : 'Max is ' + fmtSize(d.max, m) + ' ' + m.base + ' with ' + usd(a.available) + ' available at ' + d.lev + '×.' }, banner: cant ? banner('wa', 'Insufficient Margin', 'This order needs ' + usd(need) + ' and ' + usd(a.available) + ' is available. Lower the size, or close a position or an open order.') : out.banner };
@@ -447,6 +495,10 @@ function mountTicket(el, ctx, opts) {
     if (st.type === 'stop') {
       if (!d.tg) return { ...out, label: 'Enter A Trigger Price' };
       if (d.long ? d.tg <= d.mark : d.tg >= d.mark) return { ...out, label: 'Fix Trigger Price To Continue', help: { trig: 'A ' + (d.long ? 'buy stop must be above' : 'sell stop must be below') + ' the mark price (' + fmtPrice(d.mark, m) + ').' } };
+    }
+    if (d.t === 'chase') {
+      if (d.ch.bad) return { ...out, label: 'Fix Chase Settings To Continue', help: { chase: d.ch.bad } };
+      if (!d.chasePx) return { ...out, label: 'Waiting For The Order Book' };
     }
     if (d.t === 'limit' && input('tif') && input('tif').value === 'post-only' && d.crosses) return { ...out, label: 'Post Only Would Fill Now', help: { price: 'At ' + fmtPrice(d.px, m) + ' this order would fill at once. ' + (d.long ? 'Lower the price below the best ask.' : 'Raise the price above the best bid.') } };
     if (d.lvls) {
@@ -461,7 +513,7 @@ function mountTicket(el, ctx, opts) {
     const bt = d.tpslOk && st.tpsl ? wrongSide(d, 'tp') : '';
     const bs = d.tpslOk && st.tpsl ? wrongSide(d, 'sl') : '';
     if (bs || bt) return { ...out, label: 'Fix ' + (bs ? 'Stop Loss' : 'Take Profit') + ' To Continue', help: { tp: bt, sl: bs } };
-    const label = d.t === 'stop-limit' ? 'Place Stop Limit ' + (d.long ? 'Buy' : 'Sell') : d.t === 'stop-market' ? 'Place Stop Market ' + (d.long ? 'Buy' : 'Sell') : 'Place ' + (d.long ? 'Buy / Long' : 'Sell / Short') + ' Order';
+    const label = d.t === 'chase' ? 'Place Chase ' + (d.long ? 'Buy' : 'Sell') : d.t === 'stop-limit' ? 'Place Stop Limit ' + (d.long ? 'Buy' : 'Sell') : d.t === 'stop-market' ? 'Place Stop Market ' + (d.long ? 'Buy' : 'Sell') : 'Place ' + (d.long ? 'Buy / Long' : 'Sell / Short') + ' Order';
     return { ...out, label: d.closeOnly ? 'Reduce Only · ' + (d.long ? 'Close Short' : 'Close Long') : label, off: false };
   }
 
@@ -515,6 +567,7 @@ function mountTicket(el, ctx, opts) {
 
     /* info */
     put('avail', d.a && signedIn() ? usd(d.a.available) : DASH);
+    put('bp', d.a && signedIn() && d.a.available != null ? usd(Math.max(0, d.a.available) * d.lev) : DASH);
     const pe = q('[data-k="pos"]');
     setText(pe, d.pos ? (d.pos.side === 'long' ? 'Long ' : 'Short ') + fmtSize(d.pos.size, m) + ' ' + m.base : 'None');
     pe.className = 'num ' + (d.pos ? (d.pos.side === 'long' ? 'up' : 'dn') : 'mu');
@@ -577,6 +630,19 @@ function mountTicket(el, ctx, opts) {
       h.hidden = !r.help[k];
     });
 
+    /* chase: which of its two fields is wrong, and what it will do */
+    if (d.t === 'chase' && input('chd')) {
+      for (const k of ['chd', 'cht']) q('[data-f="' + k + '"]').classList.toggle('bad', !!r.help.chase && d.ch.k === k);
+      const h = q('[data-help="chase"]');
+      setText(h, r.help.chase || '');
+      h.hidden = !r.help.chase;
+      const note = !r.help.chase && d.chasePx && !d.ch.bad
+        ? 'Rests at the best ' + (d.long ? 'bid' : 'ask') + ' (now ' + fmtPrice(d.chasePx, m) + ') and moves ' + (d.long ? 'up' : 'down') + ' with it, never taking. Stops past ' + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + ' or after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min.'
+        : '';
+      put('chasenote', note);
+      q('[data-k="chasenote"]').hidden = !note;
+    }
+
     /* preview */
     const sized = d.qty > 0 && d.ref > 0 && !r.dim;
     const liq = sized ? shownLiq(estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }), d.mark || d.ref) : null;
@@ -585,11 +651,34 @@ function mountTicket(el, ctx, opts) {
     le.classList.toggle('wa', !!liq);
     put('value', sized ? orderUsd(d.qty * d.ref) : DASH);
     put('margin', sized ? orderUsd(d.ro ? 0 : d.sp.increase * d.ref / d.lev) : DASH);
-    put('fee', sized ? orderUsd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' (' + (d.maker ? 'Maker ' : 'Taker ') + num(d.feeRate * 100, 3) + '%)') : (phone ? DASH : num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%'));
+    /* Fees: this order's fee, and the market class's taker / maker rates */
+    const rates = num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%';
+    put('fee', sized ? orderUsd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' · ' + rates) : (phone ? DASH : rates));
+    const fe = q('[data-tip="fee"]');
+    const ft = TIPS.fee + ' Taker ' + num(m.takerFee * 100, 3) + '%, maker ' + num(m.makerFee * 100, 3) + '%; this order pays ' + (d.maker ? 'maker' : 'taker') + '.';
+    if (fe.title !== ft) fe.title = ft;
+    /* Estimated Breach Price (accounts with loss limits): the same maths as the positions table's Breach Price (core/breach.js) */
+    const hasRules = !!(d.a && d.a.rules && (d.a.rules.dailyLoss || d.a.rules.maxLoss));
+    q('[data-row="breach"]').hidden = !hasRules;
+    if (hasRules) {
+      const bq = d.ro && d.pos ? Math.min(d.qty, d.pos.size) : d.qty;
+      const bfill = d.t === 'market' ? d.fill : d.ref;
+      const bp = sized ? orderBreachPrice({ pos: d.pos, orderSide: st.side, qty: bq, fill: bfill, fee: bq * bfill * d.feeRate, mark: d.mark, equity: d.a.equity, rules: d.a.rules }) : null;
+      const be = q('[data-k="breach"]');
+      setText(be, bp ? fmtPrice(bp.price, m) : sized ? 'None' : DASH);
+      be.className = 'num' + (bp ? ' no' : '');
+      be.title = bp ? (bp.rule === 'daily' ? 'Daily Loss limit' : 'Max Loss limit') : '';
+    }
     const slip = sized && d.walk && book ? Math.abs(d.walk.avg - book.mid) / book.mid : null;
     const slipText = slip == null ? DASH : (d.walk.full ? '' : '> ') + num(slip * 100, 3) + '%';
     const maxText = d.max > 0 && !r.dim ? fmtSize(d.max, m) + ' ' + m.base : DASH;
-    put('slip', slipText);
+    /* Slippage: "Est: x% | Max: y%" (Max: the engine's bound or the trader's own, our engine only) */
+    const smax = slipMax();
+    put('slip', 'Est: ' + slipText + (smax && !phone ? ' |' : ''));
+    const sb = q('[data-act="slipmax"]');
+    sb.hidden = !smax;
+    if (smax) setText(sb, 'Max: ' + pctTxt(smax));
+    q('.tk-slip b').classList.toggle('wa', slip != null && !!smax && slip > smax);
     put('max', maxText);
     put('whenop', d.long ? '\u2265' : '\u2264');
     put('when', d.tg ? fmtPrice(d.tg, m) : DASH);
@@ -862,6 +951,8 @@ function mountTicket(el, ctx, opts) {
     if (d.t === 'limit' || d.t === 'stop-limit') req.price = d.px;
     if (st.type === 'stop') req.triggerPrice = d.tg;
     if (d.t === 'limit' && input('tif')) req.tif = input('tif').value;
+    if (d.t === 'chase' && d.ch && !d.ch.bad) req.chase = { maxPct: d.ch.maxPct, ttlSec: d.ch.ttlSec };
+    if (d.t === 'market' && slipReq() != null) req.slip = slipReq();
     if (d.tp != null) req.tp = d.tp;
     const lv = levelsReq(d);
     if (lv) Object.assign(req, lv.beAfterTp1 ? { beAfterTp1: true } : {}, lv.trailAfterTp1 ? { trailAfterTp1: lv.trailAfterTp1 } : {}, { tps: lv.tps });
@@ -875,7 +966,11 @@ function mountTicket(el, ctx, opts) {
     const m = d.m;
     const rows = [];
     if (req.triggerPrice != null) rows.push(['Trigger (Mark ' + (d.long ? '\u2265' : '\u2264') + ')', fmtPrice(req.triggerPrice, m)]);
-    rows.push(['Price', req.price != null ? fmtPrice(req.price, m) : 'Market \u2248 ' + fmtPrice(d.fill, m)]);
+    if (req.chase) {
+      rows.push(['Price', 'Best ' + (d.long ? 'Bid' : 'Ask') + ' \u2248 ' + fmtPrice(d.chasePx, m)]);
+      rows.push(['Chase', 'Up to ' + num(req.chase.maxPct, 2).replace(/\.?0+$/, '') + '% · ' + num(req.chase.ttlSec / 60, 1).replace(/\.0$/, '') + ' min']);
+    } else rows.push(['Price', req.price != null ? fmtPrice(req.price, m) : 'Market \u2248 ' + fmtPrice(d.fill, m)]);
+    if (d.t === 'market' && slipMax()) rows.push(['Max Slippage', pctTxt(slipMax())]);
     rows.push(['Size', fmtSize(req.size, m) + ' ' + esc(m.base) + ' · ' + orderUsd(req.size * d.ref)]);
     rows.push(['Margin', orderUsd(d.ro ? 0 : d.sp.increase * d.ref / d.lev)]);
     if (req.tps) rows.push(['Take Profit Levels', '<span class="up">' + esc(levelsText(req.tps, m)) + '</span>']);
@@ -930,12 +1025,61 @@ function mountTicket(el, ctx, opts) {
        (notify-ui.js, 'partial' event) */
     else if (o.filled > 0 && (o.status === 'cancelled' || o.status === 'partially-filled')) { /* told by the shell */ }
     else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
-    else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + fmtPrice(o.price, m) : '') + (o.triggerPrice ? ' · Trigger ' + fmtPrice(o.triggerPrice, m) : '') + ' · ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });
-    /* keep everything but the size */
-    force('size', '');
-    st.pct = null;
-    paint();
+    else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + fmtPrice(o.price, m) : '') + (o.triggerPrice ? ' · Trigger ' + fmtPrice(o.triggerPrice, m) : '') + ' · ' + (o.chase ? 'Chase' : ctx.fmt.TYPE_LABEL[o.type]), tone: req.side === 'buy' ? 'ok' : 'sell' });
+    /* keep everything but the size, unless Keep % Of Available Margin (the same share of the new available margin, again when the
+       account update comes) or Keep Size After An Order (the size as typed) is on */
+    const keepPct = prefs().persistPct && st.pct != null ? st.pct : null;
+    const a = ctx.account();
+    if (keepPct != null) {
+      memo.keep = { acct: a ? a.id : null, market: req.market, pct: keepPct };
+      st.refill = keepPct;
+      setPct(keepPct);
+    } else if (prefs().persistSize && input('size').value) {
+      memo.keep = { acct: a ? a.id : null, market: req.market, text: input('size').value, unit: st.unit };
+      paint();
+    } else {
+      memo.keep = null;
+      force('size', '');
+      st.pct = null;
+      paint();
+    }
     if (phone && opts.close) opts.close();
+  }
+
+  /* Max slippage editor (market orders, our engine): 0.1% up to the engine's bound (at most 10%), saved as prefs.maxSlipPct */
+  const slipHi = () => Math.min(SLIP_HI, Math.round((st.lev && st.lev.maxSlip ? st.lev.maxSlip : 0) * 1e6) / 1e4);
+  function slipHelp() {
+    const v = read('slipm');
+    const ok = v != null && v >= SLIP_LO && v <= slipHi();
+    const h = q('[data-help="slipm"]');
+    setText(h, 'From ' + SLIP_LO + '% to ' + num(slipHi(), 2).replace(/\.?0+$/, '') + '%. The part of a market order the book cannot fill within it is not filled; an order that opens or adds is refused instead.');
+    h.classList.toggle('no', v != null && !ok);
+    q('[data-f="slipm"]').classList.toggle('bad', v != null && !ok);
+    return ok ? v : null;
+  }
+  function editSlip(on) {
+    if (on && !slipMax()) return;
+    st.slipEdit = on;
+    paintShape();
+    if (!on) return;
+    force('slipm', num(slipMax() * 100, 3).replace(/\.?0+$/, ''));
+    slipHelp();
+    const x = input('slipm');
+    /* the phone sheet: bring it above the sticky Place button */
+    if (phone) x.scrollIntoView({ block: 'center' });
+    x.focus({ preventScroll: true });
+    x.select();
+  }
+  function saveSlip() {
+    const v = slipHelp();
+    if (v == null) return;
+    /* the engine's own bound is the default: saving it clears the setting */
+    const atBound = Math.abs(v - slipHi()) < 1e-9 && slipHi() === Math.round(st.lev.maxSlip * 1e6) / 1e4;
+    const next = { ...prefs() };
+    if (atBound) delete next.maxSlipPct; else next.maxSlipPct = Math.round(v * 1000) / 1000;
+    ctx.store.set({ prefs: next });
+    editSlip(false);
+    paint();
   }
 
   /* Open TP / SL and put the caret in the stop loss price (risk sizing and Max Size Inside Limits need a stop). */
@@ -1094,6 +1238,8 @@ function mountTicket(el, ctx, opts) {
       const k = x.dataset.in;
       showErr('');
       if (k === 'size') st.pct = null;
+      if (k === 'chd' || k === 'cht') memo[k] = x.value;
+      if (k === 'slipm') { slipHelp(); return; }
       if (k === 'price') { st.bbo = false; st.seeded = true; }
       if (k === 'tp' || k === 'sl') st.src[k] = 'price';
       if (k === 'tpp' || k === 'slp') st.src[k.slice(0, 2)] = 'pct';
@@ -1153,7 +1299,12 @@ function mountTicket(el, ctx, opts) {
     on(el, 'change', '[data-in="trail"]', (e, c) => { st.trail = c.checked; memo.trail = st.trail; showErr(''); paint(); if (st.trail && input('trd') && !input('trd').value) input('trd').focus({ preventScroll: true }); }),
     on(el, 'change', 'select[data-in="trunit"]', (e, x) => { memo.trunit = x.value; showErr(''); paint(); }),
     /* Enter only opens the confirm: no single key sends an order, One-Click or not (spec §12) */
-    on(el, 'keydown', 'input[type="text"]', (e) => { if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); submit(true); } }),
+    on(el, 'keydown', 'input[type="text"]', (e, x) => {
+      if (x.dataset.in === 'slipm') { if (e.key === 'Enter') { e.preventDefault(); saveSlip(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); editSlip(false); } return; }
+      if (e.key === 'Enter' && !e.repeat) { e.preventDefault(); submit(true); }
+    }),
+    on(el, 'click', '[data-act="slipmax"]', () => editSlip(!st.slipEdit)),
+    on(el, 'click', '[data-act="slipok"]', () => saveSlip()),
     /* commas come out while typing (a tick later, when the selection has settled); the caret or a selected field stays as it was */
     on(el, 'focusin', 'input[type="text"]', (e, x) => setTimeout(() => {
       if (document.activeElement !== x || !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(x.value) || x.value.startsWith('0,')) return;

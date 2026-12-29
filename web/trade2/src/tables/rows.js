@@ -54,7 +54,7 @@ const tpslText = (r, m) => tpNow(r, m) + ' / ' + slNow(r, m);
    waiting for its entry has no price yet (it is measured from the fill): "Trailing SL 1%". */
 const attached = (r, m, sep) => [r.tps && r.tps.length ? r.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + String(+x.pct) + '%)').join(sep) : r.tp ? 'TP ' + price(r.tp, m) : '', r.slTrail ? 'Trailing SL ' + trailDist(r.slTrail, m) : r.sl ? 'SL ' + price(r.sl, m) : ''].filter(Boolean).join(sep);
 /* an order's type; a trailing stop is a stop loss the engine moves */
-const typeOf = (r) => (r.trail ? 'Trailing Stop' : r.leg ? 'Take Profit ' + r.leg.no : TYPE_LABEL[r.type] || r.type);
+const typeOf = (r) => (r.chase ? 'Chase' : r.trail ? 'Trailing Stop' : r.leg ? 'Take Profit ' + r.leg.no : TYPE_LABEL[r.type] || r.type);
 const roleText = (r) => (r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || cap(r.kind)));
 const dirText = (r) => r.direction || sideWord(r.side);
 const filledPct = (r) => (r.wholePosition || !r.size ? DASH : Math.round(r.filled / r.size * 100) + '%');
@@ -150,7 +150,8 @@ export function columns(ctx, tab, perms, narrow, tight) {
   const timeSplit = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => { const [d, t] = dateTimeUtc(r[key]).split(', '); return '<span class="num mu">' + two(d, t) + '</span>'; }, { left: true });
   const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
   const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(typeOf(r)), r.wholePosition ? pill('Position') : ''), { left: true });
-  const orderPrice = (r) => (hasPrice(r) ? editable('price', price(r.price, M(r)), perms.canClose, 'price') : span('Market', 'mu'));
+  /* a chase order's price is moved by the engine, never by hand */
+  const orderPrice = (r) => (hasPrice(r) ? (r.chase ? span(price(r.price, M(r))) : editable('price', price(r.price, M(r)), perms.canClose, 'price')) : span('Market', 'mu'));
   const priceTpsl = (r, sep) => (r.tp || r.sl || r.slTrail || (r.tps && r.tps.length) ? two(orderPrice(r), num(attached(r, M(r), sep), 'tb-attach')) : orderPrice(r));
   const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : r.leg ? num(size(r.size, M(r))) : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
   /* a trailing stop's trigger moves by itself: shown, never edited */

@@ -79,3 +79,23 @@ test('pass price: target line once reached, unreachable and missing target', asy
   assert.equal(B.passPrice({ side: 'short', size: 0.01, mark: 90000, equity: 50000, line: 52500 }), null);
   assert.equal(B.passPrice({ side: 'long', size: 0.5, mark: 90000, equity: 50000, line: null }), null);
 });
+
+// ---------- the order panel's Estimated Breach Price (orderBreachPrice) ----------
+test('order breach price: a new long from flat equals breachPrice on the position it opens, fee and fill-vs-mark booked', async () => {
+  const B = await load();
+  const o = B.orderBreachPrice({ pos: null, orderSide: 'buy', qty: 0.5, fill: 90010, fee: 20, mark: 90000, equity: 50050, rules });
+  // equity after the fill at the mark: 50050 - 20 - 0.5 x 10 = 50025; daily room 2025 over 0.5
+  close(o.price, 90000 - 2025 / 0.5); assert.equal(o.rule, 'daily'); assert.equal(o.side, 'long'); close(o.size, 0.5);
+  const same = B.breachPrice({ side: 'long', size: 0.5, mark: 90000, equity: 50025, rules }); close(o.price, same.price);
+  // and the server's check agrees: at the price the daily rule breaks
+  assert.equal(judge(50025 + 0.5 * (o.price - 90000), true).breach.rule, 'dll');
+});
+test('order breach price: adding, reducing, flipping and closing an existing position', async () => {
+  const B = await load(); const pos = { side: 'long', size: 1 }; const base = { fill: 90000, fee: 0, mark: 90000, equity: 50050, rules };
+  close(B.orderBreachPrice({ ...base, pos, orderSide: 'buy', qty: 1 }).price, 90000 - 2050 / 2);
+  close(B.orderBreachPrice({ ...base, pos, orderSide: 'sell', qty: 0.5 }).price, 90000 - 2050 / 0.5);
+  const f = B.orderBreachPrice({ ...base, pos, orderSide: 'sell', qty: 3 }); assert.equal(f.side, 'short'); close(f.size, 2); close(f.price, 90000 + 2050 / 2);
+  assert.equal(B.orderBreachPrice({ ...base, pos, orderSide: 'sell', qty: 1 }), null, 'flat after the order');
+  assert.equal(B.orderBreachPrice({ ...base, pos: null, orderSide: 'buy', qty: 1, rules: null }), null, 'no rules (Practice)');
+  assert.equal(B.orderBreachPrice({ ...base, pos: null, orderSide: 'buy', qty: 0 }), null);
+});

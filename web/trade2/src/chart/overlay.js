@@ -159,7 +159,7 @@ export function createOverlay(o) {
       const side = od.side === 'buy' ? 'Buy' : 'Sell';
       const price = stop ? od.triggerPrice : od.price;
       const text = stop ? 'Stop ' + side + ' ' + ctx.fmt.size(left, m) + ' @ Mark ' + (od.side === 'buy' ? '\u2265 ' : '\u2264 ') + fp(od.triggerPrice) : side + ' Limit ' + ctx.fmt.size(left, m);
-      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro, close: !o.readOnly && !od.noCancel, text, short: stop ? 'Stop' : side, q: ctx.fmt.size(left, m), tl: side + (stop ? ' Stop' : ' Limit'), ts: stop ? side + ' Stop' : side });
+      out.push({ key: 'o:' + od.id, kind: stop ? 'stop' : 'limit', order: od, price, color: orderColor(), style: 2, drag: !ro && !od.chase, close: !o.readOnly && !od.noCancel, text, short: stop ? 'Stop' : side, q: ctx.fmt.size(left, m), tl: side + (stop ? ' Stop' : ' Limit'), ts: stop ? side + ' Stop' : side });
     }
     return out;
   }

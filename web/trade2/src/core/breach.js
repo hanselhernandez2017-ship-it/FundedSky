@@ -43,3 +43,20 @@ export function passPrice({ side, size, mark, equity, line, fee = 0 }) {
   const price = (line - equity + dir * size * mark) / (size * (dir - fee));
   return reachable(price, mark);
 }
+
+/* The Breach Price after a new order (the order panel's Estimated Breach Price): the position this market would hold once the order
+   fills, and the equity right after that fill at the current mark (the fee paid, and the gap between the fill and the mark booked),
+   then breachPrice() on them, so the order panel and the positions table give the same number once it has filled. Every other
+   position is held at its mark. pos: { side 'long' | 'short', size } or null; orderSide 'buy' | 'sell'; qty (base units); fill: the
+   expected average fill; fee: the expected fee in dollars. -> { price, rule, side, size } or null (flat after the order, no loss line,
+   unreachable). */
+export function orderBreachPrice({ pos, orderSide, qty, fill, fee = 0, mark, equity, rules }) {
+  if (!(qty > 0) || !(mark > 0) || !(fill > 0) || !fin(equity)) return null;
+  const held = pos && pos.size > 0 ? (pos.side === 'short' ? -pos.size : pos.size) : 0;
+  const dq = orderSide === 'sell' ? -qty : qty;
+  const after = held + dq;
+  if (Math.abs(after) < 1e-12) return null;
+  const eq = equity - (fin(fee) ? fee : 0) + dq * (mark - fill);
+  const r = breachPrice({ side: after > 0 ? 'long' : 'short', size: Math.abs(after), mark, equity: eq, rules });
+  return r ? { ...r, side: after > 0 ? 'long' : 'short', size: Math.abs(after) } : null;
+}

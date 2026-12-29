@@ -10,8 +10,11 @@ export const TIPS = {
   liq: 'Estimated mark price at which this position would be closed by force. It moves with your balance and other positions.',
   value: 'Size times price.',
   margin: 'What this order sets aside: the value of the added size divided by your leverage.',
-  slip: 'Estimated difference between the middle price and your average fill, from the order book.',
-  fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book.',
+  slip: 'Est: the expected difference between the middle price and your average fill, from the order book. Max: the most this market order may slip; the part of the order the book cannot fill within it is not filled (an order that opens or adds is refused instead). Press Max to change it.',
+  breach: 'Estimated mark price at which this account would break its Daily Loss or Max Loss limit once this order fills, with your other positions held at their current prices. It allows for this order\u2019s fee and expected fill. Breaking a limit fails the account.',
+  bp: 'What your available margin can open at this market\u2019s leverage: available times leverage.',
+  chase: 'A limit order that waits at the best bid (buy) or best ask (sell) and moves with it when the price runs away, so it fills as a maker. It never moves away from the market and never takes liquidity. It stops, and the unfilled part is cancelled, when the price moves further than the max distance from where it started, or when the time limit is up.',
+  fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book (limit and chase orders), for this market\u2019s class.',
   max: 'The largest size your available margin allows at this leverage.',
   mxm: 'The largest market order you can place right now: the smallest of what the order book holds within 5% of the middle price (less what your orders of the last few seconds took), what your margin allows and this account\u2019s position limit.',
   safe: 'An estimate of the largest size that keeps the loss at this Stop Loss within ' + Math.round(RULE_SHARE * 100) + '% of what your Daily Loss and Max Loss leave, for today (UTC) only. It allows for fees, some slippage, funding and what your other positions and orders could lose at their stops. It is not a guarantee: stops trigger on the mark price and fill from the book, so gaps and slippage can go past it. Press to use this size.'
@@ -80,32 +83,39 @@ export function ticketHtml(market, caps, phone) {
   const types = '<div class="tk-types" role="tablist" aria-label="Order type">'
     + (has('market') ? '<button type="button" role="tab" data-type="market">Market</button>' : '')
     + (has('limit') ? '<button type="button" role="tab" data-type="limit">Limit</button>' : '')
+    + (caps.chase ? '<button type="button" role="tab" data-type="chase" title="' + esc(TIPS.chase) + '">Chase</button>' : '')
     + (stops.length ? '<button type="button" role="tab" data-type="stop">Stop ' + ICON.chev + '</button>' : '') + '</div>'
     + '<div class="tk-sub" role="group" aria-label="Stop order kind" hidden>' + stops.map(([k, l]) => '<button type="button" data-stop="' + k + '">' + l + '</button>').join('') + '</div>';
   const side = '<div class="tk-side" role="group" aria-label="Side"><button type="button" data-side="buy">Buy / Long</button><button type="button" data-side="sell">Sell / Short</button></div>';
-  const info = '<div class="tk-info"><div class="tk-kv"><span>Available To Trade</span><b class="num" data-k="avail"></b></div><div class="tk-kv" data-row="pos" hidden><span>Current Position</span><b class="num" data-k="pos"></b></div>'
+  const info = '<div class="tk-info"><div class="tk-kv"><span>Available To Trade</span><b class="num" data-k="avail"></b></div><div class="tk-kv" data-row="bp"><span title="' + esc(TIPS.bp) + '">Buying Power</span><b class="num" data-k="bp"></b></div><div class="tk-kv" data-row="pos" hidden><span>Current Position</span><b class="num" data-k="pos"></b></div>'
     + '<div class="tk-kv" data-row="mxm" hidden><span title="' + esc(TIPS.mxm) + '">Max At Market</span><b class="num" data-k="mxm"></b></div></div>';
   const tif = [['gtc', 'GTC'], ['post-only', 'Post Only'], ['ioc', 'IOC']].filter(([k]) => caps.tif.includes(k)).map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('');
   const fields = field(id, 'trig', 'Trigger', '<span class="tk-tag" title="Stops trigger on the mark price">Mark</span>')
     + '<p class="tk-help no" data-help="trig" hidden></p>'
     + field(id, 'price', phone ? 'Price (USD)' : 'Price', '<button type="button" data-act="mid">Mid</button><button type="button" data-act="bbo" title="Follow the best bid or ask">BBO</button>')
     + '<p class="tk-help no" data-help="price" hidden></p>'
+    + (caps.chase ? '<div class="tk-pair tk-chase" data-row="chase" hidden>' + field(id, 'chd', 'Max Distance', '<span class="tk-tag">%</span>') + field(id, 'cht', 'Time Limit', '<span class="tk-tag">Min</span>') + '</div>'
+      + '<p class="tk-help no" data-help="chase" hidden></p><p class="tk-help" data-k="chasenote" hidden></p>' : '')
     + '<div class="tk-sizeg">' + field(id, 'size', 'Size', selectHtml('data-in="unit" aria-label="Size unit"', '<option value="coin">' + esc(market.base) + '</option><option value="usd">USD</option>'
       + (caps.orderTpSl ? '<option value="risk" title="What you lose if your Stop Loss fills, in dollars">Risk $</option><option value="riskp" title="What you lose if your Stop Loss fills, as a % of your balance">Risk %</option>' : '')), ' data-tour="size"')
     + '<div class="tk-under" hidden><span class="tk-help" data-help="size"></span> <button type="button" class="tk-link" data-act="addsl" hidden>Add Stop Loss</button></div>'
     + '<div class="tk-safe" data-k="safe" hidden><button type="button" class="tk-safeb" data-act="safe" title="' + esc(TIPS.safe) + '"></button><p class="tk-safecav" data-k="safecav">An estimate for today (UTC). Gaps and slippage can go past your stop.</p></div></div>'
     + '<div class="tk-pctrow"><div data-slider></div>'
-    + (phone ? '<div class="tk-pcts">' + [10, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '">' + (p === 100 ? 'Max' : p + '%') + '</button>').join('') + '</div>'
-      : '<div class="tk-scale">' + [0, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '" style="left:' + p + '%">' + (p === 100 ? 'Max' : p) + '</button>').join('') + '</div>') + '</div>'
+    + '<div class="tk-pcts" role="group" aria-label="Size as a share of the max size">' + [10, 25, 50, 75, 100].map((p) => '<button type="button" data-pct="' + p + '">' + (p === 100 ? 'Max' : p + '%') + '</button>').join('') + '</div></div>'
     + '<div class="tk-opts">' + (caps.reduceOnly ? '<label class="tk-ck"><input type="checkbox" data-in="ro"><span>Reduce Only <i data-k="locked" hidden>(Locked)</i></span></label>' : '')
     + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
     + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + (caps.tpLevels ? levelsRow(id) : '') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
   const go = COPY_WARN + '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
-  const rows = preview('liq', phone ? 'Liq. Price' : 'Liquidation Price') + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
-    + preview('fee', 'Fee') + (phone ? preview('slip', 'Slippage') + preview('max', 'Max Size') : '');
+  /* Slippage: "Est: x% | Max: y%"; Max opens a small field (market orders on our engine) */
+  const slip = '<div data-row="slip"><button type="button" class="tk-tip" data-tip="slip" title="' + esc(TIPS.slip) + '">Slippage</button><span class="tk-slip"><b class="num" data-k="slip"></b>'
+    + '<button type="button" class="tk-slipmax num" data-act="slipmax" aria-label="Change max slippage" hidden></button></span></div>';
+  const slipEdit = '<div class="tk-slipedit" data-row="slipedit" hidden>' + field(id, 'slipm', 'Max Slippage', '<span class="tk-tag">%</span><button type="button" data-act="slipok">Save</button>') + '<p class="tk-help" data-help="slipm"></p></div>';
+  const rows = preview('breach', phone ? 'Breach Price' : 'Est. Breach Price') + preview('liq', phone ? 'Liq. Price' : 'Liquidation Price')
+    + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
+    + preview('fee', 'Fees') + slip + (phone ? preview('max', 'Max Size') : '');
   const pv = '<div class="tk-pv' + (phone ? ' grid' : '') + '">' + rows
-    + '<div data-row="when"><span>Triggers When Mark <span data-k="whenop"></span></span><b class="num" data-k="when"></b></div></div><p class="tk-tipline" data-tipline hidden></p>';
+    + '<div data-row="when"><span>Triggers When Mark <span data-k="whenop"></span></span><b class="num" data-k="when"></b></div></div>' + slipEdit + '<p class="tk-tipline" data-tipline hidden></p>';
   const banner = '<div class="tk-banner" data-banner role="status" hidden></div>';
   const bar = '<div class="tk-bar"><div class="tk-tpls" data-tpls role="group" aria-label="Order templates"></div><span class="tk-tpladd" data-tpladd></span>'
     + '<button type="button" class="tk-oc" role="switch" aria-checked="false" data-act="oc" title="One-Click Trading: orders send at once. Large orders, Reverse and Close All still ask."><i class="tk-octr" aria-hidden="true"></i>One-Click</button></div>';

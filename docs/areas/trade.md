@@ -176,6 +176,22 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   one that started to fill); levels that become active cancel an older whole-position TP; levels of two orders stack. TP1's first fill moves
   the stop to break-even and/or a trailing stop in the same transaction, only ever tighter (`afterTp1`, audit `trade.order.after_tp1`,
   bell). Engine (PTE) accounts: refused (`api.js noTrail`), hidden in Trade 2 (`caps.tpLevels`). Tests `tools/qa/trade_brackets.test.js`.
+- **Chase orders** (our engine only; `engine.js` header "chase", column `chase` on `trade_orders`): `POST /api/trade/order { type: 'chase',
+  chase: { maxPct 0.1-10 (default 1), ttlSec 10-3600 (default 300) } }` is stored as a limit at the best bid (buy) / best ask (sell), never
+  through the book or the quote (post-only: every fill is a maker fill at its own price). The price loop moves it to the new best when the
+  book runs away from it (never away from the market), at most every `chaseMinMs` (500 ms, kv `trade.cfg`), one conditional UPDATE without
+  the account lock; margin and the position cap are checked at placement at the furthest price a buy may chase to, and again at the fill.
+  Past its max distance or its time limit (also while halted) the rest is cancelled with a bell and audit `trade.order.chase_end`. It cannot
+  be modified (cancel and place a new one). Copy Trading copies it as a chase with the same limits (each follower follows the same book; the
+  leader's moves are never copied one by one). Engine (PTE) accounts: refused (`api.js noTrail`), hidden in Trade 2 (`caps.chase`).
+  Tests `tools/qa/trade_chase.test.js`, `trade_copy_fanout.test.js`.
+- **Max slippage per market order** (our engine only): `slip` (percent, 0.1-10) narrows `maxSlipPct` for that order (walk, max at market,
+  reasons), never wider than the engine's bound. Trade 2 shows "Est: x% | Max: y%" and saves the trader's own as `prefs.maxSlipPct`
+  (sent only when below the bound). Copied with the order. Engine (PTE) accounts: refused.
+- **Order panel figures** (`web/trade2/src/ticket/`): Buying Power (available x leverage), Est. Breach Price (`core/breach.js`
+  `orderBreachPrice`, the positions table's Breach Price maths on the position after the order), Fees with the market class's taker /
+  maker rates, 10/25/50/75/Max chips; Keep Size (`prefs.persistSize`) and Keep % Of Available Margin (`prefs.persistPct`, recomputed
+  from the new available margin after the fill, also when the phone sheet reopens).
 - **Audit:** `trade.account.open`, `trade.account.reset`, `trade.liquidated` in `audit`; every fill in `trade_fills` (UPDATE refused by trigger).
 - **Idempotency:** each order carries the browser's `cid`; the same cid on one account returns the first order.
 

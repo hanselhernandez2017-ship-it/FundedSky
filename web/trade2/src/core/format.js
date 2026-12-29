@@ -147,7 +147,7 @@ export function tone(v) {
 export const STATUS_LABEL = { active: 'Active', halted: 'Halted', 'close-only': 'Close Only', 'payout-review': 'Payout Review', breached: 'Breached', passed: 'Passed' };
 export const STATUS_TONE = { active: 'ok', halted: 'wa', 'close-only': '', 'payout-review': '', breached: 'no', passed: 'sk' };
 export const KIND_LABEL = { practice: 'Practice', evaluation: 'Evaluation', funded: 'Funded' };
-export const TYPE_LABEL = { market: 'Market', limit: 'Limit', 'stop-market': 'Stop Market', 'stop-limit': 'Stop Limit', 'take-profit': 'Take Profit', 'stop-loss': 'Stop Loss', liquidation: 'Liquidation' };
+export const TYPE_LABEL = { market: 'Market', limit: 'Limit', chase: 'Chase', 'stop-market': 'Stop Market', 'stop-limit': 'Stop Limit', 'take-profit': 'Take Profit', 'stop-loss': 'Stop Loss', liquidation: 'Liquidation' };
 
 /* "Bought 158.294 of 559.247 SKHX at 874.57. The rest was not filled (not enough liquidity within 5%)." The percent is the
    server's (server/trade/engine.js: "...the rest was cancelled (not enough liquidity within 5%...)"). */

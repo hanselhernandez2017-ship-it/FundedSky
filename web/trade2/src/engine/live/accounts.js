@@ -33,11 +33,11 @@ export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, '
 const CAPS = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'] };
 
 /* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value.
-   trailingStop, tpLevels: our own engine has them (an account without `caps`); an engine (PTE) account only when its caps say so. */
+   trailingStop, tpLevels, chase: our own engine has them (an account without `caps`); an engine (PTE) account only when its caps say so. */
 export function toCaps(caps) {
   const c = caps || {};
   const list = (k) => (Array.isArray(c[k]) && c[k].length ? c[k].slice() : CAPS[k].slice());
-  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true, tpLevels: caps ? c.tpLevels === true : true };
+  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true, tpLevels: caps ? c.tpLevels === true : true, chase: caps ? c.chase === true : true };
 }
 
 /* TP1's options from the server ({ be, trail: { by, value } }) -> { breakEven, trail } */
@@ -203,6 +203,8 @@ export function toOrder(o, accountId, extra = {}) {
     /* a take profit level of an entry order: { no (1-3), pct (share of the entry) }; then: TP1's break-even / trailing after it fills */
     leg: o.type === 'tp' && o.leg && n(o.leg.no) ? { no: n(o.leg.no), pct: n(o.leg.pct) } : null,
     then: o.type === 'tp' && o.leg && o.then ? toThen(o.then) : null,
+    /* a chase order (our engine: a limit the engine moves to the best bid / ask): { maxPct, ttlSec, from (first price), until (ms), moves } */
+    chase: o.chase && typeof o.chase === 'object' ? { maxPct: n(o.chase.maxPct), ttlSec: n(o.chase.ttlSec), from: n(o.chase.from), until: n(o.chase.until), moves: n(o.chase.moves) || 0 } : null,
     status: orderStatus(o),
     reason: o.reason || '',
     avgFillPrice: n(o.avg),

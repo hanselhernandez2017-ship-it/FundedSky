@@ -394,7 +394,7 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
   async function placeOrder(req = {}) {
     const sid = serverId(req.accountId);
     const caps = capsOf(sid);
-    if (req.type && !caps.orderTypes.includes(req.type)) return unsupported('Stop orders');
+    if (req.type === 'chase' ? !caps.chase : req.type && !caps.orderTypes.includes(req.type)) return req.type === 'chase' ? refuse(ERR.NOT_SUPPORTED, 'Chase orders are not available on this account.') : unsupported('Stop orders');
     if (req.tif && !caps.tif.includes(req.tif)) return unsupported(req.tif === 'ioc' ? 'IOC' : 'Post Only');
     if (req.marginMode && !caps.marginModes.includes(req.marginMode)) return unsupported('Isolated margin');
     /* a leverage sent with an opening order and different from the account's: set first (the server refuses it if not allowed).
@@ -409,6 +409,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     const body = { cid: cidOf(req, 'order'), market: req.market, side: req.side, type: req.type || 'market', sz: req.size, reduceOnly: req.reduceOnly === true };
     if (body.type === 'limit') body.px = req.price;
     if (body.type === 'stop-market') body.trigger = req.triggerPrice;
+    /* chase: its max distance (%) and time limit (s); the engine picks the price. A market order's own max slippage (%, our engine) */
+    if (body.type === 'chase' && req.chase) body.chase = { maxPct: req.chase.maxPct, ttlSec: req.chase.ttlSec };
+    if (body.type === 'market' && req.slip != null) body.slip = req.slip;
     if (req.tif && req.tif !== 'gtc') body.tif = req.tif;
     /* take profit levels instead of one take profit (our engine only), with TP1's break-even / trailing options */
     if (req.tps && req.tps.length) {
