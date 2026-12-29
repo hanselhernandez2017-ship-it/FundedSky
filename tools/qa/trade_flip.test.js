@@ -100,3 +100,103 @@ T2('history: limit, before and after page fills (newest first); old rows without
   const legacy = await E.history(A, 'fills', { limit: 2 });
   assert.deepEqual(legacy.map((f) => [f.direction, f.posBefore, f.entryPrice, f.closedSize, f.leverage]), [['Open Long', null, null, null, null], ['Close Long', null, null, null, null]]);
 });
+
+// ---------- margin of an order that flips (night2 QA: Reverse was refused once a position used more than about half the equity) ----------
+// A deep book so a whole-account Reverse fits within maxSlipPct; leverage 1 so the position's margin is most of the equity.
+function deep(mid) { F.set('BTC-PERP', { mid, mark: mid, oracle: mid, halted: false, haltWhy: '', funding: 0 }); F.setBook('BTC-PERP', ladder(+(mid - 0.1).toFixed(6), 0.1, 50, 30, -1), ladder(+(mid + 0.1).toFixed(6), 0.1, 50, 30, 1)); }
+const fee = (f) => +f.fee;
+
+test('closeFrees: the closed part\'s margin plus the gap between the fill price and the mark (long and short)', () => {
+  const L = { sz: 60, mark: 98, margin: 5880 }; const S = { sz: -60, mark: 102, margin: 6120 };
+  near(ENG.closeFrees(L, 60, 96.75), 5880 + 60 * (96.75 - 98)); near(ENG.closeFrees(S, 60, 103.25), 6120 - 60 * (103.25 - 102));
+  near(ENG.closeFrees(L, 30, 98), 2940, 1e-9); near(ENG.closeFrees(L, 90, 98), 5880, 1e-9);
+  assert.equal(ENG.closeFrees(null, 1, 100), 0); assert.equal(ENG.closeFrees(L, 0, 100), 0); assert.equal(ENG.closeFrees(L, 1, 0), 0);
+});
+
+T2('flip margin: long 60 at 1x losing money (margin > half the equity), Reverse (sell 120) -> short 60; the old check refused it', async () => {
+  deep(100); const A = await user(); await E.setLeverage(A, 'BTC-PERP', 1);
+  const r1 = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 60 }));
+  deep(98);
+  const s0 = (await E.state(A)).sum; const p0 = s0.positions[0];
+  assert.ok(p0.margin > s0.equity / 2, 'the position uses more than half the equity'); assert.ok(p0.upnl < 0, 'and is losing');
+  // what the old check compared: the opening part's margin + the fee on 120 against free alone
+  const avg = ENG.walk(F.book('BTC-PERP').bids, 120, 'sell').avg; const oldNeed = 60 * avg / 1 + 120 * avg * 5 / 1e4;
+  assert.ok(s0.free < oldNeed, `old rule: ${s0.free} < ${oldNeed} (refused)`);
+  const r2 = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'sell', sz: 120 }));
+  const f2 = await db.one('SELECT * FROM trade_fills WHERE order_id=$1', [r2.order.id]); near(+f2.px, avg, 1e-6);
+  const s1 = (await E.state(A)).sum; assert.equal(s1.positions.length, 1); assert.equal(s1.positions[0].sz, -60, 'short 60');
+  const f1 = await db.one('SELECT * FROM trade_fills WHERE order_id=$1', [r1.order.id]);
+  near(s1.balance, 10000 - fee(f1) - fee(f2) + 60 * (+f2.px - +f1.px), 1e-4); near(+f2.realized, 60 * (+f2.px - +f1.px), 1e-6);
+  assert.ok(s1.free >= 0, `free after the flip ${s1.free}`);
+});
+
+T2('flip margin: short 60 at 1x losing money, Reverse (buy 120) -> long 60', async () => {
+  deep(100); const A = await user(); await E.setLeverage(A, 'BTC-PERP', 1);
+  const r1 = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'sell', sz: 60 }));
+  deep(102);
+  const s0 = (await E.state(A)).sum; assert.ok(s0.positions[0].margin > s0.equity / 2); assert.ok(s0.positions[0].upnl < 0);
+  const avg = ENG.walk(F.book('BTC-PERP').asks, 120, 'buy').avg; assert.ok(s0.free < 60 * avg + 120 * avg * 5 / 1e4, 'the old rule refused it');
+  const r2 = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 120 }));
+  const s1 = (await E.state(A)).sum; assert.equal(s1.positions[0].sz, 60, 'long 60');
+  const f1 = await db.one('SELECT * FROM trade_fills WHERE order_id=$1', [r1.order.id]); const f2 = await db.one('SELECT * FROM trade_fills WHERE order_id=$1', [r2.order.id]);
+  near(s1.balance, 10000 - fee(f1) - fee(f2) - 60 * (+f2.px - +f1.px), 1e-4); assert.ok(s1.free >= 0);
+});
+
+T2('flip margin: a flip whose opening part is more than free + what the close frees is still refused, with the numbers grouped', async () => {
+  deep(100); const A = await user(); await E.setLeverage(A, 'BTC-PERP', 1);
+  await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 60 })); deep(98);
+  // sell 170: closes 60, opens 110 (~$10,7xx at 1x) against about $9,7xx (free + the 60's margin, less the fill below the mark)
+  await assert.rejects(E.placeOrder(A, market({ market: 'BTC-PERP', side: 'sell', sz: 170 })), (e) => /^Not enough margin\. This order needs \$10,\d{3}\.\d{2}: closing your BTC position frees \$5,\d{3}\.\d{2} and you have \$\d,\d{3}\.\d{2} available\.$/.test(e.message) || assert.fail(e.message));
+  assert.equal((await E.state(A)).sum.positions[0].sz, 60, 'nothing filled');
+});
+
+T2('flip margin: a resting limit that would flip frees nothing until it fills, so it is checked against free alone (as before)', async () => {
+  deep(100); const A = await user(); await E.setLeverage(A, 'BTC-PERP', 1);
+  await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 60 })); deep(98);
+  await assert.rejects(E.placeOrder(A, { cid: 'flip-rest-01', market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 120, px: 110 }), (e) => /^Not enough margin\. This order needs \$6,\d{3}\.\d{2} and you have \$\d,\d{3}\.\d{2} available\.$/.test(e.message) || assert.fail(e.message));
+});
+
+// ---------- the ticket's mirror (web/trade2/src/ticket/math.js) and the Reverse button (tables/quick.js), pure, no server ----------
+const { pathToFileURL } = require('url');
+const load = (f) => import(pathToFileURL(path.join(__dirname, '../../web/trade2/src', f)).href);
+const POS = { market: 'BTC-PERP', side: 'long', size: 60, entryPrice: 100.65, markPrice: 98, leverage: 1, margin: 5880, unrealizedPnl: -159, maintenanceMargin: 147 };
+
+test('ticket maxOpen: a market flip counts what the close frees; a waiting limit does not (as the engine)', async () => {
+  const M = await load('ticket/math.js');
+  const base = { available: 3990, lev: 1, ref: 98, fee: 0.0005, pos: POS, side: 'sell', step: 0.001 };
+  const frees = M.flipFrees(POS, 'sell', 98); near(frees, 5880, 1e-9); assert.equal(M.flipFrees(POS, 'buy', 98), 0, 'same side: nothing');
+  near(M.flipFrees({ ...POS, side: 'short', markPrice: 102, margin: 6120 }, 'buy', 103), 6120 - 60, 1e-9);
+  const lim = M.maxOpen(base); const mkt = M.maxOpen({ ...base, frees });
+  // limit: 60 to close + (3990 - 60*98*fee) / (98 * (1 + fee)); market: + 5880 more room
+  near(lim, Math.floor((60 + (3990 - 2.94) / (98 * 1.0005)) * 1000) / 1000, 1e-9); near(mkt, Math.floor((60 + (3990 + 5880 - 2.94) / (98 * 1.0005)) * 1000) / 1000, 1e-9);
+  assert.ok(mkt >= 120, 'Reverse (120) fits at market'); assert.ok(lim < 120);
+  assert.equal(M.maxOpen({ ...base, available: -50 }), 60, 'nothing available: closing is still allowed');
+  assert.equal(M.affordable({ ...base, qty: 120, frees }), true); assert.equal(M.affordable({ ...base, qty: 120 }), false); assert.equal(M.affordable({ ...base, qty: 40 }), true, 'a close needs no margin');
+});
+
+test('ticket estLiq: no liquidation price for an order the margin cannot carry (500 BTC on $20K)', async () => {
+  const M = await load('ticket/math.js');
+  const market = { sizeStep: 0.001, tick: 1, maintenanceRate: 0.0125 };
+  const account = { equity: 50000, available: 20000, maintenanceMargin: 0 };
+  assert.equal(M.estLiq({ market, account, pos: null, side: 'buy', qty: 500, fill: 92584, lev: 10, mode: 'cross', feeRate: 0.00045 }), null);
+  const ok = M.estLiq({ market, account, pos: null, side: 'buy', qty: 1, fill: 92584, lev: 10, mode: 'cross', feeRate: 0.00045 });
+  assert.ok(ok > 0 && ok < 92584, `a long's liquidation is below the price: ${ok}`);
+});
+
+test('Partly Filled text: a limit whose rest still waits says so; a cancelled rest says why', async () => {
+  const F2 = await load('core/format.js'); const m = { base: 'BTC', sizeDecimals: 5, priceDecimals: 0, sizeStep: 0.00001, tick: 1 };
+  const t1 = F2.partlyText({ side: 'buy', filled: 4.16908, size: 6.431, avgFillPrice: 92584, price: 92590, status: 'partially-filled' }, m);
+  assert.match(t1, /^Bought 4\.16908 of 6\.43100 BTC at 92,584\. The rest is still working as a limit order at 92,590\.$/);
+  const t2 = F2.partlyText({ side: 'sell', filled: 1, size: 3, status: 'cancelled', reason: 'Filled 1 of 3; the rest was cancelled (not enough liquidity within 5%).' }, m);
+  assert.match(t2, /^Sold 1\.00000 of 3\.00000 BTC\. The rest was not filled \(not enough liquidity within 5%\)\.$/);
+});
+
+test('Reverse button: allowed when the close frees enough, refused with a reason when it does not', async () => {
+  const Q = await load('tables/quick.js');
+  const mk = { id: 'BTC-PERP', base: 'BTC', sizeStep: 0.001, sizeDecimals: 3, priceDecimals: 1, tick: 0.1, minNotional: 10, takerFee: 0.0005 };
+  const ctx = { market: () => mk };
+  const env = (available) => ({ account: { status: 'active', canOpen: true, canClose: true, available }, status: () => ({ status: 'open' }), conn: { state: 'live' } });
+  assert.equal(Q.reasons(ctx, env(3990), POS).reverse, '', 'the old rule would have refused: 3990 < 5880');
+  assert.match(Q.reasons(ctx, env(3), POS).reverse, /^Not enough margin to reverse: the new position needs about \$5,885\.88 with fees, and closing this one leaves \$5,883\.00 available\.$/);
+  assert.equal(Q.reasons(ctx, env(null), POS).reverse, '', 'not known yet: the server judges');
+});

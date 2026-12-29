@@ -372,11 +372,12 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     after_(sid);
     return r;
   }
-  /* an order that filled only in part and will fill no more (a market order or close whose rest was cancelled: not enough
-     liquidity near the price): one 'partial' event, which the shell shows as one Partly Filled message instead of Order Filled
-     plus Order Cancelled (shell/notify-ui.js). A repeated answer (dup) was already told. */
+  /* an order that filled only in part: one 'partial' event, which the shell shows as one Partly Filled message instead of Order
+     Filled (shell/notify-ui.js). Either it will fill no more (a market order or close whose rest was cancelled: not enough
+     liquidity near the price; status cancelled), or it is a limit that filled part at once and waits for the rest
+     (status partially-filled). A repeated answer (dup) was already told. */
   function partly(o, dup) {
-    if (!dup && o && o.status === 'cancelled' && o.filled > 0) emit({ type: 'partial', accountId: o.accountId, market: o.market, data: o, time: Date.now() });
+    if (!dup && o && o.filled > 0 && (o.status === 'cancelled' || o.status === 'partially-filled')) emit({ type: 'partial', accountId: o.accountId, market: o.market, data: o, time: Date.now() });
   }
   const outFills = (r) => (r.fills || []).map((f) => ({ price: f.px, size: f.sz, fee: f.fee, slipBps: f.slipBps }));
   const levOf = (st, market) => (st && st.acct.lev && st.acct.lev[market]) || null;
