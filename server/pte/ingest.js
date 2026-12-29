@@ -42,7 +42,8 @@
 //   Outbox rows are the kinds bridge.handle already delivers, each with an audit row 'trade.<kind>' (as engine.js writes them); then
 //   bridge.mirror(t, ta, { events }) copies balance, days and phase into accounts in the same transaction, and bridge.kick() after
 //   the commit sends the same emails, bell, Discord, Phase 2 and agreement steps as for our engine's accounts.
-// Sequence-0 items (outside any account journal; from the inbox or the stream): platform TRADING_MODE_SET -> kv pte.trading + audit,
+// Sequence-0 items (outside any account journal; from the inbox or the stream): platform TRADING_MODE_SET (empty accountId) -> kv
+//   pte.trading + audit; one naming an account: not ours -> passed over (inbox error 'account is not ours'), ours -> audit only;
 //   RISK_FLAG -> pte_flags (flag_id = String(engine flag id), as adminapi reviews it; alert only), DAILY_REPORT -> kv
 //   pte.daily_report, PING and the rest -> nothing.
 // Single runner: server/lease.js key pte.ingest (Railway can run two instances during a deploy). Only the holder streams, sweeps
@@ -646,6 +647,15 @@ async function handleZero(ev) {
     case 'TRADING_MODE_SET': {
       const k = typeof d.instrumentId === 'string' && d.instrumentId ? clip(d.instrumentId, 64) : '*';
       const v = { mode: clip(String(d.mode || '').replace(/^TRADING_/, ''), 20), byOperator: !!d.byOperator, automatic: !!d.automatic, reason: clip(d.reason, 300) || null, at: tsOf(ev).toISOString(), event: id || null };
+      // A general restriction has an empty accountId (spec). One naming an account is never a platform-wide change: an account that
+      // isn't ours is passed over; one of ours is only noted (its own journal, sequence > 0, changes the account).
+      const acct = typeof ev.accountId === 'string' ? ev.accountId.trim() : '';
+      if (acct) {
+        const ta = ids.valid(acct) ? await db.one('SELECT id, fs_account FROM trade_accounts WHERE ext_id=$1', [acct]) : null;
+        if (!ta) { out = { done: true, error: 'account is not ours' }; break; }
+        await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.trading_mode','pte',$1)", [JSON.stringify(Object.assign({ instrumentId: k, account: ta.id, scope: 'account' }, v))]);
+        break;
+      }
       await db.q("INSERT INTO kv(k,v) VALUES('pte.trading', jsonb_build_object($1::text, $2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, $2::jsonb), updated_at=now()", [k, JSON.stringify(v)]);
       await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.trading_mode','pte',$1)", [JSON.stringify(Object.assign({ instrumentId: k }, v))]);
       break;
