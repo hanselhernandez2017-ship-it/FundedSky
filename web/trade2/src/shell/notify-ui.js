@@ -57,8 +57,9 @@ export function initNotify(ctx) {
      the 75% and 90% notices for Daily and Max Loss (keys rule-daily-<id> / rule-max-<id>), and the pause, breach and pass
      notices here use the same keys, so each replaces the warning before it. */
   const filled = new Map();
-  /* orders told as Partly Filled (one message, owner Dec 28 2026): their fills no longer say Order Filled */
-  const partial = new Set();
+  /* orders told as Partly Filled (one message, owner Dec 28 2026): order id -> the size filled when it was told. Fills up to that
+     size no longer say Order Filled; a limit whose rest was still waiting says Order Filled again when more of it fills later. */
+  const partial = new Map();
   function onEvent(ev) {
     const s = ctx.store.get();
     const acc = ctx.account(ev.accountId);
@@ -73,16 +74,16 @@ export function initNotify(ctx) {
     if (ev.type === 'liquidation') notify('liq', { title: 'Liquidated', body: ev.message, tone: 'no', market: ev.market });
     if (ev.type === 'partial' && ev.data) {
       const o = ev.data;
-      partial.add(o.id);
-      if (partial.size > 200) partial.delete(partial.values().next().value);
+      partial.set(o.id, o.status === 'cancelled' ? Infinity : o.filled);
+      if (partial.size > 200) partial.delete(partial.keys().next().value);
       notify('fill', { key: 'fill:' + o.id, title: 'Partly Filled', body: partlyText(o, ctx.market(o.market)), tone: 'wa', market: o.market });
     }
-    if (ev.type === 'fill' && ev.data && partial.has(ev.data.orderId)) return;
-    if (ev.type === 'fill') {
+    if (ev.type === 'fill' && ev.data) {
       const f = ev.data;
       const m = ctx.market(f.market);
       const tot = (filled.get(f.orderId) || 0) + f.size;
       filled.set(f.orderId, tot);
+      if (partial.has(f.orderId) && tot <= partial.get(f.orderId) + (m ? m.sizeStep / 2 : 1e-9)) return;
       const body = (f.side === 'buy' ? 'Buy ' : 'Sell ') + ctx.fmt.size(tot, m) + ' ' + (m ? m.base : '') + ' @ ' + ctx.fmt.price(f.price, m) + (f.realizedPnl ? ' \u00b7 PnL ' + ctx.fmt.usd(f.realizedPnl, { sign: true }) : '');
       const more = { key: 'fill:' + f.orderId, body, market: f.market };
       if (f.kind === 'take-profit') notify('tpsl', { ...more, title: 'Take Profit Filled', tone: 'up', sound: 'tp' });

@@ -70,17 +70,40 @@ export function split(pos, side, qty) {
   return { opposite: true, reduce: Math.min(qty, pos.size), increase: Math.max(0, qty - pos.size) };
 }
 
-/* Largest size the available margin allows on this side. Closing the opposite position needs no margin. */
-export function maxOpen({ available, lev, ref, fee, pos, side, step }) {
+/* What closing the opposite position gives back before an order opens the other way (Reverse, a flip), when that close fills
+   now (a market order): the position's margin plus the gap between the fill price and the mark, as the engine counts it
+   (server/trade/engine.js closeFrees). 0 when the order is on the position's own side or there is no position. */
+export function flipFrees(pos, side, fill) {
+  if (!pos || !(pos.size > 0) || !(fill > 0) || (pos.side === 'long') === (side === 'buy')) return 0;
+  const mark = pos.markPrice > 0 ? pos.markPrice : fill;
+  const margin = pos.margin > 0 ? pos.margin : pos.leverage > 0 ? pos.size * mark / pos.leverage : 0;
+  return margin + pos.size * (fill - mark) * (pos.side === 'long' ? 1 : -1);
+}
+
+/* Largest size the available margin allows on this side, as the engine checks it: the part that closes the opposite position
+   needs no margin (only its fee); the part that opens needs size x price / leverage plus its fee, out of what is available plus
+   `frees` (flipFrees: given only to a market order, whose close fills first; a waiting limit frees nothing until it fills). */
+export function maxOpen({ available, lev, ref, fee, pos, side, step, frees = 0 }) {
   if (!(ref > 0) || !lev) return 0;
   const held = pos && (pos.side === 'long') !== (side === 'buy') ? pos.size : 0;
-  const q = (available + held * ref / lev) / (ref * (1 / lev + fee));
-  return floorStep(Math.max(held, q), step);
+  const open = (available + (held > 0 ? frees : 0) - held * ref * fee) / (ref * (1 / lev + fee));
+  return floorStep(held + Math.max(0, open), step);
+}
+
+/* Can the margin carry this order? The same check as the engine's: the opening part's margin plus the fee on the whole size,
+   against what is available plus what the close frees first (market orders). true when nothing opens. */
+export function affordable({ available, lev, ref, fee, pos, side, qty, frees = 0 }) {
+  const sp = split(pos, side, qty);
+  if (!(sp.increase > 0)) return true;
+  if (!(ref > 0) || !lev || available == null) return true;
+  return sp.increase * ref / lev + qty * ref * fee <= available + (sp.opposite ? frees : 0) + 1e-9;
 }
 
 /* Estimated liquidation price of the position this order would leave, the same formula as the engine. null = none. */
 export function estLiq({ market, account, pos, side, qty, fill, lev, mode, feeRate }) {
   if (!account || !(qty > 0) || !(fill > 0)) return null;
+  /* an order the margin cannot carry has no meaningful liquidation price (it would be refused): none, shown as a dash */
+  if (account.available != null && !affordable({ available: account.available, lev, ref: fill, fee: feeRate || 0, pos, side, qty, frees: flipFrees(pos, side, fill) })) return null;
   const dir = side === 'buy' ? 1 : -1;
   const held = pos ? (pos.side === 'long' ? pos.size : -pos.size) : 0;
   const marginMode = pos ? pos.marginMode : mode;

@@ -141,7 +141,10 @@ export const TYPE_LABEL = { market: 'Market', limit: 'Limit', 'stop-market': 'St
 /* "Bought 158.294 of 559.247 SKHX at 874.57. The rest was not filled (not enough liquidity within 5%)." The percent is the
    server's (server/trade/engine.js: "...the rest was cancelled (not enough liquidity within 5%...)"). */
 export function partlyText(o, m) {
+  const head = (o.side === 'buy' ? 'Bought ' : 'Sold ') + size(o.filled, m) + ' of ' + size(o.size, m) + ' ' + (m ? m.base : '')
+    + (o.avgFillPrice ? ' at ' + price(o.avgFillPrice, m) : '') + '. ';
+  /* a limit whose rest still waits in the book */
+  if (o.status === 'partially-filled' || o.status === 'open') return head + 'The rest is still working as a limit order' + (o.price ? ' at ' + price(o.price, m) : '') + '.';
   const why = (/not enough liquidity within [\d.]+%/.exec(o.reason || '') || [])[0] || 'not enough liquidity within 5%';
-  return (o.side === 'buy' ? 'Bought ' : 'Sold ') + size(o.filled, m) + ' of ' + size(o.size, m) + ' ' + (m ? m.base : '')
-    + (o.avgFillPrice ? ' at ' + price(o.avgFillPrice, m) : '') + '. The rest was not filled (' + why + ').';
+  return head + 'The rest was not filled (' + why + ').';
 }

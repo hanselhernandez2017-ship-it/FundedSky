@@ -44,7 +44,9 @@
 // Margin      cross margin for v1 (one pool per account; isolated can come later): equity = balance + unrealized P&L;
 //             initial margin = |size| x mark / leverage; maintenance = |size| x mark / (2 x Hyperliquid's max leverage), the
 //             same rule Hyperliquid uses. Open limit orders reserve their margin. An order is refused when
-//             equity - margin in use - reserved < its margin + fee.
+//             equity - margin in use - reserved < its margin + fee. An order that closes the opposite position and opens the
+//             other way (Reverse) needs margin only for the opening part; the part that fills at once first frees the closed
+//             position's margin (closeFrees), which counts as available for it. A resting limit frees nothing until it fills.
 // Leverage    per market, 1 to min(Hyperliquid max, TRADE_LEV_CAP 20), chosen with setLeverage (default 10 or the max if lower).
 //             A change applies to the waiting limit orders of that market too: lowering it is refused when the position and
 //             those orders together would need more margin than is free (cancel orders or pick a higher leverage first).
@@ -112,7 +114,7 @@ const INS = require('./instruments');
 const POL = require('./policy');
 const OFF = require('./offered');
 const R = require('../rules');
-const { bad, clean } = require('../util');
+const { bad, clean, money2 } = require('../util');
 const PROP = (a) => !!a && a.kind !== 'practice';
 // accounts that live on another engine (trade_accounts.engine 'pte', server/pte): this engine never changes or sweeps them
 const notOurs = (a) => !!a && a.engine != null && a.engine !== 'fs';
@@ -178,6 +180,19 @@ function summary(acct, P, O, quote, inst) {
   const health = equity > 0 ? Math.max(0, Math.min(1, 1 - maint / equity)) : 0;
   return { balance: r6(bal), upnl: r6(upnl), equity: r6(equity), used: r6(used), reserved: r6(reserved), maint: r6(maint), free: r6(free), notional: r6(ntl), lev: equity > 0 ? r6(ntl / equity) : 0, health: r6(health), positions: pos };
 }
+// What closing sz of position p (a summary() position) at price px gives back to free, for an order that closes it and opens the
+// other way in the same fill (Reverse, a flip): that part's margin (|size| x mark / leverage, as summary() counts it) plus the
+// gap between px and the mark (equity already holds the unrealized P&L at the mark; the close realizes it at px instead, so a
+// worse fill than the mark lowers it). Fees are not in it (the order's margin check adds the fee for its whole size).
+function closeFrees(p, sz, px) {
+  const held = p ? Math.abs(+p.sz) : 0; if (!(held > 0) || !(sz > 0) || !(px > 0)) return 0;
+  const k = Math.min(1, sz / held);
+  return k * +p.margin + k * held * (px - +p.mark) * sgn(+p.sz);
+}
+// the trader-facing refusal for an order the margin cannot carry; frees: what closing the opposite position gives back first
+const marginMsg = (need, free, frees, ins) => (frees > 0
+  ? `Not enough margin. This order needs ${money2(need)}: closing your ${ins.sym || ins.label} position frees ${money2(frees)} and you have ${money2(Math.max(0, free))} available.`
+  : `Not enough margin. This order needs ${money2(need)} and you have ${money2(Math.max(0, free))} available.`);
 
 // ---------- engine ----------
 function create(o) {
@@ -732,7 +747,13 @@ function create(o) {
         if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         const s = summary(a, P, O, quote, inst);
         const need = inc * refPx / lev + ntl * feesFor(c, ins).taker / 1e4;
-        if (inc > 0 && s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+        // an order that closes the opposite position and opens the other way (Reverse, a flip): the part that fills now closes the
+        // position first, so its margin is back before the new side opens. Only the opening part (inc) needs margin, checked
+        // against free plus what that close frees (closeFrees, at this order's average fill price). A limit's resting part frees
+        // nothing until it fills (its margin stays reserved in full), so a flip that rests is checked against free alone, as before.
+        const sp = inc > 0 && psz && sgn(psz) !== dirn && w && w.filled > 0 ? s.positions.find((p) => p.market === o.market) : null;
+        const frees = sp ? closeFrees(sp, Math.min(Math.abs(psz), w.filled), w.avg) : 0;
+        if (inc > 0 && s.free + frees < need) bad(marginMsg(need, s.free, frees, ins));
         // TP / SL must be on the right side of the price this order opens at
         const isLong = dirn > 0;
         if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
@@ -868,7 +889,7 @@ function create(o) {
       const before = summary(a, P, O, quote, inst); let extra = 0;
       if (pos) { const n = Math.abs(+pos.sz) * (quote(market) || {}).mark; extra += n / L - n / pos.lev; }
       for (const x of W) { const n = (+x.sz - +x.filled_sz) * +x.px; extra += n / L - n / (x.lev || 1); }
-      if (extra > 1e-9 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: ${pos && W.length ? 'your position and open orders' : W.length ? 'your open orders' : 'it'} in ${ins.label} need $${extra.toFixed(2)} more and you have $${Math.max(0, before.free).toFixed(2)} available.${W.length ? ' Cancel some of those orders or choose a higher leverage.' : ''}`);
+      if (extra > 1e-9 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: ${pos && W.length ? 'your position and open orders' : W.length ? 'your open orders' : 'it'} in ${ins.label} need ${money2(extra)} more and you have ${money2(Math.max(0, before.free))} available.${W.length ? ' Cancel some of those orders or choose a higher leverage.' : ''}`);
       if (pos) await t.q('UPDATE trade_positions SET lev=$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, market, L]);
       if (W.length) await t.q('UPDATE trade_orders SET lev=$2, updated_at=now() WHERE id = ANY($1::bigint[])', [W.map((x) => x.id), L]);
       const nl = Object.assign({}, a.lev || {}, { [market]: L }); await t.q('UPDATE trade_accounts SET lev=$2 WHERE id=$1', [a.id, JSON.stringify(nl)]); a.lev = nl;
@@ -1168,7 +1189,8 @@ function create(o) {
         const lev = r.lev || levOf(a, r.market); const oldRes = r.reduce_only ? 0 : (+r.sz - filled) * +r.px / lev; const newRes = r.reduce_only ? 0 : rest * px / lev;
         if (newRes > oldRes + 1e-9 && inc > 0) {
           const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const need = inc * px / lev + rest * px * feesFor(c, inst(r.market)).taker / 1e4;
-          if (s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+          // a waiting limit frees nothing until it fills, so a flipping one gets no credit for the position it would close
+          if (s.free < need) bad(marginMsg(need, s.free, 0, ins));
         }
         // its own TP / SL still waiting for it: still on the right side of the new entry price
         // (a trailing stop is measured from the fill, so only its distance and activation are checked again and its placeholder moves)
@@ -1637,4 +1659,4 @@ function get() {
   return ENGINE;
 }
 
-module.exports = { create, get, walk, applyFill, summary, mmrOf, feesFor, isTradfi, DEF };
+module.exports = { create, get, walk, applyFill, summary, closeFrees, mmrOf, feesFor, isTradfi, DEF };

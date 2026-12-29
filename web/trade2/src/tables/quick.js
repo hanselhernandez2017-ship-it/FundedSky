@@ -4,8 +4,9 @@
    sentence shown as the button's tooltip (and as a toast or a hint when it is pressed). */
 
 import { esc } from '../core/dom.js';
-import { size, price, pairName } from '../core/format.js';
+import { size, price, pairName, usd } from '../core/format.js';
 import { floorStep } from '../core/risk.js';
+import { flipFrees } from '../ticket/math.js';
 
 export const PARTS = [25, 50, 75, 100];
 
@@ -45,12 +46,26 @@ export function reasons(ctx, env, pos) {
   else if (!reverse && t.status === 'close-only') reverse = t.statusReason || 'This market is close only: you can reduce or close positions.';
   else if (!reverse && !a.canOpen) reverse = 'This account cannot open new positions.';
   else if (!reverse && pos.size * pos.markPrice < m.minNotional) reverse = 'Too small to reverse: a new position must be worth at least $' + m.minNotional + '.';
+  else if (!reverse) reverse = reverseMargin(a, pos, m);
   const long = pos.side === 'long';
   const entry = entryStop(pos, m);
   let breakeven = all;
   if (!breakeven && pos.sl && (long ? pos.sl >= entry : pos.sl <= entry)) breakeven = 'Your Stop Loss is already at break-even or better.';
   else if (!breakeven && !(long ? pos.markPrice > entry : pos.markPrice < entry)) breakeven = 'Available once the price is ' + (long ? 'above' : 'below') + ' your entry (' + price(entry, m) + '). Set now, it would trigger at once.';
   return { all, parts, limit: all, reverse, breakeven };
+}
+
+/* Reverse is one market order of twice the size: the close fills first and gives back the position's margin (flipFrees), then the
+   new side needs its margin, with the taker fee on the whole order. The engine checks the same (engine.js closeFrees) and stays
+   the judge (its fill price can differ a little from the mark used here). '' when it fits or the numbers are not known yet. */
+function reverseMargin(a, pos, m) {
+  const lev = pos.leverage > 0 ? pos.leverage : 0;
+  const mark = pos.markPrice;
+  const fee = m.takerFee > 0 ? m.takerFee : 0;
+  if (!a || a.available == null || !lev || !(mark > 0)) return '';
+  const room = a.available + flipFrees(pos, pos.side === 'long' ? 'sell' : 'buy', mark);
+  const need = pos.size * mark / lev + 2 * pos.size * mark * fee;
+  return need > room + 1e-9 ? 'Not enough margin to reverse: the new position needs about ' + usd(need) + ' with fees, and closing this one leaves ' + usd(Math.max(0, room)) + ' available.' : '';
 }
 
 const attrs = (why, tip) => ' title="' + esc(why || tip) + '"' + (why ? ' aria-disabled="true"' : '');
