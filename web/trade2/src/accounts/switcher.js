@@ -5,7 +5,6 @@ import { esc, on, h, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { sizeBadge } from '../core/sizeart.js';
-import { dropEquity } from './equity.js';
 import { hasRisk, openRiskSettings } from './risk.js';
 import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText, acctNo, balanceText } from './parts.js';
 
@@ -24,7 +23,6 @@ export function confirmReset(ctx, id) {
     yes: 'Reset',
     onYes: async () => {
       const r = await ctx.engine.resetPractice({ accountId: id });
-      dropEquity(id);
       if (!r.ok) ctx.toast({ title: 'Could Not Reset', body: r.message, tone: 'no' });
       else if (id !== ctx.store.get().accountId) ctx.toast({ title: 'Practice Account Reset', tone: 'ok' });
     }

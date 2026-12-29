@@ -65,6 +65,23 @@ export function initTour(root, ctx, { openTicket, closeTicket }) {
     return null;
   }
 
+  /* a tall panel, or one the sticky header (and the tabs stuck under it) would cover, starts just below them */
+  function clearHeader(el) {
+    let tall = el.getBoundingClientRect().height > innerHeight * 0.5;
+    /* twice: scrolling can change what is stuck */
+    for (let i = 0; i < 2; i++) {
+      let under = 0;
+      for (const bar of root.querySelectorAll('.t2-phd, .t2-phead, .t2-ptabs')) {
+        const b = bar.getBoundingClientRect();
+        if (b.height && !bar.contains(el) && !el.contains(bar) && b.top < el.getBoundingClientRect().top + 1) under = Math.max(under, b.bottom);
+      }
+      const top = el.getBoundingClientRect().top;
+      if (!tall && top >= under + 8) return;
+      scrollBy(0, top - under - 8);
+      tall = true;
+    }
+  }
+
   async function go(i, dir) {
     if (moving) return;
     moving = true;
@@ -87,9 +104,7 @@ export function initTour(root, ctx, { openTicket, closeTicket }) {
     const step = STEPS[n];
     if (phone()) {
       el.scrollIntoView({ block: 'center', inline: 'nearest' });
-      const r = el.getBoundingClientRect();
-      /* a tall panel starts under the sticky header instead of in the middle */
-      if (!step.sheet && r.height > innerHeight * 0.5) scrollBy(0, r.top - 120);
+      if (!step.sheet) clearHeader(el);
     } else if (el.closest('.t2-ticket') || matchMedia('(max-width:1023px)').matches) el.scrollIntoView({ block: 'nearest' });
     ui.querySelector('h2').textContent = step.title;
     ui.querySelector('p').textContent = step.text;
