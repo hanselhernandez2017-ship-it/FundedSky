@@ -6,11 +6,12 @@
 
 const IDS = ['trading', 'risk', 'challenge', 'milestones', 'funded'];
 
-// never filtered, whatever the title says
-const ALWAYS = /^(payout |support\b|review of |trading paused on |trading resumed on |you were removed from )|breached|closed for|\bclosed$/i;
+// never filtered, whatever the title says (Copy Trading notices included: some are the only notice that a copied position or
+// order still needs the trader, or that staff stopped copying)
+const ALWAYS = /^(payout |support\b|review of |trading paused on |trading resumed on |you were removed from )|breached|closed for|\bclosed$|^copy(ing)?\b|^copies cancelled|^account stopped copying/i;
 const RULES = [
   ['risk', /loss limit|max loss floor|position size rule|to keep it open$|^personal daily loss limit reached|^daily profit lock reached|^max trades per day reached|^lock me out reached/i],
-  ['trading', /^(take profit|stop loss|take profit and stop loss) replaced on |^stop loss moved on |^waiting orders cancelled|^orders cancelled on |^copy(ing)? |^account stopped copying/i],
+  ['trading', /^(take profit|stop loss|take profit and stop loss) replaced on |^stop loss moved on |^waiting orders cancelled|^orders cancelled on/i],
   ['funded', /^you're funded|^sign your funded agreement|^pay the activation fee/i],
   ['milestones', /^you passed |^you won |certificate is ready|badge unlocked$/i],
   ['challenge', /^your account \S+ is ready$|has been reset$|^rules updated on |more inactivity day|has started$|has ended$| moved to skyx$|^you are back in /i]

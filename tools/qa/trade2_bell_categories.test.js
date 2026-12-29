@@ -36,3 +36,12 @@ test('the saved choice is cleaned, and only the chosen categories are filtered',
   assert.deepEqual(N.visible(list, ['trading']).map((n) => n.title), ['You\'re funded: FS-1', 'Payout PO-1 sent']);
   assert.equal(N.visible(list, []).length, 3);
 });
+
+test('Copy Trading notices are never filtered, whatever is switched off', () => {
+  const C = require('../../server/notifcat.js');
+  const all = ['trading', 'risk', 'challenge', 'milestones', 'funded'];
+  for (const title of ['Copy Trading Stopped', 'Copy Trading: Copied Position Not Closed', 'Copy Trading: Copied Orders Not Cancelled', 'Account Stopped Copying', 'Copying Unlocked', 'Copying Switched Back On', 'Copying Resumed', 'Copy Trading: Copies Cancelled']) {
+    const list = [{ title, go: 'trade' }];
+    assert.equal(C.visible(list, all).length, 1, title);
+  }
+});
