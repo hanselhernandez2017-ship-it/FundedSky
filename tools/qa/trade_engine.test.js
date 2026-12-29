@@ -235,10 +235,15 @@ T2('fills: a market order walks the book and pays the taker fee; the fill is rec
   const f = await db.one('SELECT * FROM trade_fills WHERE acct_id=$1', [A]); assert.equal(f.liquidity, 'taker'); assert.equal(+f.book_px, 100.1); assert.ok(+f.slip_bps > 0);
   await assert.rejects(db.q('UPDATE trade_fills SET px=1 WHERE id=$1', [f.id]), /cannot be changed/);
 });
-T2('fills: market orders never fill beyond the slippage bound; the rest is cancelled', async () => {
+T2('fills: market orders never fill beyond the slippage bound; an opening order bigger than that is refused, a close fills what it can', async () => {
   freshPrices(); const A = await user();
   F.setBook('ETH-PERP', [[49.9, 1]], [[50.05, 2], [53, 100]]);
-  const r = await E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 5 })); assert.equal(r.order.status, 'cancelled'); assert.equal(r.order.filled, 2); assert.match(r.order.reason, /rest was cancelled/);
+  // owner, Dec 28 2026: refused before anything fills, with the most that would fill (tools/qa/trade_depth.test.js has the rest)
+  await assert.rejects(E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 5 })), /Max size at market right now is 2 ETH \(not enough liquidity within 5%\)\. Lower the size or use a limit order\./);
+  assert.equal((await E.state(A)).sum.positions.length, 0);
+  await E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 2 }));
+  F.setBook('ETH-PERP', [[49.9, 1], [40, 100]], [[50.05, 2], [53, 100]]);
+  const r = await E.closePosition(A, 'ETH-PERP', 'c' + Math.random().toString(36).slice(2, 12)); assert.equal(r.order.status, 'cancelled'); assert.equal(r.order.filled, 1); assert.match(r.order.reason, /rest was cancelled/);
   F.setBook('ETH-PERP', [[49.9, 1]], [[60, 100]]);
   await assert.rejects(E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 1 })), /Not enough liquidity/);
 });

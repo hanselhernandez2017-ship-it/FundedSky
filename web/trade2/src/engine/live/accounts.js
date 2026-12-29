@@ -18,6 +18,13 @@ const FILL_KIND = { trade: 'order', close: 'order', personal: 'order', tp: 'take
 const ORDER_TYPE = { tp: 'take-profit', sl: 'stop-loss' };
 const nextUtcMidnight = () => Math.floor(Date.now() / 86400e3) * 86400e3 + 86400e3;
 
+/* A position whose size rounds to 0 at its market's size decimals (8 for a market not known yet) is dust left by partial fills
+   before the server kept sizes on the size step (the server clears it at start, and a close clears it): it is not shown or used.
+   useMarkets(fn): the market lookup (index.js gives the market data's), so this file still fetches nothing. */
+let marketOf = () => null;
+export function useMarkets(fn) { marketOf = typeof fn === 'function' ? fn : () => null; }
+const shown = (p) => { const m = marketOf(p.market); const d = m && Number.isInteger(m.sizeDecimals) ? m.sizeDecimals : 8; return Math.abs(n(p.sz) || 0) * 10 ** d >= 0.5; };
+
 /* 'T123' <-> '123'. Trade 2 ids are opaque strings; the server takes either form. */
 export const toId = (id) => (id == null ? null : 'T' + String(id).replace(/^T/i, ''));
 export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, ''));
@@ -117,7 +124,7 @@ export function toAccount(row, st) {
   const st2 = st0 === 'active' && plock ? 'close-only' : st0;
   const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + pairName(A.haltedMarket) + ' is halted, so you can only close or reduce positions.' : null) || (plock && st0 === 'active' ? personal.lock.msg : null);
   const dse = A && n(A.dayStartEquity) != null ? n(A.dayStartEquity) : A && A.rules && A.rules.dailyLoss ? n(A.rules.dailyLoss.base) : null;
-  const positions = S ? S.positions.length : n(base.positions) || 0;
+  const positions = S ? S.positions.filter(shown).length : n(base.positions) || 0;
   /* the rows the Open Orders table shows (waiting TP / SL sit on their entry order) */
   const orders = st ? toBook(st, null).orders.length : n(base.orders) || 0;
   /* the engine's rules when the state carries them (null: Practice), else the list row's rule lines (an older server) */
@@ -208,7 +215,8 @@ export function toOrder(o, accountId, extra = {}) {
    - any other open TP / SL row (an older one in the same market) keeps its own id, so it can still be cancelled or moved. */
 export function toBook(st, accountId) {
   const S = st.sum;
-  const pos = new Map(S.positions.map((p) => [p.market, p]));
+  const SP = S.positions.filter(shown);
+  const pos = new Map(SP.map((p) => [p.market, p]));
   const open = st.orders.filter((o) => o.status === 'open' || o.status === 'waiting');
   const byId = new Map(open.map((o) => [String(o.id), o]));
   const own = new Map();
@@ -257,7 +265,7 @@ export function toBook(st, accountId) {
     if (!lv.has(o.market)) lv.set(o.market, []);
     lv.get(o.market).push({ id: String(o.id), no: n(o.leg.no), price: n(o.trig), size: n(o.sz), filled: n(o.filled) || 0 });
   }
-  const positions = S.positions.map((p) => {
+  const positions = SP.map((p) => {
     const tp = own.get('tp:' + p.market);
     const sl = own.get('sl:' + p.market);
     const notional = n(p.notional) || 0;

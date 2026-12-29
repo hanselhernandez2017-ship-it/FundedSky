@@ -6,13 +6,14 @@
 import { createStream } from './stream.js';
 import { createMarketData } from './channels.js';
 import { createAccountData } from './actions.js';
-import { toId, serverId, toCaps } from './accounts.js';
+import { toId, serverId, toCaps, useMarkets } from './accounts.js';
 import { api, get, query } from './http.js';
 import { createRiskSettings } from './personal.js';
 
 export function createLiveEngine(opts = {}) {
   const stream = createStream();
   const data = createMarketData(stream);
+  useMarkets(data.market);
   const sessionSubs = new Set();
   let session = null;
   let booting = null;

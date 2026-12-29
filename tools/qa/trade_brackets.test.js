@@ -226,7 +226,12 @@ T2('TP1 fills between two entry fills: the last level still takes the whole rest
 T2('a market entry that fills only in part: a level left with nothing to close is cancelled, not left waiting', async () => {
   prices(); const A = await practice();
   F.setBook('BTC-PERP', ladder(99.9, 0.1, 5, 30, -1), [[100.1, 0.101], [200, 50]]); F.set('BTC-PERP', { mid: 100, mark: 100 });
-  const r = await E.placeOrder(A, market({ side: 'buy', sz: 1, tps: [{ px: 105, pct: 0.5 }, { px: 110, pct: 99.5 }] }));
+  // a bigger order than the book holds is refused up front (trade_depth.test.js), so the part fill comes from depth that left
+  // between the order's arrival (a deep book: it passes the size check) and its fill on the book received after the delay
+  const F2 = Object.create(F); let n = 0;
+  F2.bookFor = async (id) => { const b = await F.bookFor(id); return n++ === 0 ? Object.assign({}, b, { asks: [[100.1, 5]] }) : b; };
+  const E2 = ENG.create({ db, feed: F2, cfg: Object.assign({}, CFG, { execDelayMs: 1 }), scope: MINE, audit: async () => {} });
+  const r = await E2.placeOrder(A, market({ side: 'buy', sz: 1, tps: [{ px: 105, pct: 0.5 }, { px: 110, pct: 99.5 }] }));
   assert.equal(r.order.status, 'cancelled'); assert.equal(await posSz(A), 0.101);
   const v = (await legs(A)).map((x) => [x.leg_no, x.status, +x.sz, x.reason]);
   assert.deepEqual(v, [[1, 'cancelled', 0, 'Cancelled: its share of what filled was below the smallest order size'], [2, 'open', 0.101, '']]);

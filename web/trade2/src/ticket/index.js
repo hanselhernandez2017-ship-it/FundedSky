@@ -9,7 +9,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { num, price as fmtPrice, size as fmtSize, usd, pairName } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
-import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct } from './math.js';
+import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct, depthAt } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
@@ -55,6 +55,10 @@ function mountTicket(el, ctx, opts) {
   let gen = 0;
   let closeConfirm = null;
   let closeChild = null;
+  /* this account's fills of the last few seconds ({ id, at, market, side, size }): the engine keeps that depth taken for a few
+     seconds (depthMs), so Max At Market leaves it out too */
+  const took = [];
+  let lastDepth = null;
 
   const q = (s) => el.querySelector(s);
   const qa = (s) => el.querySelectorAll(s);
@@ -121,9 +125,39 @@ function mountTicket(el, ctx, opts) {
     paint();
     unsubs = [
       ctx.engine.subscribe('ticker', { market: m.id }, (t) => { tick = t; follow(); paint(); }),
-      ctx.engine.subscribe('book', { market: m.id, depth: caps.maxBookDepth || 40 }, (b) => { book = b; follow(); }),
-      a ? ctx.engine.subscribe('account', { accountId: a.id }, (p) => { pay = p; paint(); }) : () => {}
+      ctx.engine.subscribe('book', { market: m.id, depth: caps.maxBookDepth || 40 }, (b) => { book = b; follow(); depthMoved(); }),
+      a ? ctx.engine.subscribe('account', { accountId: a.id }, (p) => { pay = p; paint(); }) : () => {},
+      a ? ctx.engine.subscribe('events', { accountId: a.id }, tookFill) : () => {}
     ];
+  }
+
+  /* Max At Market (our engine; st.lev.maxSlip from the server's limits): what a market order fills right now, by the engine's rule
+     (math.js depthAt). null: not known (another order type, Reduce Only, no book, an engine (PTE) account, signed out). */
+  function depthNow(m, side) {
+    const slip = st.lev && st.lev.maxSlip;
+    const lv = book && (side === 'buy' ? book.asks : book.bids);
+    if (!slip || !lv || !lv.length || !signedIn()) return null;
+    return depthAt(lv, book.mid, side, slip, takenNow(m.id, side), m.sizeStep);
+  }
+  function takenNow(market, side) {
+    const w = st.lev && st.lev.depthMs;
+    const now = Date.now();
+    while (took.length && (!w || now - took[0].at >= w)) took.shift();
+    return took.reduce((sum, x) => sum + (x.market === market && x.side === side ? x.size : 0), 0);
+  }
+  /* fills that walked the book (not a liquidation or rule close, which close at the mark) */
+  function tookFill(ev) {
+    const f = ev && ev.type === 'fill' ? ev.data : null;
+    if (!f || f.kind === 'liquidation' || f.kind === 'breach' || took.some((x) => x.id === f.id)) return;
+    took.push({ id: f.id, at: Date.now(), market: f.market, side: f.side, size: f.size });
+    if (st.lev && st.lev.depthMs) setTimeout(depthMoved, st.lev.depthMs + 50);
+    depthMoved();
+  }
+  /* a new book (or depth given back): repaint only when Max At Market changed */
+  function depthMoved() {
+    if (type() !== 'market' || st.ro) return;
+    const v = depthNow(ctx.market(), st.side);
+    if (v !== lastDepth) paint();
   }
 
   /* BBO keeps the price on the best bid (buy) or ask (sell); a fresh Limit ticket starts once at the middle price. */
@@ -171,6 +205,9 @@ function mountTicket(el, ctx, opts) {
     let max = 0;
     if (ro) max = opposite ? pos.size : 0;
     else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref, fee: m.takerFee, pos, side: st.side, step: m.sizeStep });
+    /* a market order that opens or adds can be at most Max At Market (closing the opposite position never is held back) */
+    const depth = t === 'market' && !ro ? depthNow(m, st.side) : null;
+    if (depth != null) max = Math.min(max, Math.max(depth, opposite ? pos.size : 0));
     const typed = read('size');
     const has = typed != null && typed > 0;
     const long = st.side === 'buy';
@@ -211,7 +248,7 @@ function mountTicket(el, ctx, opts) {
     const feeRate = maker ? m.makerFee : m.takerFee;
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
-    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
+    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, depth, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
     /* take profit levels take the place of the one take profit */
     d.lvls = tpslOk && st.tpsl && st.lv > 1 ? levelsOf(d) : null;
     d.tp = tpslOk && st.tpsl && !d.lvls ? tpslPrice(d, 'tp') : null;
@@ -334,6 +371,10 @@ function mountTicket(el, ctx, opts) {
   }
 
   const banner = (tone, lead, text) => ({ tone, lead, text });
+  const slipPct = () => num((st.lev && st.lev.maxSlip ? st.lev.maxSlip : 0.05) * 100, 2).replace(/\.?0+$/, '') + '%';
+  const depthText = (d) => (d.depth > 0
+    ? 'Max size at market right now is ' + fmtSize(d.depth, d.m) + ' ' + d.m.base + ' (not enough liquidity within ' + slipPct() + '). Lower the size or use a limit order.'
+    : 'Not enough liquidity within ' + slipPct() + ' of the price right now. Use a limit order or try again in a moment.');
 
   /* Spec §6.4: the first reason that applies is the button text; the banner or a line under the field says why. */
   function reason(d) {
@@ -363,6 +404,8 @@ function mountTicket(el, ctx, opts) {
     if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
     if (!d.qty) return { ...out, label: 'Below Minimum Size', help: { size: 'The smallest size is ' + num(m.sizeStep, m.sizeDecimals) + ' ' + m.base + '.' } };
     if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + usd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.' } };
+    /* the same refusal as the server's (engine.js maxAtMarketMsg): a market order that opens or adds, bigger than the book holds */
+    if (d.depth != null && d.sp.increase > 0 && d.qty > d.depth + m.sizeStep / 2) return { ...out, label: 'Above Max At Market', help: { size: depthText(d) } };
     if (d.ro && d.qty > d.pos.size + m.sizeStep / 2) return { ...out, label: 'Above Position Size', help: { size: 'Reduce Only can close at most ' + fmtSize(d.pos.size, m) + ' ' + m.base + '.' } };
     const need = d.sp.increase * d.ref / d.lev + d.qty * d.ref * m.takerFee;
     if (!d.ro && d.sp.increase > 0 && need > a.available + 1e-9) {
@@ -444,6 +487,18 @@ function mountTicket(el, ctx, opts) {
     setText(pe, d.pos ? (d.pos.side === 'long' ? 'Long ' : 'Short ') + fmtSize(d.pos.size, m) + ' ' + m.base : 'None');
     pe.className = 'num ' + (d.pos ? (d.pos.side === 'long' ? 'up' : 'dn') : 'mu');
     q('[data-row="pos"]').hidden = !d.pos;
+    /* Max At Market: market orders that open or add, on our engine */
+    lastDepth = d.depth;
+    const mxr = q('[data-row="mxm"]');
+    mxr.hidden = d.depth == null;
+    if (d.depth != null) {
+      const me = q('[data-k="mxm"]');
+      setText(me, fmtSize(d.depth, m) + ' ' + m.base);
+      me.className = 'num' + (d.qty > d.depth + m.sizeStep / 2 && d.sp.increase > 0 ? ' wa' : '');
+      const tip = TIPS.mxm.replace('5%', slipPct());
+      const lab = mxr.querySelector('span');
+      if (lab.title !== tip) lab.title = tip;
+    }
 
     /* reduce only, TP / SL */
     const ro = input('ro');
@@ -837,6 +892,8 @@ function mountTicket(el, ctx, opts) {
     const o = r.order;
     const what = (req.side === 'buy' ? 'Buy ' : 'Sell ') + fmtSize(o.size, m) + ' ' + m.base;
     if (r.pending) pendingToast(ctx, what);
+    /* filled in part, the rest cancelled: the shell's one Partly Filled message says it (notify-ui.js, 'partial' event) */
+    else if (o.status === 'cancelled' && o.filled > 0) { /* told by the shell */ }
     else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
     else if (o.status === 'partially-filled' && o.reason) ctx.toast({ title: 'Partly Filled', body: 'Filled ' + fmtSize(o.filled, m) + ' / ' + fmtSize(o.size, m) + '. ' + o.reason, tone: 'wa' });
     else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + fmtPrice(o.price, m) : '') + (o.triggerPrice ? ' · Trigger ' + fmtPrice(o.triggerPrice, m) : '') + ' · ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });

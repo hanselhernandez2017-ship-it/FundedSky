@@ -333,6 +333,12 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     after_(sid);
     return r;
   }
+  /* an order that filled only in part and will fill no more (a market order or close whose rest was cancelled: not enough
+     liquidity near the price): one 'partial' event, which the shell shows as one Partly Filled message instead of Order Filled
+     plus Order Cancelled (shell/notify-ui.js). A repeated answer (dup) was already told. */
+  function partly(o, dup) {
+    if (!dup && o && o.status === 'cancelled' && o.filled > 0) emit({ type: 'partial', accountId: o.accountId, market: o.market, data: o, time: Date.now() });
+  }
   const outFills = (r) => (r.fills || []).map((f) => ({ price: f.px, size: f.sz, fee: f.fee, slipBps: f.slipBps }));
   const levOf = (st, market) => (st && st.acct.lev && st.acct.lev[market]) || null;
 
@@ -371,7 +377,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (r.ok === false) return r;
     /* pending: the engine has not confirmed it (it may still run, or never): read the account again as the answer may come in */
     if (r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
-    return { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), duplicate: !!r.dup, pending: !!r.pending };
+    const order = toOrder(r.order, toId(sid));
+    partly(order, r.dup);
+    return { ok: true, order, fills: outFills(r), duplicate: !!r.dup, pending: !!r.pending };
   }
 
   async function setPositionTpSl({ accountId, market, tp, sl, trail } = {}) {
@@ -434,7 +442,11 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     if (whole && type === 'market') {
       const r = await act(sid, '/api/trade/close', { market, cid: newCid('close') });
       if (r.ok !== false && r.pending) for (const ms of [1500, 4000, 10000]) setTimeout(() => after_(sid), ms);
-      return r.ok === false ? r : { ok: true, order: toOrder(r.order, toId(sid)), fills: outFills(r), pending: !!r.pending };
+      if (r.ok === false) return r;
+      /* a dust position (a size under half a step) is cleared by the server with no order: { order: null, cleared } */
+      const order = r.order ? toOrder(r.order, toId(sid)) : null;
+      partly(order, r.dup);
+      return { ok: true, order, fills: outFills(r), pending: !!r.pending, cleared: r.cleared || null };
     }
     /* a partial close or a limit close: a reduce-only order (the server caps it at the position) */
     return placeOrder({ accountId, market, side: +p.sz > 0 ? 'sell' : 'buy', type, size: whole ? Math.abs(+p.sz) : +size, price, reduceOnly: true, clientId: newCid('close') });
@@ -472,7 +484,10 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     const [st, lim] = await Promise.all([stateOf(sid), limitsOf(sid, market)]);
     const max = lim.maxLev;
     const lev = levOf(st, market) || Math.min(st.defaultLev || 10, max);
-    return { leverage: lev, marginMode: 'cross', max };
+    /* maxSlip, depthMs: the engine's market-order bound and depth window, for the ticket's Max At Market (our engine only; an
+       engine (PTE) account's limits leave them out, so the ticket shows no such line) */
+    const maxSlip = +lim.maxSlipPct > 0 ? +lim.maxSlipPct : null;
+    return { leverage: lev, marginMode: 'cross', max, maxSlip, depthMs: maxSlip && +lim.depthWindowMs >= 0 ? +lim.depthWindowMs : null };
   }
   async function setLeverage({ accountId, market, leverage, marginMode } = {}) {
     const sid = serverId(accountId);

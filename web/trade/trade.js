@@ -140,7 +140,7 @@
     if (!CH.c) return; CH.lines.forEach(function (l) { CH.c.removePriceLine(l); }); CH.lines = [];
     var add = function (price, color, title, style) { if (!(price > 0)) return; CH.lines.push(CH.c.createPriceLine({ price: +price, color: color, lineWidth: 1, lineStyle: style == null ? 2 : style, axisLabelVisible: true, title: title })); };
     var a = S.acct; if (a) {
-      a.sum.positions.forEach(function (p) { if (p.market !== S.m) return; add(p.entry, css('--sky'), 'Entry', 0); if (p.liqPx) add(p.liqPx, css('--no'), 'Liq.'); });
+      a.sum.positions.filter(nzPos).forEach(function (p) { if (p.market !== S.m) return; add(p.entry, css('--sky'), 'Entry', 0); if (p.liqPx) add(p.liqPx, css('--no'), 'Liq.'); });
       a.orders.forEach(function (o) { if (o.market !== S.m) return; if (o.type === 'limit') add(o.px, css('--mu'), (o.side === 'buy' ? 'Buy ' : 'Sell ') + fsz(o.sz - o.filled)); else add(o.trig, o.type === 'tp' ? css('--ok') : css('--no'), o.type === 'tp' ? (o.leg ? 'TP' + o.leg.no : 'TP') : o.trail ? 'Trailing SL' : 'SL'); });
     }
     LS.get('draw:' + S.m, []).forEach(function (px) { add(px, css('--wa'), '', 1); });
@@ -170,7 +170,7 @@
   function markOf(id) { if (id === S.m && S.q && S.q.mark) return S.q.mark; return S.mids[id]; }
   function live() {
     var a = S.acct; if (!a) return null; var s = a.sum; var up = 0;
-    var P = s.positions.map(function (p) { var mk = markOf(p.market) || p.mark; var u = p.sz * (mk - p.entry); up += u; return Object.assign({}, p, { mark: mk, upnl: u, roe: p.margin ? u / p.margin : 0, value: Math.abs(p.sz) * mk }); });
+    var P = s.positions.filter(nzPos).map(function (p) { var mk = markOf(p.market) || p.mark; var u = p.sz * (mk - p.entry); up += u; return Object.assign({}, p, { mark: mk, upnl: u, roe: p.margin ? u / p.margin : 0, value: Math.abs(p.sz) * mk }); });
     var eq = s.balance + up; return { eq: eq, upnl: up, health: eq > 0 ? Math.max(0, Math.min(1, 1 - s.maint / eq)) : 0, lev: eq > 0 ? s.notional / eq : 0, free: eq - s.used - s.reserved, P: P, sum: s };
   }
   function renderAcctTop() {
@@ -242,7 +242,7 @@
       + H.map(function (o) { var m = S.by[o.market]; return '<tr><td class="num mu">' + when(o.upd || o.at) + '</td><td>' + esc(m ? m.label : o.market) + '</td><td>' + typeTxt(o) + '</td><td class="' + (o.side === 'buy' ? 'up' : 'dn') + '">' + (o.side === 'buy' ? 'Buy' : 'Sell') + '</td><td class="num">' + (o.sz == null ? 'Whole Position' : fsz(o.sz, o.market)) + '</td><td class="num">' + fsz(o.filled, o.market) + '</td><td class="num">' + (o.type === 'limit' ? fpx(o.px, o.market) : o.type === 'market' ? 'Market' : trigTxt(o)) + '</td><td class="num">' + (o.avg ? fpx(o.avg, o.market) : '—') + '</td><td>' + (STATUS[o.status] || esc(o.status)) + (o.reason ? '<span class="sub" style="white-space:normal;max-width:300px;margin-left:auto">' + esc(o.reason) + '</span>' : '') + '</td></tr>'; }).join('') + '</tbody></table>';
   }
   function renderBottom() {
-    var a = S.acct; var np = a ? a.sum.positions.length : 0, no = a ? a.orders.length : 0;
+    var a = S.acct; var np = a ? a.sum.positions.filter(nzPos).length : 0, no = a ? a.orders.length : 0;
     $('#bt-positions').textContent = 'Positions' + (np ? ' (' + np + ')' : ''); $('#bt-orders').textContent = 'Open Orders' + (no ? ' (' + no + ')' : '');
     $('#bt-acts').innerHTML = S.btab === 'orders' && no ? '<button class="btn sm" type="button" data-cancelall="1">Cancel All</button>' : '';
     var p = $('#btpanel'); p.setAttribute('aria-labelledby', 'bt-' + S.btab);
@@ -326,7 +326,10 @@
   function refPx() { var t = S.tk; var q = S.q || {}; if (t.type === 'limit' && +t.px > 0) return +t.px; return (t.side === 'buy' ? q.ask : q.bid) || q.mid || S.mids[S.m]; }
   function sizeCoin() { var v = +S.tk.sz; if (!(v > 0)) return 0; return S.tk.unit === 'usd' ? v / (refPx() || 1) : v; }
   function walkBook(sz, side) { var b = S.book; if (!b || !(sz > 0)) return null; var L = side === 'buy' ? b.asks : b.bids; var left = sz, n = 0, f = 0; for (var i = 0; i < L.length && left > 1e-12; i++) { var t = Math.min(left, L[i][1]); n += t * L[i][0]; f += t; left -= t; } return f > 0 ? { avg: n / f, best: L[0][0], short: left > 1e-12 } : null; }
-  function posIn(id) { var a = S.acct; if (!a) return null; return a.sum.positions.filter(function (p) { return p.market === id; })[0] || null; }
+  // a position whose size rounds to 0 at its market's size decimals is dust (left by partial fills before the server kept sizes on
+  // the step; the server clears it): not shown and not used
+  function nzPos(p) { var i = S.by[p.market]; var d = i && i.szDec != null ? i.szDec : 8; return Math.abs(+p.sz) * Math.pow(10, d) >= 0.5; }
+  function posIn(id) { var a = S.acct; if (!a) return null; return a.sum.positions.filter(function (p) { return p.market === id && nzPos(p); })[0] || null; }
   function maxSize() { var L = live(); var px = refPx(); if (!L || !(px > 0)) return 0; var fee = feesOf(ins()).taker / 1e4; var m = Math.max(0, L.free) / (1 / lev() + fee) / px; var p = posIn(S.m); if (p && (p.sz > 0) !== (S.tk.side === 'buy')) m += Math.abs(p.sz); if (S.tk.ro) m = p && (p.sz > 0) !== (S.tk.side === 'buy') ? Math.abs(p.sz) : 0;
     var l = limNow(); if (!S.tk.ro && l && l.oiCap != null) { var same = p ? ((p.sz > 0) === (S.tk.side === 'buy') ? Math.abs(p.sz) : -Math.abs(p.sz)) : 0; m = Math.min(m, Math.max(0, l.oiCap - same)); }
     return m; }
@@ -542,7 +545,7 @@
     $('#obpanel').addEventListener('click', function (e) { var b = e.target.closest('[data-px]'); if (!b) return; S.tk.type = 'limit'; S.tk.px = rawPx(+b.dataset.px); S.tk.cid = null; renderTicket(); if (innerWidth <= MOB) openSheet(); else { var i = $('#tk-px'); if (i) i.focus(); } });
     $('#btpanel').addEventListener('click', function (e) {
       var g = e.target.closest('[data-go]'); if (g) { pick(g.dataset.go); if (innerWidth <= MOB) setMtab('chart'); return; }
-      var c = e.target.closest('[data-close]'); if (c) { c.disabled = true; var mk = c.dataset.close; api('/api/trade/close', { market: mk, cid: cid() }).then(function (j) { var f = j.fills || []; toast(f.length ? 'Closed ' + (S.by[mk] || {}).label + ' at ' + fpx(f[0].px, mk) : 'Close order: ' + j.order.status, 'ok'); refreshAcct(); }).catch(function (er) { c.disabled = false; toast(er.message, 'no'); }); return; }
+      var c = e.target.closest('[data-close]'); if (c) { c.disabled = true; var mk = c.dataset.close; api('/api/trade/close', { market: mk, cid: cid() }).then(function (j) { var f = j.fills || []; toast(f.length ? 'Closed ' + (S.by[mk] || {}).label + ' at ' + fpx(f[0].px, mk) : j.order ? 'Close order: ' + j.order.status : 'Closed ' + (S.by[mk] || {}).label, 'ok'); refreshAcct(); }).catch(function (er) { c.disabled = false; toast(er.message, 'no'); }); return; }
       var x = e.target.closest('[data-cancel]'); if (x) { x.disabled = true; api('/api/trade/cancel', { id: +x.dataset.cancel }).then(function () { toast('Order cancelled', 'ok'); refreshAcct(); }).catch(function (er) { x.disabled = false; toast(er.message, 'no'); }); }
     });
     var tk = $('#tick');

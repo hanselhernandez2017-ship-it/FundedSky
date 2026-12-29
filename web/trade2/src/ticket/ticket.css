@@ -44,7 +44,7 @@ html[data-theme=light] .t2-ticket .tk{--tk-surf:var(--bg)}
 .tk-kv{display:flex;justify-content:space-between;align-items:center;gap:var(--sp-8);font-size:12px;min-height:20px}
 .tk-kv>span{color:var(--mu)}
 .tk-kv>b{color:var(--t2)}
-.tk-kv>b.up{color:var(--ok)}.tk-kv>b.dn{color:var(--no)}
+.tk-kv>b.up{color:var(--ok)}.tk-kv>b.dn{color:var(--no)}.tk-kv>b.wa{color:var(--wa)}.tk-kv>span[title]{cursor:help}
 .tk-in{display:flex;align-items:center;gap:var(--sp-8);height:44px;border-radius:10px;background:var(--tk-field);box-shadow:inset 0 0 0 1px var(--ln2);padding:0 var(--sp-12);min-width:0;flex:0 0 auto}
 .tk-in:focus-within{box-shadow:inset 0 0 0 1.5px var(--sky)}
 .tk-in.bad,.tk-in.bad:focus-within{box-shadow:inset 0 0 0 1.5px var(--no)}

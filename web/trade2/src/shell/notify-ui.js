@@ -1,7 +1,7 @@
 /* What the trader is told (feature 11): every notify() call (core/notify.js) and the engine's `events` channel become a toast,
    a short sound and, if asked for and the tab is hidden, a system notification. prefs.sound switches sounds per kind. */
 
-import { pairName } from '../core/format.js';
+import { pairName, partlyText } from '../core/format.js';
 import { notify, onNotify } from '../core/notify.js';
 import { toast, clearErrors } from './toast.js';
 import { initSound, playSound } from './sound.js';
@@ -57,6 +57,8 @@ export function initNotify(ctx) {
      the 75% and 90% notices for Daily and Max Loss (keys rule-daily-<id> / rule-max-<id>), and the pause, breach and pass
      notices here use the same keys, so each replaces the warning before it. */
   const filled = new Map();
+  /* orders told as Partly Filled (one message, owner Dec 28 2026): their fills no longer say Order Filled */
+  const partial = new Set();
   function onEvent(ev) {
     const s = ctx.store.get();
     const acc = ctx.account(ev.accountId);
@@ -69,6 +71,13 @@ export function initNotify(ctx) {
     }
     if (ev.accountId !== s.accountId) return;
     if (ev.type === 'liquidation') notify('liq', { title: 'Liquidated', body: ev.message, tone: 'no', market: ev.market });
+    if (ev.type === 'partial' && ev.data) {
+      const o = ev.data;
+      partial.add(o.id);
+      if (partial.size > 200) partial.delete(partial.values().next().value);
+      notify('fill', { key: 'fill:' + o.id, title: 'Partly Filled', body: partlyText(o, ctx.market(o.market)), tone: 'wa', market: o.market });
+    }
+    if (ev.type === 'fill' && ev.data && partial.has(ev.data.orderId)) return;
     if (ev.type === 'fill') {
       const f = ev.data;
       const m = ctx.market(f.market);
