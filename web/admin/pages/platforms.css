@@ -638,6 +638,9 @@ a.lnk{text-decoration:none}a.ali{color:inherit;text-decoration:none}
 .fsbo .tc-v2add{display:flex;gap:8px;max-width:440px}.fsbo .tc-v2add .pill{flex:none;height:36px}
 .fsbo #v2why{max-width:440px}.fsbo .tc-mail{overflow-wrap:anywhere;font-size:13px;color:var(--t2)}.fsbo .tc-v2 td:last-child{width:1%;text-align:right}
 @media (max-width:860px){.fsbo .tc-v2 .seg{width:100%;align-self:stretch}.fsbo .tc-v2 .seg button{flex:1;text-align:center;height:40px}.fsbo .tc-v2add .pill,.fsbo .tc-v2add input,.fsbo #v2why,.fsbo .tc-v2foot .pill,.fsbo .tc-v2 td .pill{min-height:40px}.fsbo .tc-v2add,.fsbo #v2why{max-width:none}}
+.fsbo .tc-cgf .seg{flex:none}.fsbo .tc-cgerr{margin:12px 16px}.fsbo .t.tc-cga td{vertical-align:top}
+.fsbo .bk2{display:inline-flex;align-items:center;height:28px;margin:-6px 0 12px}
+@media (max-width:860px){.fsbo .tc-cgf input{width:100%;min-height:40px}.fsbo .tc-cgf .seg{width:100%}.fsbo .tc-cgf .seg button{flex:1;text-align:center;height:40px}.fsbo .tc-cga{min-width:680px}.fsbo .bk2{height:40px}}
 </style>
 
 

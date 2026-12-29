@@ -67,6 +67,11 @@ Direct reads use `needBoard(req.user, ...boards)` in `admin.js` (`/accounts/page
 `/users/search`, `/users/stats`, `/users/:id/extra`, `/emails`, `/campaigns`, `/rewards`). Adding a board or a role: change `BOARDS`
 first, then the board's notes, and check every role.
 
+## Copy Trading
+- **Where:** Trading Platforms › Copy Trading (`#copy`, one group `#copygroup?id=`), and the **Copy Group** card on the account view. Routes: `server/trade/copyadmin.js` (`/api/admin/trade/copy...`).
+- **Who:** admin and risk end a group or switch a follower off (reason, audited `trade.staff.copy_*`); finance reads. Support reads the account card only (the board stays closed to Support).
+- **Reasons:** the trader sees a fixed sentence; the staff reason is only in the audit row. Result labels come from `labelOf`.
+
 ## How to check
 - **Sign in as:** the admin session and the support session for role differences.
 - **Coverage:** open the board fresh, with its `#area` deep link, after refresh, and with Back. Dark and light; 1440 and 390.

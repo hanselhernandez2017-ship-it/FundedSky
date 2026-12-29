@@ -20,6 +20,8 @@
 //   memberOff(acctId, reason, opt)   -> switch a follower off (breached / passed / closed follower; staff). Idempotent.
 //   leaderDown(acctId, reason, opt)  -> pause the group an account leads (leader breached, liquidated, flattened). Idempotent.
 //   end(null, groupId, { by: 'staff', actor, reason }) and setOn(null, ...) for staff, who are not the owner.
+//   opt.after(t, group) on end and setOn runs inside the change's transaction, only when something changed (Back Office writes its
+//   own audit row there: reason here is shown to the trader, so the staff reason cannot go in it).
 // Stopping (owner, Dec 29 2026): end and removeMember take positions 'keep' (default: "Keep Copied Positions Open") or 'close'
 // ("Close Copied Positions At Market": only positions opened by copying, on every follower that left / that follower). The choice is
 // stored on each leaving member row (copy_members.close_copied); the fan-out does the closes:
@@ -201,6 +203,7 @@ async function setOn(userId, groupId, acct, on, opt) {
     await t.q('UPDATE copy_members SET is_on=$2, off_reason=$3, updated_at=now() WHERE id=$1', [m.id, on, why]);
     await t.q('UPDATE copy_groups SET updated_at=now() WHERE id=$1', [g.id]);
     await audit(t, o.actor || (o.by === 'system' ? null : userId), on ? 'on' : 'off', g, [a.id], Object.assign({ by: o.by || 'trader', acct: +a.id, name: nameOf(a) }, on ? {} : { reason: why }));
+    if (o.after) await o.after(t, g);
     return { g, accts: [a.id], view: await viewOf(t, g.id) };
   });
   if (out.accts.length) emit(on ? 'on' : 'off', out.g, out.accts, o.by || 'trader'); return out.view;
@@ -243,6 +246,7 @@ async function end(userId, groupId, opt) {
   const out = await txn(async (t) => {
     const g = await lockGroup(t, userId, groupId); if (g.status === 'ended') bad('This Copy Trading group has already ended.', 409);
     const e = await endIn(t, g, clean(o.reason || (o.by === 'staff' ? 'Ended by FundedSky.' : 'Ended by you.'), 300), o.actor || userId, o.by || 'trader', close);
+    if (o.after) await o.after(t, g);
     return { g, accts: e.accts, members: e.members, view: await viewOf(t, g.id) };
   });
   emit('end', out.g, out.accts, o.by || 'trader');

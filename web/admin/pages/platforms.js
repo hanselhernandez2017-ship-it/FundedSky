@@ -135,7 +135,7 @@ function startBoard(root) {
   const errNote = () => (CERR ? `<p class="note tc-err" role="alert">${esc(CERR)}</p>` : '');
   const loading = () => `<div class="card m0"><div class="empty">${CERR ? esc(CERR) : 'Loading SkyX…'}</div></div>`;
   S.mq = ''; S.mf = 'all'; S.aq = ''; S.acct = null; S.ares = null; S.aqDone = null; S.af = 'all'; S.lq = '';
-  const ACTION_NAME = { 'trade.market.status': 'Market Status', 'trade.market.oi': 'Open-Interest Cap', 'trade.halt.all': 'Halt All', 'trade.halt.resume': 'Resume Trading', 'trade.staff.pause': 'Account Paused', 'trade.staff.unpause': 'Account Unpaused', 'trade.staff.close': 'Account Closed' };
+  const ACTION_NAME = { 'trade.market.status': 'Market Status', 'trade.market.oi': 'Open-Interest Cap', 'trade.halt.all': 'Halt All', 'trade.halt.resume': 'Resume Trading', 'trade.staff.pause': 'Account Paused', 'trade.staff.unpause': 'Account Unpaused', 'trade.staff.close': 'Account Closed', 'trade.staff.copy_end': 'Copy Group Ended', 'trade.staff.copy_off': 'Copy Follower Switched Off' };
   const actDetail = (r) => { const m = r.meta || {}; if (r.action === 'trade.market.status') return `${esc(r.target)}: ${esc(STN[m.from] || m.from)} → ${esc(STN[m.to] || m.to)}`; if (r.action === 'trade.market.oi') return `${esc(r.target)}: ${esc(pctF(m.from) || 'Plan Default')} → ${esc(pctF(m.to) || 'Plan Default')}`; if (r.action.startsWith('trade.staff.')) return `${esc(r.target)}${m.fs ? ' · ' + esc(m.fs) : ''}${m.ok === false ? ' · ' + b('Failed', 'err') : ''}`; return 'All markets'; };
   const toPA = (a) => ({ id: a.id, t: a.name, uid: a.user, plat: a.platform, sz: a.size / 1000, f: a.kind === 'funded', login: 'Simulated', st: ['active', 'review'].includes(a.phase) ? (a.sim && a.sim.paused ? 'Paused' : 'Active') : a.phase === 'passed' ? 'Passed' : a.phase === 'breached' ? 'Breached' : 'Closed', data: '', sync: 'ok', made: F.dayLabel(a.created) });
   const HSTEPS = ['Passed', 'KYC Verified', 'Agreement Signed', 'Activation Fee Paid', 'Funded Account Created', 'Login Sent'];
@@ -329,14 +329,83 @@ function startBoard(root) {
       <div class="card m0">${table(['Trader', 'Passed Account', 'Steps', 'Waiting For', ['Days', 'num'], ''], HAND.map((h, k) => [UL(h.t, h.uid), XL('Risk', 'accounts?acct=' + h.from, h.from, 'lnk mono'), `<div class="stepper">${h.steps.map((s, j) => `<span class="${j < h.done ? 'done' : j === h.done ? 'cur' : ''}">${s}</span>`).join('')}</div>`, h.wait.startsWith('KYC') ? XL('Users', 'user?id=' + h.uid + '&tab=identity', h.wait) : h.wait.includes('Agreement') ? XL('Compliance', 'docs', h.wait) : h.wait, h.days, `<div class="il">${h.kyc ? '' : `<button class="pill sm" data-act="nudgeH" data-k="${k}">Remind Trader</button>`}<button class="pill ${h.wait.startsWith('Ready') ? 'pri ' : ''}sm" data-act="fund" data-k="${k}">Fund Account</button></div>`]), { cls: 'wrapc', empty: 'Nobody waiting.' })}</div>`; }
   function vContracts() { return `${ph('Funded Trader Agreements', `Signed agreements for funded accounts. Version 1.0 is current. Versions are managed in ${XL('Compliance', 'docs', 'Compliance')}.`)}
       <div class="card m0">${table(['Trader', 'Version', 'Signed', 'IP Address', ''], fundedU.map((u) => [UL(F.short(u), u.id), '1.0', F.md(u.agreements.funded), '<span class="hint">Recorded at login</span>', `<a class="lnk" href="/terms" target="_blank">View</a>`]), { empty: 'No agreements signed yet.' })}</div>`; }
+  // ---------- Copy Trading (server/trade/copyadmin.js): every trader's copy groups, how well copying runs, and one group in full.
+  // Admins and risk can end a group or switch a follower off, with a reason in a drawer; finance reads.
+  S.cq = ''; S.cst = 'all'; S.ceng = 'all'; S.crev = 0; S.cg = null;
+  const CGST = { active: ['Active', 'live'], paused: ['Paused', 'draft'], ended: ['Ended', 'ended'] };
+  const CGENG = { fs: 'SkyX', pte: 'Trading Engine' };
+  // result colours; the labels come from the server (copyadmin.js labelOf)
+  const CGRES = { done: 'live', partial: 'draft', resting: 'sched', skipped: 'draft', noop: 'plain', failed: 'err' };
+  const CGACT = { order: 'Order', modify: 'Order Change', cancel: 'Cancel', cancel_all: 'Cancel All', close: 'Close', tpsl: 'TP/SL', leverage: 'Leverage' };
+  const CGEV = { 'trade.copy.create': 'Group Created', 'trade.copy.join': 'Follower Added', 'trade.copy.on': 'Follower Switched On', 'trade.copy.off': 'Follower Switched Off', 'trade.copy.remove': 'Follower Removed', 'trade.copy.pause': 'Group Paused', 'trade.copy.resume': 'Group Resumed', 'trade.copy.end': 'Group Ended', 'trade.staff.copy_end': 'Staff Ended Group', 'trade.staff.copy_off': 'Staff Switched Follower Off' };
+  const CGKIND = { eval: 'Evaluation', funded: 'Funded', comp: 'Competition', practice: 'Practice' };
+  const cgSt = (s) => b((CGST[s] || [s])[0], (CGST[s] || [])[1]);
+  const cgPct = (v) => (v == null ? '—' : (Math.round(v * 1000) / 10).toLocaleString('en-US') + '%');
+  const cgMs = (v) => (v == null ? '—' : num(v) + ' ms');
+  const CGNOTE = 'Only admins and the risk team can change Copy Trading groups. You can see everything here.';
+  const cgSlow = (x) => !!x && ((x.fs && x.fs.p95 > 800) || (x.pte && x.pte.p95 > 2000));
+  function cgLoad(id) { const c = S.cg && S.cg.id === id ? S.cg : (S.cg = { id, d: null, err: '' }); c.err = '';
+    F.api('/trade/copy/' + encodeURIComponent(id)).then((d) => { if (S.cg !== c) return; c.d = d; render(); }).catch((e) => { if (S.cg !== c) return; c.err = e.message; render(); }); }
+  function cgMore() { const c = S.cg; if (!c || !c.d || !c.d.next || c.busy) return; c.busy = true;
+    F.api('/trade/copy/' + encodeURIComponent(c.id) + '?before=' + c.d.next).then((d) => { c.busy = false; if (S.cg !== c) return; c.d.actions = c.d.actions.concat(d.actions); c.d.next = d.next; render(); }).catch((e) => { c.busy = false; toast(e.message); }); }
+  const cgName = (m) => (m.fs ? XL('Users', 'acct?id=' + encodeURIComponent(m.fs), esc(m.fs), 'lnk mono nw') : `<span class="mono nw">${esc(m.name)}</span>`);
+  function vCopy() {
+    const st = F.paged('copy.list', '/trade/copy', { q: S.cq.trim(), status: S.cst === 'all' ? '' : S.cst, engine: S.ceng === 'all' ? '' : S.ceng, per: 50, rev: S.crev }, render);
+    const M = st.meta || {}; const T = M.stats; const rows = st.rows || []; const E = (T && T.byEngine) || {}; const days = M.days || 30; const filtered = !!S.cq.trim() || S.cst !== 'all' || S.ceng !== 'all';
+    return `${ph('Copy Trading', `Traders copying trades between their own accounts. Skip rate, latency and failures cover the last ${days} days.`, '<button class="pill sm" data-act="cgReload">Refresh</button>')}
+      ${tiles([['Groups', T ? num(T.groups) : '—', T ? `${num(T.active)} active · ${num(T.paused)} paused` : ''], ['Skip Rate', T ? cgPct(T.skipRate) : '—', T ? `${num(T.skipped)} of ${num(T.tried)} copies skipped` : ''],
+        ['p95 Latency', T ? cgMs(T.p95) : '—', T ? `SkyX ${cgMs(E.fs && E.fs.p95)} · Trading Engine ${cgMs(E.pte && E.pte.p95)}` : '', cgSlow(E) ? 'warn' : ''], ['Failures', T ? num(T.failed) : '—', 'Copies that hit an error', T && T.failed ? 'bad' : '']])}
+      <div class="card m0"><div class="ch lgf tc-cgf"><input type="search" placeholder="Trader, Account or CG Code" value="${esc(S.cq)}" data-live="cq" data-key="cq" aria-label="Search copy groups">
+        ${seg('cst', [['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['ended', 'Ended']])}${seg('ceng', [['all', 'All Engines'], ['fs', 'SkyX'], ['pte', 'Trading Engine']])}</div>
+      ${st.err ? `<p class="note tc-err tc-cgerr" role="alert">${esc(st.err)}</p>` : ''}
+      ${table(['Group', 'Trader', 'Status', 'Engine', ['Followers', 'num'], ['Skip Rate', 'num'], ['p95 Latency', 'num'], ['Failures', 'num'], 'Created'], rows.map((g) => [`<button class="lnk mono" data-act="cgOpen" data-id="${g.id}">${g.code}</button>`, `${UL(g.name || g.email, g.userId)}<div class="hint tc-mail">${esc(g.email)}</div>`, cgSt(g.status), esc(CGENG[g.engine]), `<span class="mono">${g.followersOn === g.followers ? g.followers : `${g.followersOn} of ${g.followers} on`}</span>`, `<span class="mono">${cgPct(g.stats.skipRate)}</span>`, `<span class="mono">${cgMs(g.stats.p95)}</span>`, `<span class="mono ${g.stats.failed ? 'dn' : ''}">${g.stats.failed}</span>`, `<span class="hint nw">${esc(F.when(g.createdAt))}</span>`]), { empty: !st.rows ? (st.err ? 'Could not load the groups.' : 'Loading groups…') : filtered ? 'No copy groups match.' : 'No trader has set up Copy Trading yet.' })}${F.pager('copy.list')}</div>`; }
+  function cgDetail(x) { const d = x.detail || {}; return [d.side === 'buy' ? 'Buy' : d.side === 'sell' ? 'Sell' : '', d.type ? String(d.type).replace(/^./, (c) => c.toUpperCase()) : '', d.sz != null ? 'Size ' + d.sz : '', d.filled != null ? 'Filled ' + d.filled : '', d.px != null ? 'at ' + d.px : '', d.trigger != null ? 'Trigger ' + d.trigger : '', d.lev != null ? d.lev + 'x' : '', d.tp != null ? 'TP ' + d.tp : '', d.sl != null ? 'SL ' + d.sl : ''].filter(Boolean).join(' · '); }
+  function cgEvent(l) { const m = l.meta || {}; const out = [];
+    if (m.name) out.push(m.name); else if (m.acct) out.push('T' + m.acct);
+    if (m.leader) out.push('Leader ' + m.leader.name); if (m.followers) out.push('Followers ' + m.followers.map((f) => `${f.name} (${f.scale}x)`).join(', '));
+    if (m.scale) out.push(m.scale + 'x');
+    if (m.positions) out.push(m.positions === 'close' ? 'Close Copied Positions At Market' : 'Keep Copied Positions Open');
+    if (m.reason) out.push('Reason: ' + m.reason); if (m.told) out.push('Trader told: ' + m.told);
+    return out.join(' · '); }
+  function vCopyGroup() {
+    const c = S.cg; const back = '<button class="lnk bk2" data-act="cgBack">← Copy Trading</button>';
+    if (!c || !c.d) return `${back}<div class="card m0"><div class="empty">${c && c.err ? `<p role="alert">${esc(c.err)}</p><button class="pill sm" data-act="cgReload">Try Again</button>` : 'Loading group…'}</div></div>`;
+    const d = c.d; const g = d.group; const w = d.can.write; const live = g.status !== 'ended'; const T = d.stats;
+    // followers now; for an ended group, the ones in it when it ended
+    const followers = d.members.filter((m) => m.role === 'follower' && (!m.leftAt || (g.endedAt && m.leftAt >= g.endedAt)));
+    const acts = []; d.actions.forEach((a) => { const head = [`<span class="hint nw">${esc(F.when(a.at))}</span>`, `<b class="nw">${esc(CGACT[a.kind] || a.kind)}</b>${a.market ? ` <span class="nw">${esc(a.market)}</span>` : ''}<div class="hint">${esc(cgDetail(a))}</div>`];
+      if (!a.results.length) acts.push(head.concat(['<span class="hint">—</span>', b(a.state === 'done' ? 'No Followers' : 'In Progress', 'plain'), '', '—']));
+      else a.results.forEach((r, i) => acts.push((i ? ['', ''] : head).concat([`<span class="mono nw">${esc(r.name)}</span>`, b(esc(r.label), CGRES[r.status]), esc(r.reason || ''), `<span class="mono">${cgMs(r.latencyMs)}</span>`]))); });
+    return `${back}
+      ${ph(`Copy Group ${g.code}`, `${esc(d.owner.name || d.owner.email)}'s own accounts on ${esc(CGENG[g.engine])}.`, `<button class="pill sm" data-act="cgReload">Refresh</button>${live && w ? '<button class="pill dng sm" data-act="cgEnd">End Group</button>' : ''}`)}
+      ${c.err ? `<p class="note tc-err" role="alert">Could not refresh: ${esc(c.err)}</p>` : ''}
+      ${live && !w ? `<p class="hint tc-only">${CGNOTE}</p>` : ''}
+      <div class="card m0"><div class="ch"><h3>Group</h3>${cgSt(g.status)}</div><div class="cb">${kv([['Trader', `${UL(d.owner.name || d.owner.email, d.owner.id)}<div class="hint tc-mail">${esc(d.owner.email)}</div>`], ['Engine', esc(CGENG[g.engine])], ['Followers', `${followers.length} of ${g.maxFollowers} allowed`], ['Created', esc(F.when(g.createdAt))]]
+        .concat(g.status === 'paused' ? [['Paused Because', esc(g.pausedReason)]] : []).concat(g.status === 'ended' ? [['Ended', esc(F.when(g.endedAt))], ['Ended Because', esc(g.endedReason || '—')]] : []))}</div></div>
+      <div class="tc-mt">${tiles([['Skip Rate', cgPct(T.skipRate), `${num(T.skipped)} of ${num(T.tried)} copies, last ${d.days} days`], ['p95 Latency', cgMs(T.p95), `Target ${g.engine === 'pte' ? '2,000' : '800'} ms or less`, T.p95 > (g.engine === 'pte' ? 2000 : 800) ? 'warn' : ''], ['Failures', num(T.failed), `Last ${d.days} days`, T.failed ? 'bad' : ''], ['Followers Copying', live ? `${followers.filter((m) => m.on).length} of ${followers.length}` : '—', live ? (g.status === 'paused' ? 'Nothing copies while paused' : 'Switched on') : 'The group has ended']])}</div>
+      <div class="card m0">${`<div class="ch"><h3>Members</h3></div>`}${table(['Account', 'Role', 'Account Status', ['Scale', 'num'], 'Copying', 'Joined', 'Left', ''], d.members.map((m) => [`${cgName(m)}<div class="hint"><button class="lnk mono" data-act="acctOpen" data-id="${m.acct}" aria-label="Open trade account T${m.acct}">T${m.acct}</button> · ${esc(CGKIND[m.kind] || m.kind)}</div>`, m.role === 'leader' ? 'Leader' : 'Follower', acctB(m.accountStatus), `<span class="mono">${m.scale}x</span>`,
+          m.leftAt ? '<span class="hint">—</span>' : m.role === 'leader' ? '<span class="hint">Leads</span>' : m.on ? b('On', 'live') : `${b('Off', 'draft')}<div class="hint">${esc(m.offReason || '')}</div>`, `<span class="hint nw">${esc(F.when(m.joinedAt))}</span>`,
+          m.leftAt ? `<span class="hint nw">${esc(F.when(m.leftAt))}</span>${m.positions === 'close' ? `<div class="hint">${m.closeDone ? 'Copied positions closed' : 'Close of copied positions waiting'}</div>` : m.positions === 'keep' ? '<div class="hint">Positions kept open</div>' : ''}` : '<span class="hint">—</span>',
+          live && w && m.role === 'follower' && !m.leftAt && m.on ? `<button class="pill dng sm nw" data-act="cgOff" data-id="${m.acct}">Switch Off</button>` : '']), { cls: 'wrapc' })}</div>
+      <div class="card m0 tc-mt"><div class="ch"><h3>Actions</h3><span class="lab">Newest First</span></div>${table(['When', 'Leader Action', 'Follower', 'Result', 'Reason', ['Latency', 'num']], acts, { cls: 'wrapc tc-cga', empty: 'Nothing has been copied in this group yet.' })}${d.next ? '<div class="cb"><button class="pill sm" data-act="cgMore">Load Older</button></div>' : ''}</div>
+      <div class="card m0 tc-mt"><div class="ch"><h3>Consent Record</h3><span class="lab">The tick before copying starts</span></div>${table(['When', 'Trader', 'Event', 'Accounts', 'Terms Version'], (d.consents || []).map((x) => [`<span class="hint nw">${esc(F.when(x.at))}</span>`, x.userId ? UL(x.user, x.userId) : '—', `<span class="nw">${x.event === 'start' ? 'Started Copying' : 'Added a Follower'}</span>`, `<span class="mono">${esc(x.accounts.join(', '))}</span>`, x.terms ? esc(x.terms) : '<span class="hint nw">Not Recorded</span>']), { cls: 'wrapc tc-cga', empty: 'No record.' })}</div>
+      <div class="card m0 tc-mt"><div class="ch"><h3>Audit Log</h3></div>${table(['When', 'Event', 'By', 'Details'], d.audit.map((l) => [`<span class="hint nw">${esc(F.when(l.at))}</span>`, `<span class="nw">${esc(CGEV[l.action] || l.action)}</span>`, `<span class="nw">${esc(l.by ? l.by + (l.role && l.role !== 'trader' ? ' (' + l.role + ')' : '') : 'System')}</span>`, esc(cgEvent(l))]), { cls: 'wrapc tc-cga', empty: 'No entries.' })}</div>`; }
+  function cgStaff(id, path, body, done) { return F.api('/trade/copy/' + encodeURIComponent(id) + path, Object.assign({ confirm: true }, body)).then((r) => { toast(r.changed ? done : 'Nothing changed'); S.crev++; cgLoad(id); }); }
+  function cgEnd() { const c = S.cg; if (!c || !c.d) return; const g = c.d.group;
+    ask({ title: `End Group ${g.code}`, change: ['Status', CGST[g.status][0], 'Ended'], intro: 'Copying stops for good and copied resting orders on the followers are cancelled. The trader can set up a new group afterwards. They are told "Stopped by FundedSky Support. Contact Support for details."; your reason stays in the audit log.', ok: 'End Group', dng: true,
+      fields: [{ k: 'pos', label: 'Copied Positions', type: 'select', value: 'keep', options: [['keep', 'Keep Copied Positions Open'], ['close', 'Close Copied Positions At Market']], hint: 'Closing applies to positions opened by copying, on every follower.' }] })
+      .then((v) => { if (!v) return; return cgStaff(g.id, '/end', { positions: v.pos, reason: v.reason }, `${g.code} ended`); }).catch((e) => { toast(e.message); cgLoad(g.id); }); }
+  function cgOff(acct) { const c = S.cg; if (!c || !c.d) return; const g = c.d.group; const m = c.d.members.find((x) => x.acct === acct && !x.leftAt); if (!m) return;
+    ask({ title: `Switch Follower Off: ${m.name}`, change: ['Copying', 'On', 'Off'], intro: 'This account stops copying. Its positions and TP/SL stay. The trader is shown "Switched off by FundedSky Support. Contact Support for details." and can switch it back on; your reason stays in the audit log.', ok: 'Switch Follower Off', dng: true })
+      .then((v) => { if (!v) return; return cgStaff(g.id, '/off', { acct, reason: v.reason }, `${m.name} switched off`); }).catch((e) => { toast(e.message); cgLoad(g.id); }); }
   const APP = { title: 'Trading Platforms', searchPh: 'Find a Market',
     search: (q) => (C ? C.markets.filter((m) => (m.label + ' ' + m.name).toLowerCase().includes(q.toLowerCase())).slice(0, 7).map((m) => [m.label + ' · ' + (m.name || m.id), STN[m.status], 'findM', m.label]) : []),
     stats: () => { const n = counts(); const all = C && C.halt && C.halt.all; return [['Trading', !C ? '—' : all ? 'Halted' : 'On', all ? 'warnt' : ''], ['Halted Markets', C ? n.h : '—', n.h ? 'warnt' : ''], ['Stale Prices', C && C.feed.on ? n.stale : '—', n.stale ? 'warnt' : ''], ['Waiting to Be Funded', HAND.length]]; },
     areas: [{ h: 'SkyX' }, { id: 'ov', n: 'Overview', b: () => (C && C.halt && C.halt.all ? '!' : null), bad: true, tabs: [['overview', 'Overview']] }, { id: 'mk', n: 'Markets', b: () => (C ? counts().h + counts().co || null : null), tabs: [['markets', 'Markets'], ['feed', 'Feed Health', () => (C ? counts().stale || null : null), 1]] },
-      { id: 'fee', n: 'Trading Fees', tabs: [['fees', 'Trading Fees']] }, { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
+      { id: 'fee', n: 'Trading Fees', tabs: [['fees', 'Trading Fees']] }, { id: 'copy', n: 'Copy Trading', tabs: [['copy', 'Copy Trading']], also: ['copygroup'] }, { id: 'acc', n: 'Accounts', tabs: [['accounts', 'Account Lookup']] }, { id: 'fund', n: 'Funded Handoff', b: () => HAND.length || null, tabs: [['handoff', 'Ready to Fund', () => HAND.length || null], ['contracts', 'Agreements']] },
       { h: 'Earlier' }, { id: 'old', n: 'Futures Platforms', tabs: [['legacy', 'Read Only']] }],
-    views: { overview: vOverview, markets: vMarkets, feed: vFeed, fees: vFees, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
-    route: (hv, P) => { if (hv === 'accounts' && P.q) S.aq = P.q; if (hv === 'markets' && P.m) S.mq = P.m; if (hv === 'trade') tradeLink(P); },
+    views: { overview: vOverview, markets: vMarkets, feed: vFeed, fees: vFees, copy: vCopy, copygroup: vCopyGroup, accounts: vAccounts, handoff: vHandoff, contracts: vContracts, legacy: vLegacy },
+    route: (hv, P) => { if (hv === 'accounts' && P.q) S.aq = P.q; if (hv === 'markets' && P.m) S.mq = P.m; if (hv === 'trade') tradeLink(P); if (hv === 'copygroup') { if (/^\d+$/.test(P.id || '')) cgLoad(+P.id); else S.view = 'copy'; } },
     tick: () => { if (!['overview', 'markets', 'feed'].includes(S.view) || S.drawer || document.querySelector('.fsask') || Date.now() - CAT < 5500) return; const ae = document.activeElement; if (ae && root.contains(ae) && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return; loadC(); },
     click: (a, el, id, k) => { switch (a) {
       case 'findM': F.markFrom(S.view); S.view = 'markets'; F.mark('markets', true); S.mq = id; S.mf = 'all'; S.gq = ''; return 1;
@@ -364,6 +433,12 @@ function startBoard(root) {
       case 'resumeAll': ask({ title: 'Resume Trading', change: ['Trading', 'Halted', 'On'], intro: 'Markets go back to their own status: open, close only or halted as set on Markets.', ok: 'Resume Trading' }).then((v) => { if (!v) return;
         return F.api('/trade/resume-all', { reason: v.reason, confirm: true }).then((r) => { toast(r.changed ? 'Trading resumed' : 'Trading was already on'); CAT = 0; loadC(); }); }).catch((e) => toast(e.message)); return 0;
       case 'acctOpen': openAcct(+id); return 1;
+      case 'cgOpen': F.markFrom(S.view); S.view = 'copygroup'; F.mark('copygroup?id=' + id, true); cgLoad(+id); { const mn = root.querySelector('.main'); if (mn) mn.scrollTop = 0; } return 1;
+      case 'cgBack': S.view = 'copy'; F.mark('copy', true); return 1;
+      case 'cgReload': S.crev++; if (S.view === 'copygroup' && S.cg) cgLoad(S.cg.id); return 1;
+      case 'cgMore': cgMore(); return 0;
+      case 'cgEnd': cgEnd(); return 0;
+      case 'cgOff': cgOff(+id); return 0;
       // Pause, Unpause, Close: through the engine on the server; confirmed with a reason
       case 'acctAct': { const d = S.acct && S.acct.d; if (!d) return 0; const a = d.acct; const nm = { pause: 'Pause', unpause: 'Unpause', close: 'Close' }[k];
         ask({ title: `${nm} T${a.id}`, change: ['Status', a.status.replace(/^./, (c) => c.toUpperCase()), k === 'pause' ? 'Paused' : k === 'unpause' ? 'Active' : 'Closed'], intro: { pause: 'The trader can only close positions and cancel orders until the account is unpaused.', unpause: 'The trader can trade normally again.', close: 'Every order is cancelled and every position closed at the mark price. The account cannot trade again.' }[k], ok: nm + (k === 'close' ? ' Account' : ''), dng: k === 'close' }).then((v) => { if (!v) return;
@@ -380,13 +455,13 @@ function startBoard(root) {
     drawer: (d) => (d && d.t === 'acct' ? acctDrawer() : null) };
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
-  const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);
+  const areaOf = (v) => AREAS.find((x) => x.tabs && (x.tabs.some((t) => t[0] === v) || (x.also || []).includes(v))) || AREAS.find((x) => x.tabs);
   const lastTab = {};
   if (!S.view) S.view = AREAS.find((x) => x.tabs).tabs[0][0];
   const badgeOf = (f) => { const c = f && f(); return c == null || c === 0 ? null : c; };
   const navHtml = () => { const c = areaOf(S.view); return AREAS.map((x) => { if (x.h) return `<h6>${x.h}</h6>`; const n = badgeOf(x.b); return `<button class="ni ${c === x ? 'on' : ''}" data-act="area" data-k="${x.id}">${x.n}${n != null ? `<i class="${x.bad ? 'bad' : ''}">${n}</i>` : ''}</button>`; }).join(''); };
   const mnavHtml = () => { const c = areaOf(S.view); let o = ''; let open = false; AREAS.forEach((x) => { if (x.h) { if (open) o += '</optgroup>'; o += `<optgroup label="${x.h}">`; open = true; } else { const n = badgeOf(x.b); o += `<option value="a:${x.id}" ${c === x ? 'selected' : ''}>${x.n}${n != null ? ' (' + n + ')' : ''}</option>`; } }); return o + (open ? '</optgroup>' : ''); };
-  const subtabs = () => { const x = areaOf(S.view); lastTab[x.id] = S.view; if (x.tabs.length < 2) return ''; return `<div class="subt" role="tablist" aria-label="${x.n}">${x.tabs.map((t) => { const n = badgeOf(t[2]); return `<button role="tab" aria-selected="${S.view === t[0]}" class="${S.view === t[0] ? 'on' : ''}" data-act="go" data-v="${t[0]}">${t[1]}${n != null ? `<i class="${t[3] ? 'bad' : ''}">${n}</i>` : ''}</button>`; }).join('')}</div>`; };
+  const subtabs = () => { const x = areaOf(S.view); if (x.tabs.some((t) => t[0] === S.view)) lastTab[x.id] = S.view; if (x.tabs.length < 2) return ''; return `<div class="subt" role="tablist" aria-label="${x.n}">${x.tabs.map((t) => { const n = badgeOf(t[2]); return `<button role="tab" aria-selected="${S.view === t[0]}" class="${S.view === t[0] ? 'on' : ''}" data-act="go" data-v="${t[0]}">${t[1]}${n != null ? `<i class="${t[3] ? 'bad' : ''}">${n}</i>` : ''}</button>`; }).join('')}</div>`; };
   function drawer() { if (!S.drawer) return ''; const d = APP.drawer(S.drawer); if (!d) return '';
     return `<div class="drw-bg" data-act="closeDrw"></div><div class="drw ${d.wide ? 'wide' : ''}" role="dialog" aria-label="${esc(d.title)}"><div class="drw-h"><h3>${esc(d.title)}</h3><button class="ic" data-act="closeDrw" style="margin-left:auto" aria-label="Close">✕</button></div><div class="drw-b fg">${d.body}</div>${d.foot ? `<div class="drw-f">${d.foot}</div>` : ''}</div>`; }
   function toast(x) { S.toast = x; render(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; render(); }, 2700); }
