@@ -7,7 +7,7 @@ import { usd } from '../core/format.js';
 import { sizeBadge } from '../core/sizeart.js';
 import { hasRisk, openRiskSettings } from './risk.js';
 import { copyPill } from '../copy/pills.js';
-import { groupFor, onCount, noOf } from '../copy/state.js';
+import { groupFor, onCount, noOf, copyShown } from '../copy/state.js';
 import { PHONE_BADGE_KEEPS_DAILY_LEFT } from '../copy/text.js';
 import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText, acctNo, balanceText } from './parts.js';
 
@@ -132,7 +132,7 @@ function mountList(el, ctx, opts) {
       }
     }
     const entry = el.querySelector('[data-copy]');
-    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } }
+    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } entry.hidden = !copyShown(ctx); }
   }
 
   function pick(id) {
@@ -213,7 +213,7 @@ function mountDrop(el, ctx, opts) {
       left.hidden = !html;
     }
     const entry = el.querySelector('[data-copy]');
-    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } }
+    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } entry.hidden = !copyShown(ctx); }
   }
   const offs = [
     on(el, 'click', '[data-acc]', (e, b) => { opts.close(); ctx.store.set({ accountId: b.dataset.acc }); }),

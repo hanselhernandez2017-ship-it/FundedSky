@@ -67,13 +67,15 @@ export function paintCopyTicket(root, ctx, order) {
   let warn = '';
   if (c && c.role === 'leader') {
     const g = groupFor(ctx, a);
-    if (c.status === 'paused') strip = '<div class="cp-strip wa">' + ICON.pause + '<span>Copying paused. This order stays on this account.</span><button type="button" data-cpact="open">Open Copy Trading</button></div>';
+    /* the launch switch is off for this trader: the group is winding down (closes still copy, new positions don't) */
+    if ((ctx.store.get().copy || {}).enabled === false && c.status !== 'paused') strip = '<div class="cp-strip wa">' + ICON.pause + '<span>Copying limited: only closes are copied for now.</span><button type="button" data-cpact="open">Open Copy Trading</button></div>';
+    else if (c.status === 'paused') strip = '<div class="cp-strip wa">' + ICON.pause + '<span>Copying paused. This order stays on this account.</span><button type="button" data-cpact="open">Open Copy Trading</button></div>';
     else if (g) strip = '<div class="cp-strip">' + ICON.copy + '<span>Orders are copied to <b>' + accountsWord(onCount(g)) + '</b></span><button type="button" data-cpact="open">Edit</button></div>';
   } else if (c && c.on && c.status === 'active') {
     const id = 'T' + c.leaderId;
     const L = ctx.account(id);
     const no = L ? acctNo(L) : 'the leader';
-    strip = '<div class="cp-note">' + ICON.copy + '<div><b>Follows ' + esc(no) + '</b><p>Orders from ' + esc(L ? nameText(L) + ' (' + no + ')' : 'the leader') + ' are copied here at ' + fmtScale(c.scale) + ', by account size. This account keeps its own rules. You can still trade here; your own orders stay on this account and aren\u2019t copied back.</p>'
+    strip = '<div class="cp-note">' + ICON.copy + '<div><b>Follows ' + esc(no) + '</b><p>' + ((ctx.store.get().copy || {}).enabled === false ? 'For now only closes, cancels and TP / SL from ' + esc(L ? nameText(L) + ' (' + no + ')' : 'the leader') + ' are copied here, at ' + fmtScale(c.scale) + '. New positions aren\u2019t.' : 'Orders from ' + esc(L ? nameText(L) + ' (' + no + ')' : 'the leader') + ' are copied here at ' + fmtScale(c.scale) + ', by account size.') + ' This account keeps its own rules. You can still trade here; your own orders stay on this account and aren\u2019t copied back.</p>'
       + '<button type="button" data-cpact="unfollow">Stop Following</button></div></div>';
     warn = warning('Follows ' + esc(no) + '. This order stays on this account and can differ from the leader.');
     const lp = positionsOf(ctx, id, () => paintCopyTicket(root, ctx, order)).find((p) => p.market === order.market);

@@ -1,5 +1,5 @@
 /* Copy Trading state for the whole app:
-     store.copy      { groups, available, maxFollowers, error } (GET /api/trade/copy), read when an account's `copy` field changes
+     store.copy      { enabled, groups, available, maxFollowers, error } (GET /api/trade/copy; enabled: the launch switch allows this trader), read when an account's `copy` field changes
      store.copyRev   bumps when the copied actions of a group (activity below) change
    It also says what happened: paused, a follower stopped copying, and the results of each copied order (from the server's `copy`
    event, or by looking them up after an order this tab sent on the leader). */
@@ -18,6 +18,9 @@ let loading = null;
 let loadedOnce = false;
 
 export const hasCopy = (ctx) => !!ctx.engine.copyList;
+/* Copy Trading shows in SkyX (the account list's entry): the server's launch switch allows this trader (enabled), or they still have
+   a live group to wind down. Hidden until the first read answers (a failed first read too: the switch defaults to off). */
+export const copyShown = (ctx) => { const c = ctx.store.get().copy; return !!c && (c.enabled === true || (c.groups || []).length > 0); };
 export const actionsOf = (group) => acts.get(group) || null;
 
 /* a call that never throws: a lost connection reads like a refusal */
@@ -53,7 +56,7 @@ export function loadCopy(ctx, silent = false) {
     loadedOnce = true;
     const ended = r.ended || [];
     const changedEnded = ended.map((g) => g.id).join() !== ((prev && prev.ended) || []).map((g) => g.id).join();
-    ctx.store.set({ copy: { groups: r.groups, ended, available: r.available, locked: r.locked || [], maxFollowers: r.maxFollowers, error: '' } });
+    ctx.store.set({ copy: { enabled: r.enabled !== false, groups: r.groups, ended, available: r.available, locked: r.locked || [], maxFollowers: r.maxFollowers, error: '' } });
     /* Order History keeps the Copy column of groups that stopped */
     if (changedEnded) ctx.store.set({ copyRev: (ctx.store.get().copyRev || 0) + 1 });
     for (const g of r.groups) if (!seen.has(g.id)) loadActivity(ctx, g.id);

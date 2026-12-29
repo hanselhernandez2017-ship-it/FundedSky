@@ -71,6 +71,7 @@ first, then the board's notes, and check every role.
 - **Where:** Trading Platforms › Copy Trading (`#copy`, one group `#copygroup?id=`), and the **Copy Group** card on the account view. Routes: `server/trade/copyadmin.js` (`/api/admin/trade/copy...`).
 - **Who:** admin and risk end a group or switch a follower off (reason, audited `trade.staff.copy_*`); finance reads. Support reads the account card only (the board stays closed to Support).
 - **Reasons:** the trader sees a fixed sentence; the staff reason is only in the audit row. Result labels come from `labelOf`.
+- **Launch switch:** Copy Trading Switch card at the top of the tab (kv `trade.copy` {mode: off | staff | all}, no row = off; `server/trade/copyswitch.js`, `GET/POST /api/admin/trade/copy-switch`). Readers of the board see the mode; only admins change it (confirm drawer + reason, audit `trade.copy.mode`). Off for a trader: SkyX shows no Copy Trading (GET `/api/trade/copy` `enabled:false`), start/add/switch-on/resume answer 403 `copy_off`; a group they still have stays listed so they can pause, switch off, remove or stop, and the fan-out copies only closes, cancels, TP/SL and price moves (opening orders: `copy_off`, "Copying Unavailable").
 
 ## How to check
 - **Sign in as:** the admin session and the support session for role differences.

@@ -55,7 +55,9 @@ async function stats(acctRows) {
   return {
     platforms: plat, phases: phk, openedToday: openedToday.n, markets,
     breaches: { rules3: brRule3, rules30: brRule30, countries30: brCountry, hours30: hours },
-    funded: { n: rows.length, start: rows.reduce((s, a) => s + a.size, 0), profitAtSplit: owedTotal, top: topTraders, topShare: owedTotal ? Math.round(topTraders.reduce((s, x) => s + x.owed, 0) / owedTotal * 100) : 0 },
+    // leftOut: funded accounts whose rules could not be worked out (admin.js rulesRow): counted in n and start, but not in the
+    // profit at split or the withdrawable total (no split or payout figures), so the board says how many are left out
+    funded: { n: rows.length, start: rows.reduce((s, a) => s + a.size, 0), profitAtSplit: owedTotal, leftOut: rows.filter((a) => a.rulesError).map((a) => a.id), top: topTraders, topShare: owedTotal ? Math.round(topTraders.reduce((s, x) => s + x.owed, 0) / owedTotal * 100) : 0 },
     liability: { withdrawable, owed: owedReq, total: withdrawable + owedReq },
     money: { rev30: money30.rev30, pay30: money30.pay30, weeks: weeks.map((w) => [w.rev, w.pay]), window: 'The last 30 days in New York time, today included' },
     plans

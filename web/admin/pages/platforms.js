@@ -344,6 +344,34 @@ function startBoard(root) {
   const cgMs = (v) => (v == null ? '—' : num(v) + ' ms');
   const CGNOTE = 'Only admins and the risk team can change Copy Trading groups. You can see everything here.';
   CGACT.stop = 'Stop Copying';
+  // Copy Trading launch switch (server/trade/copyswitch.js, GET/POST /api/admin/trade/copy-switch): who may use Copy Trading in SkyX.
+  // Every reader of this board sees the mode; only admins change it, in a confirm drawer with a reason (audit trade.copy.mode).
+  const CSN = { off: 'Off', staff: 'Staff Only', all: 'Everyone' };
+  const CSB = { off: 'plain', staff: 'draft', all: 'live' };
+  const CSSAYS = { off: 'Copy Trading is hidden in SkyX and nobody can start copying.', staff: 'Only staff logins (admin, support, risk and finance) see Copy Trading in SkyX and can start copying, so you can try it with your own accounts. Traders don\'t see it.', all: 'Every trader sees Copy Trading in SkyX and can start copying.' };
+  const CSKEEP = 'Groups that already exist are never stranded: they keep their state, the leader\'s closes, cancels and TP / SL changes are still copied, and their owners can still pause, remove followers or stop copying. New positions are not copied for a trader the switch leaves out (Copying Unavailable).';
+  const CS = { d: null, err: '', busy: false, asked: false };
+  function csLoad() { CS.asked = true; F.api('/trade/copy-switch').then((d) => { CS.d = d; CS.err = ''; }).catch((e) => { CS.err = e.message; }).finally(() => render()); }
+  function csCard() {
+    if (!CS.asked) csLoad();
+    const d = CS.d; const admin = F.BO.me.role === 'admin'; const off = !admin || !d || CS.busy;
+    const segH = `<div class="seg tc-v2seg" role="group" aria-label="Who Can Use Copy Trading">${Object.keys(CSN).map((m) => `<button type="button" class="${d && d.mode === m ? 'on' : ''}" aria-pressed="${!!d && d.mode === m}" data-act="csMode" data-k="${m}" ${off ? 'disabled' : ''}>${CSN[m]}</button>`).join('')}</div>`;
+    const now = d ? `<span class="b ${CSB[d.mode]} tc-csnow">Now: ${CSN[d.mode]}</span>` : '';
+    if (!d) return card('Copy Trading Switch', '', `<div class="cb fg">${CS.err ? `<p class="note tc-err" role="alert">${esc(CS.err)}</p><button class="pill sm" data-act="csReload">Try Again</button>` : '<div class="empty">Loading…</div>'}</div>`, '', 'tc-v2 tc-cs');
+    const by = d.by ? F.user(d.by) : null;
+    const who = d.at ? `Last changed by ${esc(by ? F.full(by) : 'user #' + d.by)} · ${esc(F.when(d.at))}` : 'Not changed yet: Copy Trading starts switched off.';
+    const groups = `${num(d.live)} live ${d.live === 1 ? 'group' : 'groups'} now${d.live ? ` (${num(d.active)} copying)` : ''}.`;
+    return card('Copy Trading Switch', '', `<div class="cb fg">${segH}<p class="tc-cssays"><b>${esc(CSN[d.mode])}:</b> ${esc(CSSAYS[d.mode])}</p><p class="hint">${who}</p><p class="hint">${esc(CSKEEP)} ${groups}</p>${admin ? '' : '<p class="hint">Only admins can switch Copy Trading on or off.</p>'}</div>`, now, 'tc-v2 tc-cs');
+  }
+  function csSave(mode) {
+    const d = CS.d; if (!d || mode === d.mode || !CSN[mode]) return;
+    const live = d.live ? ` ${num(d.live)} live ${d.live === 1 ? 'group keeps' : 'groups keep'} their state.` : '';
+    const intro = CSSAYS[mode] + (mode === 'all' ? '' : ' ' + CSKEEP + live);
+    ask({ title: mode === 'all' ? 'Turn On Copy Trading for Everyone' : mode === 'staff' ? 'Show Copy Trading to Staff Only' : 'Turn Off Copy Trading', change: ['Copy Trading', CSN[d.mode], CSN[mode]], intro,
+      warn: mode === 'all' ? ['Every trader can start copying.', 'Turn this on only once the Copy Trading Terms are approved.'] : null, ok: mode === 'all' ? 'Turn On for Everyone' : mode === 'staff' ? 'Show to Staff Only' : 'Turn Off', dng: mode === 'off' }).then((v) => { if (!v) return;
+      CS.busy = true; render();
+      return F.api('/trade/copy-switch', { mode, reason: v.reason, confirm: true }).then((r) => { CS.d = r; CS.busy = false; toast(r.changed ? `Copy Trading: ${CSN[r.mode]}` : 'Nothing changed'); }).catch((e) => { CS.busy = false; render(); throw e; }); }).catch((e) => toast(e.message));
+  }
   const cgSlow = (x) => !!x && ((x.fs && x.fs.p95 > 800) || (x.pte && x.pte.p95 > 2000));
   function cgLoad(id) { const c = S.cg && S.cg.id === id ? S.cg : (S.cg = { id, d: null, err: '' }); c.err = '';
     F.api('/trade/copy/' + encodeURIComponent(id)).then((d) => { if (S.cg !== c) return; c.d = d; render(); }).catch((e) => { if (S.cg !== c) return; c.err = e.message; render(); }); }
@@ -354,7 +382,7 @@ function startBoard(root) {
     const st = F.paged('copy.list', '/trade/copy', { q: S.cq.trim(), status: S.cst === 'all' ? '' : S.cst, engine: S.ceng === 'all' ? '' : S.ceng, per: 50, rev: S.crev }, render);
     const M = st.meta || {}; const T = M.stats; const rows = st.rows || []; const E = (T && T.byEngine) || {}; const days = M.days || 30; const filtered = !!S.cq.trim() || S.cst !== 'all' || S.ceng !== 'all';
     return `${ph('Copy Trading', `Traders copying trades between their own accounts. Skip rate, latency and failures cover the last ${days} days.`, '<button class="pill sm" data-act="cgReload">Refresh</button>')}
-      ${tiles([['Groups', T ? num(T.groups) : '—', T ? `${num(T.active)} active · ${num(T.paused)} paused` : ''], ['Skip Rate', T ? cgPct(T.skipRate) : '—', T ? `${num(T.skipped)} of ${num(T.tried)} copies skipped` : ''],
+      ${csCard()}${tiles([['Groups', T ? num(T.groups) : '—', T ? `${num(T.active)} active · ${num(T.paused)} paused` : ''], ['Skip Rate', T ? cgPct(T.skipRate) : '—', T ? `${num(T.skipped)} of ${num(T.tried)} copies skipped` : ''],
         ['p95 Latency', T ? cgMs(T.p95) : '—', T ? `SkyX ${cgMs(E.fs && E.fs.p95)} · Trading Engine ${cgMs(E.pte && E.pte.p95)}` : '', cgSlow(E) ? 'warn' : ''], ['Failures', T ? num(T.failed) : '—', 'Copies that hit an error', T && T.failed ? 'bad' : '']])}
       <div class="card m0"><div class="ch lgf tc-cgf"><input type="search" placeholder="Trader, Account or CG Code" value="${esc(S.cq)}" data-live="cq" data-key="cq" aria-label="Search copy groups">
         ${seg('cst', [['all', 'All'], ['active', 'Active'], ['paused', 'Paused'], ['ended', 'Ended']])}${seg('ceng', [['all', 'All Engines'], ['fs', 'SkyX'], ['pte', 'Trading Engine']])}</div>
@@ -442,7 +470,9 @@ function startBoard(root) {
       case 'acctOpen': openAcct(+id); return 1;
       case 'cgOpen': F.markFrom(S.view); S.view = 'copygroup'; F.mark('copygroup?id=' + id, true); cgLoad(+id); { const mn = root.querySelector('.main'); if (mn) mn.scrollTop = 0; } return 1;
       case 'cgBack': S.view = 'copy'; F.mark('copy', true); return 1;
-      case 'cgReload': S.crev++; if (S.view === 'copygroup' && S.cg) cgLoad(S.cg.id); return 1;
+      case 'csMode': csSave(k); return 0;
+      case 'csReload': csLoad(); return 0;
+      case 'cgReload': S.crev++; if (S.view === 'copy') csLoad(); if (S.view === 'copygroup' && S.cg) cgLoad(S.cg.id); return 1;
       case 'cgMore': cgMore(); return 0;
       case 'cgEnd': cgEnd(); return 0;
       case 'cgOff': cgOff(+id); return 0;

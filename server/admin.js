@@ -278,17 +278,30 @@ async function acctRows(cat, rows) {
   const ordBy = await passedOrds(rows); await require('./trade/bridge').preload(rows);
   const roots = [...new Set(rows.map((a) => rootOf(cat, a)).filter(Boolean))]; const kin = {};
   if (roots.length) (await db.all("SELECT id, kind, stage, steps FROM accounts WHERE id = ANY($1::text[]) OR steps->>'root' = ANY($1::text[])", [roots])).forEach((x) => { const rt = roots.includes(x.id) && !(x.steps || {}).root ? x.id : (x.steps || {}).root; if (!rt) return; const o = kin[rt] = kin[rt] || {}; if (x.kind === 'funded') o.fd = x.id; else if (Number(x.stage) === 2) o.p2 = x.id; else o.p1 = x.id; });
-  // an account whose rules can't be worked out (a plan size the catalogue doesn't list, e.g. classic 30000) is left out of the list with
-  // a log line (at most once an hour per account), so one bad row never fails a whole board
+  // an account whose rules can't be worked out (a plan size the catalogue doesn't list, e.g. classic 30000) comes back as a basic row
+  // (rulesRow: rulesError true, every rule figure null) with a log line (at most once an hour per account), so one bad row never fails
+  // a whole board and the account is never hidden from a list or a total
   const out = [];
   for (const a of rows) {
     try { out.push(acctRow(cat, a, openBy, cbBy, ordBy, kin)); } catch (e) {
-      const at = BAD_ROW.get(a.id) || 0; if (Date.now() - at > 3600e3) { BAD_ROW.set(a.id, Date.now()); console.error(`[admin] account ${a.id} left out of the list: its rules could not be worked out (plan ${a.plan}, size ${a.size}): ${e && e.message}`); }
+      const at = BAD_ROW.get(a.id) || 0; if (Date.now() - at > 3600e3) { BAD_ROW.set(a.id, Date.now()); console.error(`[admin] account ${a.id}: its rules could not be worked out (plan ${a.plan}, size ${a.size}), shown without them: ${e && e.message}`); }
+      out.push(rulesRow(cat, a));
     }
   }
   return out;
 }
 const BAD_ROW = new Map();
+// The basic row of an account whose rules can't be worked out: who, what, where it stands and its balances, as stored; the rule
+// figures (maxLoss, dll, target, minDays, split, payout figures) null, nothing available to pay. Boards show "Rules Unavailable".
+function rulesRow(cat, a) {
+  let planName = a.plan; try { planName = catalogMod.displayName(a.plan, { cat }); } catch (e) { planName = a.plan; }
+  const n = (v) => (v == null ? null : Number(v));
+  return { id: a.id, comp: a.comp || null, parent: a.parent_id || null, user: a.user_id, tid: a.tid, name: `${a.first} ${a.last}`, email: a.email, plan: a.plan, size: a.size, platform: a.platform, planName,
+    kind: a.kind, phase: a.phase, start: n(a.start_bal), bal: n(a.balance), floor: n(a.floor), peak: n(a.peak_eod), today: a.today_date === tradeDate() ? Number(a.today_pnl) : 0, halted: a.halted_today, days: a.days_traded,
+    best: n(a.best_day), payouts: a.payout_count, paid: n(a.paid_total), resets: a.reset_count, freeResets: a.free_resets, addons: a.addons, breach: a.breach_reason, created: a.created_at,
+    passed: a.passed_at, funded: a.funded_at, breached: a.breached_at, closed: a.closed_at, rulesError: true, maxLoss: null, minDays: null, dll: null, newsWin: null, target: null, split: null,
+    avail: 0, ready: false, winDays: a.cycle_win_days, stop: null, cycle: null, sim: a.sim, steps: a.steps || {}, demo: /@demo\.fundedsky\.test$/.test(a.email || '') };
+}
 function router(h) {
   const r = express.Router();
   // Run one of this router's own routes for a stored approval, as the approving staff member
@@ -525,6 +538,9 @@ function router(h) {
     // Opening an account is a look at its owner's data: the same user.view entry as the profile (one per person and trader every 30 minutes)
     if (!(await db.one("SELECT 1 FROM audit WHERE actor_id=$1 AND action='user.view' AND target=$2 AND created_at > now() - interval '30 minutes' LIMIT 1", [req.user.id, String(a.user_id)]))) await core.audit(req.user.id, 'user.view', String(a.user_id), {});
     const cat = await core.catalog(); const today = tradeDate();
+    // an account whose rules can't be worked out (a plan size the catalogue doesn't list): a plain answer instead of a server error;
+    // the lists still show it (rulesRow)
+    try { R.rulesFor(cat, a); } catch (e) { bad(`The rules of ${a.id} can't be worked out (plan ${a.plan}, size ${Number(a.size).toLocaleString('en-US')} isn't in the catalogue), so its full view can't open. Its balance and status show in the lists. Ask engineering to fix the plan size.`, 409); }
     const [pays, orders, parent, days, trs, nToday, oldDays, oldTr, told, comps, platLive] = await Promise.all([
       db.all('SELECT * FROM payouts WHERE account_id=$1 ORDER BY requested_at DESC', [id]),
       db.all('SELECT * FROM orders WHERE user_id=$1 AND status<>$2 ORDER BY created_at DESC', [a.user_id, 'canceled']),

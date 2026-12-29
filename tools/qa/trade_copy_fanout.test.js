@@ -85,7 +85,10 @@ class FakeFeed extends EventEmitter {
 const ladder = (px, step, sz, n, dir) => Array.from({ length: n }, (_, i) => [+(px + dir * i * step).toFixed(6), sz]);
 const CFG = { startBalance: 10000, takerBps: 5, makerBps: 2, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000, execDelayMs: 0 };
 const RULES = (start) => ({ v: 1, mode: 'perps', kind: 'eval', start, target: start * 0.08, dll: start * 0.05, maxLoss: start * 0.1, ddType: 'static', dllMode: 'breach', lev: Object.assign({}, R.PERPS_LEV), top10: R.PERPS_TOP10.slice(), oiPct: 1, lines: { max: start * 0.9, target: start * 1.08 } });
-let db, CG, E, F, fan; const USERS = []; const NOTES = []; const AUD = []; const TOASTS = []; const LOGS = [];
+let db, CG, E, F, fan; const USERS = [];
+// the Copy Trading launch switch (server/trade/copyswitch.js, kv trade.copy): on for these tests ('all'), put back as it was at the end
+const SW = require('../../server/trade/copyswitch'); let SW_WAS;
+async function setSwitch(mode) { await db.q("INSERT INTO kv(k,v) VALUES('trade.copy',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify({ mode })]); SW.clear(); } const NOTES = []; const AUD = []; const TOASTS = []; const LOGS = [];
 const MINE = async () => (await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1::bigint[])', [USERS])).map((r) => r.id);
 function prices() {
   F.set('BTC-PERP', { mid: 100, mark: 100, oracle: 100, oi: 1e6, halted: false, haltWhy: '' }); F.setBook('BTC-PERP', ladder(99.9, 0.1, 50, 30, -1), ladder(100.1, 0.1, 50, 30, 1));
@@ -130,6 +133,7 @@ test.before(async () => {
   db = require('../../server/db');
   await require('../../server/migrate').copySchema();
   CG = require('../../server/trade/copygroups');
+  SW_WAS = await db.one("SELECT v FROM kv WHERE k='trade.copy'"); await setSwitch('all');
   const ENG = require('../../server/trade/engine');
   F = new FakeFeed(); F.add('BTC-PERP', { szDec: 3 }); F.add('ETH-PERP', { szDec: 2, hlMaxLev: 10, maxLev: 10 }); prices();
   E = ENG.create({ db, feed: F, cfg: CFG, scope: MINE, audit: async () => {} });
@@ -142,6 +146,8 @@ test.before(async () => {
 });
 test.after(async () => {
   if (DB_OK) {
+    if (SW_WAS) await db.q("UPDATE kv SET v=$1 WHERE k='trade.copy'", [JSON.stringify(SW_WAS.v)]).catch(() => {}); else await db.q("DELETE FROM kv WHERE k='trade.copy'").catch(() => {});
+    SW.clear();
     const G = await db.all('SELECT id FROM copy_groups WHERE user_id = ANY($1)', [USERS]);
     const A = await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1)', [USERS]);
     await db.q('DELETE FROM audit WHERE target = ANY($1::text[])', [G.map((g) => 'CG' + g.id).concat(A.map((a) => 'T' + a.id))]).catch(() => {});
@@ -382,6 +388,53 @@ T2('consent and staff lock (copygroups.js): consent recorded with the Terms vers
 });
 
 // a flip whose new side is refused is retried as its closing part with the SAME order type: a resting limit stays a resting limit
+T2('launch switch: off or staff-only (owner not staff) skips what opens (Copying Unavailable); closes, flips\' closing part, cancels, TP/SL and price moves still copy', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  try {
+    await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+    await setSwitch('off'); TOASTS.length = 0; NOTES.length = 0; const aud0 = AUD.length;
+    // a new opening order: skipped with copy_off, nothing placed on the follower
+    await order(S.L, { side: 'buy', sz: 1 }); near(await pos(S.L.id), 2); near(await pos(f.id), 2);
+    let act = await lastAction(S.L.id, 'order'); let r = (await results(act.id))[0];
+    assert.equal(r.status, 'skipped'); assert.equal(r.code, 'copy_off'); assert.match(r.reason, /^Copy Trading isn't available right now, so new positions aren't copied\. Closes, cancels and TP \/ SL changes still are\. It won't be placed later\.$/);
+    assert.equal(r.follower_order_id, null); assert.equal(require('../../server/trade/copyadmin').labelOf(r.status, r.reason, r.filled, r.code), 'Copying Unavailable');
+    assert.ok(!AUD.slice(aud0).some((x) => x.action === 'trade.copy.skipped' && x.meta.code === 'copy_off'), 'no skip audit row per order (the switch change is audited)');
+    assert.equal(TOASTS[0].text, 'Copied 0 · Skipped 1'); assert.equal(NOTES.length, 1, 'one bell says why');
+    // a reduce-only close: copied (half of the leader's 2 closes half of the copied 2)
+    await order(S.L, { side: 'sell', sz: 1, reduceOnly: true }); near(await pos(S.L.id), 1); near(await pos(f.id), 1);
+    act = await lastAction(S.L.id, 'order'); assert.equal((await results(act.id))[0].status, 'done');
+    // TP / SL on the position: copied
+    await lead('tpsl', S.L, { market: 'BTC-PERP', sl: 80 }, () => E.setPositionTpSl(S.L.id, 'BTC-PERP', { sl: 80 }));
+    act = await lastAction(S.L.id, 'tpsl'); assert.equal((await results(act.id))[0].status, 'done', 'TP / SL still copied');
+    // a flip: only the closing part goes, the new side is not opened
+    await order(S.L, { side: 'sell', sz: 3 }); near(await pos(S.L.id), -2); near(await pos(f.id), 0);
+    act = await lastAction(S.L.id, 'order'); r = (await results(act.id))[0];
+    assert.equal(r.status, 'partial'); assert.equal(r.code, 'close_part'); assert.match(r.reason, /^Only the closing part was copied, so this account didn't open the new side\. Copy Trading isn't available right now/);
+    // staff only, owner a trader: still skipped; owner made staff: copied again
+    await setSwitch('staff');
+    await order(S.L, { side: 'sell', sz: 1 }); act = await lastAction(S.L.id, 'order'); assert.equal((await results(act.id))[0].code, 'copy_off'); near(await pos(f.id), 0);
+    await db.q("UPDATE users SET role='admin' WHERE id=$1", [S.uid]); SW.clear();
+    await order(S.L, { side: 'sell', sz: 1 }); act = await lastAction(S.L.id, 'order'); assert.equal((await results(act.id))[0].status, 'done', 'a staff owner copies in staff mode'); near(await pos(f.id), -2);
+    await db.q("UPDATE users SET role='trader' WHERE id=$1", [S.uid]); await setSwitch('off');
+    // a resting limit (placed while on), then off: a price move still copies, a bigger size doesn't, a smaller one does, cancel copies
+    await setSwitch('all'); const body = { cid: cid(), market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 1, px: 110 };
+    const lo = await lead('order', S.L, body, () => E.placeOrder(S.L.id, body)); const id = String(lo.order.id);
+    const fo = (await results((await lastAction(S.L.id, 'order')).id))[0]; assert.equal(fo.status, 'resting');
+    await setSwitch('off');
+    await lead('modify', S.L, { orderId: id, price: 111 }, () => E.modifyOrder(S.L.id, id, { px: 111 }));
+    let o = await db.one('SELECT px, sz FROM trade_orders WHERE id=$1', [fo.follower_order_id]); near(+o.px, 111); near(+o.sz, 2);
+    await lead('modify', S.L, { orderId: id, size: 2 }, () => E.modifyOrder(S.L.id, id, { sz: 2 }));
+    act = await lastAction(S.L.id, 'modify'); assert.equal((await results(act.id))[0].code, 'copy_off', 'a bigger copied order would add exposure');
+    o = await db.one('SELECT sz FROM trade_orders WHERE id=$1', [fo.follower_order_id]); near(+o.sz, 2);
+    await lead('modify', S.L, { orderId: id, size: 1 }, () => E.modifyOrder(S.L.id, id, { sz: 1 }));
+    o = await db.one('SELECT sz FROM trade_orders WHERE id=$1', [fo.follower_order_id]); near(+o.sz, 2, 1e-9, 'back to the leader size x scale: allowed');
+    await lead('cancel', S.L, { id }, () => E.cancel(S.L.id, id));
+    assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [fo.follower_order_id])).status, 'cancelled', 'cancel still copied');
+    // the group itself is untouched: still active, the follower still on
+    const v = (await CG.list(S.uid)).groups.find((g) => g.id === S.g.id); assert.equal(v.status, 'active'); assert.equal(v.followers[0].on, true);
+  } finally { await db.q("UPDATE users SET role='trader' WHERE id=$1", [S.uid]); await setSwitch('all'); }
+});
+
 T2('flip retry keeps the order type: a resting limit sell larger than the long -> a resting reduce-only limit at the same price', async () => {
   prices(); const S = await setup(50000, [10000]); const f = S.F[0];
   await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 0.2);
@@ -734,6 +787,8 @@ T2('engine cancels the leader\'s resting order at fill time: the copies are canc
   await E.execResting(lo, L.id);
   const lr = await db.one('SELECT status, reason FROM trade_orders WHERE id=$1', [lo]); assert.equal(lr.status, 'cancelled'); assert.match(lr.reason, /^Cancelled when it would fill: Not enough margin/);
   prices();
+  // asked for another account (here a follower, which leads nothing): the scan is narrowed to that leader's followers and finds nothing
+  assert.equal(await fan.sysCancels(f1.id), 0); assert.equal(await db.one("SELECT 1 FROM copy_actions WHERE leader_acct=$1 AND leader_cid=$2", [L.id, 'sys-' + lo]), null);
   // the leader's 'acct' event (what start() wires): the scan for that leader runs at once
   fan.personalCheck(L.id); for (let i = 0; i < 50 && !(await db.one("SELECT 1 FROM copy_actions WHERE leader_acct=$1 AND leader_cid=$2", [L.id, 'sys-' + lo])); i++) await sleep(20);
   await sleep(20); await fan.drain();

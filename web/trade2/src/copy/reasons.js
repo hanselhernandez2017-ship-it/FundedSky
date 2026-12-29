@@ -26,6 +26,7 @@ const REASONS = {
   noop: ['Nothing To Copy', () => 'No position to close on this account.'],
   late: ['Not Copied In Time', () => 'This order couldn\u2019t be copied in time, so it wasn\u2019t placed on this account. It won\u2019t be placed later.'],
   paused: ['Copying Paused', () => 'Copying was paused, so this order wasn\u2019t copied. It won\u2019t be placed later.'],
+  copy_off: ['Copying Unavailable', () => 'Copy Trading isn\u2019t available right now, so new positions aren\u2019t copied. Closes, cancels and TP / SL changes still are. It won\u2019t be placed later.'],
   liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size at the time. It won\u2019t be placed later.'],
   failed: ['Failed', () => 'Couldn\u2019t place the copy on this account. It won\u2019t be retried. Check this account.'],
   fallback: ['Skipped', () => 'This account couldn\u2019t take this order.']

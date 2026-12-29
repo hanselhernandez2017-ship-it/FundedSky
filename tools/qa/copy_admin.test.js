@@ -61,6 +61,7 @@ test.before(async () => {
 });
 test.after(async () => {
   if (server) server.close();
+  if (DB_OK && SW_SAVED) { if (SW_WAS) await db.q("UPDATE kv SET v=$1 WHERE k='trade.copy'", [JSON.stringify(SW_WAS.v)]); else await db.q("DELETE FROM kv WHERE k='trade.copy'"); require('../../server/trade/copyswitch').clear(); }
   if (DB_OK && Object.keys(U).length) {
     const ids = Object.values(U).map((u) => u.id);
     await db.q('DELETE FROM audit WHERE actor_id = ANY($1::int[]) OR target = ANY($2::text[])', [ids, [G, G2].map((x) => 'CG' + x).concat(Object.values(T).map((x) => 'T' + x.id))]);
@@ -68,6 +69,39 @@ test.after(async () => {
     await db.q('DELETE FROM users WHERE id = ANY($1::int[])', [ids]);
   }
   await db.end().catch(() => {});
+});
+
+// the Copy Trading launch switch (GET/POST /api/admin/trade/copy-switch, kv trade.copy): put back as it was at the end
+let SW_WAS = null; let SW_SAVED = false;
+test('launch switch: every board reader sees the mode, only admins change it (reason + confirm), audited once per change', { skip: skip() }, async () => {
+  SW_WAS = await db.one("SELECT v FROM kv WHERE k='trade.copy'"); SW_SAVED = true;
+  await db.q("DELETE FROM kv WHERE k='trade.copy'"); const SW = require('../../server/trade/copyswitch'); SW.clear();
+  let r = await call('GET', '-switch', 'risk'); assert.equal(r.status, 200); assert.equal(r.json.mode, 'off', 'no row: off'); assert.deepEqual(r.json.modes, ['off', 'staff', 'all']); assert.ok(r.json.live >= 2, 'live groups counted');
+  for (const who of ['admin', 'finance']) assert.equal((await call('GET', '-switch', who)).status, 200, who);
+  assert.equal((await call('GET', '-switch', 'support')).status, 403, 'the board is not Support\'s'); assert.equal((await call('GET', '-switch', null)).status, 401);
+  assert.equal((await call('GET', '-switch', 'trader')).status, 403);
+  const body = { mode: 'staff', reason: 'Owner tries it on live', confirm: true };
+  for (const who of ['risk', 'finance', 'support', 'trader']) { r = await call('POST', '-switch', who, body); assert.ok([401, 403].includes(r.status), who); }
+  assert.equal((await call('POST', '-switch', 'admin', { mode: 'staff', reason: 'Owner tries it' })).status, 400, 'confirm needed');
+  assert.match((await call('POST', '-switch', 'admin', { mode: 'staff', confirm: true })).json.error, /reason/);
+  assert.equal((await call('POST', '-switch', 'admin', { mode: 'on', reason: 'xxx', confirm: true })).status, 400, 'unknown mode');
+  assert.equal(await db.one("SELECT v FROM kv WHERE k='trade.copy' AND v ? 'mode'"), null, 'nothing saved by a refused change');
+  const since = (await db.one('SELECT COALESCE(max(id),0) AS n FROM audit')).n;
+  r = await call('POST', '-switch', 'admin', body); assert.equal(r.status, 200); assert.equal(r.json.changed, true); assert.equal(r.json.mode, 'staff'); assert.equal(r.json.by, U.admin.id); assert.ok(r.json.at);
+  assert.equal((await SW.read(db)).mode, 'staff', 'the switch reads the new mode at once in this process');
+  r = await call('POST', '-switch', 'admin', body); assert.equal(r.json.changed, false, 'the same mode again');
+  r = await call('POST', '-switch', 'admin', { mode: 'off', reason: 'Lawyer not done yet', confirm: true }); assert.equal(r.json.mode, 'off');
+  const A2 = await db.all("SELECT actor_id, target, meta FROM audit WHERE action='trade.copy.mode' AND id > $1 ORDER BY id", [since]);
+  assert.equal(A2.length, 2, 'one row per change, none for the same mode');
+  assert.deepEqual(A2.map((x) => [x.actor_id, x.target, x.meta.from, x.meta.to, x.meta.reason]), [[U.admin.id, 'trade.copy', 'off', 'staff', 'Owner tries it on live'], [U.admin.id, 'trade.copy', 'staff', 'off', 'Lawyer not done yet']]);
+  assert.ok(A2[0].meta.liveGroups >= 2, 'the live groups at the time');
+  // the switch's own reads
+  assert.equal(SW.byMode('staff', { id: 1, role: 'risk', status: 'active' }), true); assert.equal(SW.byMode('staff', { id: 1, role: 'admin', status: 'suspended' }), false);
+  assert.equal(SW.byMode('staff', { id: 1, role: 'trader', status: 'active' }), false); assert.equal(SW.byMode('all', null), true); assert.equal(SW.byMode('off', { id: 1, role: 'admin', status: 'active' }), false);
+  assert.deepEqual(SW.norm({ mode: 'everyone' }), { mode: 'off' }, 'an unknown stored mode is off');
+  assert.equal(await SW.allowedFor(U.owner.id, db), false); SW.clear(); await db.q("UPDATE kv SET v='{\"mode\":\"staff\"}' WHERE k='trade.copy'"); SW.clear();
+  assert.equal(await SW.allowedFor(U.owner.id, db), false, 'staff only: the trader owner is left out'); assert.equal(await SW.allowedFor(U.risk.id, db), true);
+  await db.q("DELETE FROM audit WHERE action='trade.copy.mode' AND id > $1", [since]);
 });
 
 const paths = () => ['', '/account?acct=' + T.lead.id, '/' + G];
@@ -97,7 +131,7 @@ test('labels: section 8 names from a code or a sentence, Skipped when unknown', 
     ['position_cap', 'Position Limit'], ['Blocked by your risk settings on this account.', 'Your Risk Settings'], ['not_offered', 'Market Not Offered'], ['close_only', 'Close Only'], ['halted', 'Market Paused'],
     ['payout', 'Payout Requested'], ['not_active', "Account Can't Trade"], ['rule_limit', 'Rule Limit'], ['something new', 'Skipped'], [null, 'Skipped']]) assert.equal(L('skipped', r), want, String(r));
   assert.equal(L('done', null, '0.5'), 'Filled'); assert.equal(L('done', null, null), 'Copied'); assert.equal(L('partial', null, 1), 'Partly Filled'); assert.equal(L('partial', 'Only the closing part was copied', 1), 'Close Only Copied');
-  for (const [code, want] of [['late', 'Not Copied In Time'], ['paused', 'Copying Paused'], ['liquidity', 'Not Enough Liquidity'], ['margin', 'Not Enough Margin'], ['inactive', "Account Can't Trade"], ['skipped', 'Skipped'], ['toString', 'Skipped']]) assert.equal(L('skipped', null, null, code), want, code);
+  for (const [code, want] of [['late', 'Not Copied In Time'], ['paused', 'Copying Paused'], ['liquidity', 'Not Enough Liquidity'], ['copy_off', 'Copying Unavailable'], ['margin', 'Not Enough Margin'], ['inactive', "Account Can't Trade"], ['skipped', 'Skipped'], ['toString', 'Skipped']]) assert.equal(L('skipped', null, null, code), want, code);
   assert.equal(L('skipped', 'Not enough margin for 1 BTC.', null, 'new_code'), 'Not Enough Margin', 'an unknown code falls back to the sentence');
   assert.equal(L('partial', 'x', 1, 'close_part'), 'Close Only Copied');
   assert.equal(L('noop'), 'Nothing To Copy'); assert.equal(L('failed', 'x'), 'Failed'); assert.equal(L('resting'), 'Waiting');

@@ -24,6 +24,11 @@ const PORT = parseInt(process.env.FS_PORT || '8160', 10);
 const HOST = `trade.fundedsky.localhost:${PORT}`;
 const NF = 'That trading account was not found.';
 const NG = 'That Copy Trading group was not found.';
+// the launch switch (server/trade/copyswitch.js, kv trade.copy): on ('all') for these tests, as it was at the end. The server keeps the
+// setting for SW_TTL ms, so a test waits that long after changing it.
+const SW = require('../../server/trade/copyswitch'); let SW_WAS = null;
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function setSwitch(mode) { await db.q("INSERT INTO kv(k,v) VALUES('trade.copy',$1) ON CONFLICT (k) DO UPDATE SET v=$1", [JSON.stringify({ mode })]); SW.clear(); if (UP) await sleep(SW.TTL + 300); }
 
 function req(method, path, { tok, body, origin } = {}) {
   return new Promise((resolve, reject) => {
@@ -71,7 +76,7 @@ const audits = (target, action) => db.all('SELECT action, meta, actor_id FROM au
 test.before(async () => {
   if (!DB_OK) return;
   await require('../../server/migrate').copySchema();
-  for (const n of ['a', 'b', 'p', 'r']) {
+  for (const n of ['a', 'b', 'p', 'r', 's']) {
     const tag = crypto.randomBytes(5).toString('hex'); const tok = 'qa-copy-' + crypto.randomBytes(16).toString('hex');
     const u = await db.one("INSERT INTO users(tid,email,pass_hash,first) VALUES($1,$2,'x','QA') RETURNING id", ['QA-COPY-' + tag, `qa-copy-${tag}@example.test`]);
     await db.q("INSERT INTO sessions(token,user_id,expires_at,hashed) VALUES($1,$2,now()+interval '1 hour',false)", [tok, u.id]);
@@ -93,9 +98,13 @@ test.before(async () => {
   await acct('p', 'pfs', 'eval', 50000);
   // trader r: the rate limit
   await acct('r', 'r1', 'eval', 50000); await acct('r', 'r2', 'eval', 50000);
+  // trader s: the launch switch
+  await acct('s', 's1', 'eval', 50000); await acct('s', 's2', 'eval', 50000); await acct('s', 's3', 'eval', 25000); await acct('s', 's4', 'eval', 25000);
   UP = await get('/api/trade/markets').then((r) => r.status === 200).catch(() => false);
+  SW_WAS = await db.one("SELECT v FROM kv WHERE k='trade.copy'"); await setSwitch('all');
 });
 test.after(async () => {
+  if (DB_OK) { if (SW_WAS) await db.q("UPDATE kv SET v=$1 WHERE k='trade.copy'", [JSON.stringify(SW_WAS.v)]).catch(() => {}); else await db.q("DELETE FROM kv WHERE k='trade.copy'").catch(() => {}); }
   if (DB_OK && Object.keys(U).length) {
     const ids = Object.values(U).map((u) => u.id);
     const G = await db.all('SELECT id FROM copy_groups WHERE user_id = ANY($1)', [ids]).catch(() => []);
@@ -369,6 +378,43 @@ test('stopping: positions keep (default) or close, stored per follower, hook aft
   assert.ok(!(await CG.pendingCloses()).some((x) => x.member === p7.member));
   const E = await get('/api/trade/copy?ended=1', U.a.tok); const eg = E.json.ended.find((x) => x.id === gid);
   assert.equal(eg.followers.find((f) => f.acct === A.m7).positions, 'close'); assert.equal(eg.leader.positions, 'keep');
+});
+
+test('launch switch: off hides Copy Trading and refuses starting; staff only for staff logins; a group left when it goes off can be wound down', async (t) => {
+  if (skipHttp()) return t.skip('no lane server');
+  const OFF = "Copy Trading isn't available yet.";
+  const refused = (r, what) => { assert.equal(r.status, 403, what); assert.equal(r.json.code, 'copy_off', what); assert.equal(r.json.error, OFF, what); };
+  try {
+    await setSwitch('off');
+    let r = await get('/api/trade/copy?ended=1', U.s.tok); assert.equal(r.status, 200);
+    assert.equal(r.json.enabled, false); assert.deepEqual(r.json.groups, []); assert.deepEqual(r.json.available, []); assert.deepEqual(r.json.locked, []); assert.deepEqual(r.json.ended, []);
+    refused(await post('/api/trade/copy/group', U.s.tok, { leader: A.s1, followers: [A.s2] }), 'start');
+    assert.equal(await roleIn(A.s1), null, 'nothing made');
+    // the accounts list keeps its copy field (null: in no group)
+    const L = await get('/api/trade/accounts', U.s.tok); assert.ok(L.json.accounts.filter((x) => x.kind !== 'practice').every((x) => x.copy === null));
+    // staff only: a trader is still refused; a staff login (support here) can start
+    await setSwitch('staff');
+    refused(await post('/api/trade/copy/group', U.s.tok, { leader: A.s1, followers: [A.s2] }), 'staff mode, trader');
+    await db.q("UPDATE users SET role='support' WHERE id=$1", [U.s.id]);
+    r = await get('/api/trade/copy', U.s.tok); assert.equal(r.json.enabled, true); assert.ok(r.json.available.length >= 4);
+    r = await post('/api/trade/copy/group', U.s.tok, { leader: A.s1, followers: [A.s2, A.s3] }); assert.equal(r.status, 200, JSON.stringify(r.json)); const g = r.json.group.id;
+    // the owner is a trader again (or the switch goes off): the group is still listed so it can be wound down; nothing can start or grow
+    await db.q("UPDATE users SET role='trader' WHERE id=$1", [U.s.id]);
+    r = await get('/api/trade/copy?ended=1', U.s.tok); assert.equal(r.json.enabled, false); assert.deepEqual(r.json.groups.map((x) => x.id), [g]); assert.deepEqual(r.json.available, []);
+    assert.equal((await get('/api/trade/copy/activity?group=' + g, U.s.tok)).status, 200, 'its activity still reads');
+    refused(await post('/api/trade/copy/member', U.s.tok, { group: g, acct: A.s4 }), 'add a follower');
+    r = await post('/api/trade/copy/member', U.s.tok, { group: g, acct: A.s3, on: false }); assert.equal(r.status, 200, 'switch off works');
+    refused(await post('/api/trade/copy/member', U.s.tok, { group: g, acct: A.s3, on: true }), 'switch back on');
+    r = await post('/api/trade/copy/pause', U.s.tok, { group: g, paused: true }); assert.equal(r.status, 200, 'pause works'); assert.equal(r.json.group.status, 'paused');
+    refused(await post('/api/trade/copy/pause', U.s.tok, { group: g, paused: false }), 'resume');
+    r = await post('/api/trade/copy/remove', U.s.tok, { group: g, acct: A.s3 }); assert.equal(r.status, 200, 'remove works');
+    await setSwitch('off');
+    r = await post('/api/trade/copy/end', U.s.tok, { group: g, positions: 'keep' }); assert.equal(r.status, 200, 'stop works'); assert.equal(r.json.group.status, 'ended');
+    r = await get('/api/trade/copy?ended=1', U.s.tok); assert.equal(r.json.enabled, false); assert.deepEqual(r.json.groups, []); assert.deepEqual(r.json.ended, [], 'no live group: nothing shows');
+    // on for everyone: the same trader sees it and can start again
+    await setSwitch('all');
+    r = await get('/api/trade/copy', U.s.tok); assert.equal(r.json.enabled, true); assert.ok(r.json.available.some((x) => x.acct === A.s1));
+  } finally { await db.q("UPDATE users SET role='trader' WHERE id=$1", [U.s.id]); await setSwitch('all'); }
 });
 
 test('two tabs at once: the same account never lands in two groups', async (t) => {

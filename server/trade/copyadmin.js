@@ -34,7 +34,8 @@ const NO_GROUP = 'That Copy Trading group was not found.';
 // else Skipped. The generic code 'skipped' has no entry, so it ends up there too.
 const CODES = { margin: 'Not Enough Margin', too_small: 'Too Small', position_limit: 'Position Limit', open_interest: 'Open Interest Limit',
   risk_settings: 'Your Risk Settings', rule: 'Rule Limit', market_not_offered: 'Market Not Offered', close_only: 'Close Only', market_paused: 'Market Paused',
-  payout: 'Payout Requested', inactive: 'Account Can\'t Trade', close_part: 'Close Only Copied', late: 'Not Copied In Time', paused: 'Copying Paused', liquidity: 'Not Enough Liquidity' };
+  payout: 'Payout Requested', inactive: 'Account Can\'t Trade', close_part: 'Close Only Copied', late: 'Not Copied In Time', paused: 'Copying Paused', liquidity: 'Not Enough Liquidity',
+  copy_off: 'Copying Unavailable' };
 // The order matters: the first match wins.
 const SKIPS = [
   [/closing[ _]part|flip[ _]close/, 'Close Only Copied'], [/too[ _]small|minimum size|below (the )?minimum/, 'Too Small'], [/margin/, 'Not Enough Margin'],

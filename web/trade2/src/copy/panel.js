@@ -13,6 +13,8 @@ import { attempt, changed, loadCopy, groupFor, onCount, accountsWord, byId, noOf
 
 const MAX = { fs: 10, pte: 5 };
 const EXAMPLE_SIZE = 0.5;
+const OFF_TEXT = 'Copy Trading isn\u2019t open on your account yet. Your accounts and orders aren\u2019t affected.';
+const WIND_TEXT = 'New positions aren\u2019t copied for now. The leader\u2019s closes, cancels and TP / SL changes still are. You can pause, switch followers off, remove them or stop copying.';
 /* how long the stop dialog waits for the copied positions to close before it hands over to the order history */
 const CLOSE_WAIT = [700, 1500, 2500, 3500, 4000];
 
@@ -100,6 +102,8 @@ function mountCopy(el, ctx, o) {
   const accounts = () => ctx.store.get().accounts;
   const maxFor = (engine) => (copy().maxFollowers || {})[engine] || MAX[engine];
   const current = () => (st.group ? copy().groups.find((g) => g.id === st.group) || null : null);
+  /* the launch switch (server copyswitch.js): off for this trader, a group they still have can only be wound down */
+  const enabled = () => copy().enabled !== false;
 
   const leaderList = () => accounts().map((a) => ({ a, why: refusal(ctx, a, null) })).sort(byWhy);
   const followerList = (leader) => accounts().filter((a) => !leader || a.id !== leader.id).map((a) => ({ a, why: refusal(ctx, a, leader ? engineOf(leader) : null) })).sort(byWhy);
@@ -148,6 +152,10 @@ function mountCopy(el, ctx, o) {
     const note = staffNote();
     return (note ? '<div class="cp-body">' + note + '</div>' : '') + '<div class="cp-empty"><span class="sk">' + ICON.copy + '</span><b>Copy Trading Needs Two Accounts</b><p>You need at least two of your own active accounts on the same trading system. Practice accounts count.</p></div>'
       + foot('', btn('close', 'Close') + (url ? '<a class="btn pri" href="' + url + '">Get An Account</a>' : ''));
+  }
+
+  function unavailable() {
+    return '<div class="cp-empty"><span class="sk">' + ICON.copy + '</span><b>Copy Trading Isn\u2019t Available Yet</b><p>' + esc(OFF_TEXT) + '</p></div>' + foot('', btn('close', 'Close'));
   }
 
   function followRow(a, leader, why, checked, full) {
@@ -204,8 +212,11 @@ function mountCopy(el, ctx, o) {
   const STATUS_WORD = { breached: 'Breached', liquidated: 'Liquidated', passed: 'Passed', closed: 'Closed', paused: 'Paused' };
 
   function edit() {
-    const g = current();
-    if (!g) return '';
+    const g0 = current();
+    if (!g0) return '';
+    /* switched off: nothing can be resumed, switched back on or added */
+    const wind = !enabled();
+    const g = wind && g0.status === 'paused' ? { ...g0, resume: { ok: false, why: '' } } : g0;
     const paused = g.status === 'paused';
     const L = g.leader ? acctFor(g.leader) : null;
     const down = g.leader && g.leader.accountStatus !== 'active';
@@ -222,24 +233,26 @@ function mountCopy(el, ctx, o) {
       const note = !gone && staffOff(f) ? '<span class="cp-staff">' + STAFF_OFF + '</span>' : '';
       return '<div class="cp-row' + (gone ? ' left' : '') + '">' + tile(a, 'cpe', gone) + (note ? '<span class="cp-who"><b class="ac-full">' + nameHtml(a) + '</b>' + sub(a, state) + note + '</span>' : who(a, state))
         + (gone ? '<button type="button" class="btn sm" data-dismiss="' + f.acct + '"' + (st.busy ? ' disabled' : '') + '>Dismiss</button>'
-          : '<button type="button" role="switch" class="cp-sw" data-toggle="' + f.acct + '" aria-checked="' + (f.on && !paused) + '" aria-label="Copy to ' + esc(acctNo(a)) + '"' + (paused || st.busy || f.staffLock ? ' disabled' : '') + '><i></i></button>'
+          : '<button type="button" role="switch" class="cp-sw" data-toggle="' + f.acct + '" aria-checked="' + (f.on && !paused) + '" aria-label="Copy to ' + esc(acctNo(a)) + '"' + (paused || st.busy || f.staffLock || (wind && !f.on) ? ' disabled' : '') + '><i></i></button>'
             + '<button type="button" class="btn sm" data-remove="' + f.acct + '"' + (st.busy ? ' disabled' : '') + ' aria-label="Remove ' + esc(acctNo(a)) + '">Remove</button>')
         + '</div>';
     }).join('');
     let adder = '';
-    if (!paused && st.adding) {
+    if (wind) adder = '';
+    else if (!paused && st.adding) {
       const full = st.add.size >= room;
       adder = '<div class="cp-adder"><div class="cp-list">' + addable.map(({ a, why }) => followRow(a, L, why, st.add.has(a.id), full)).join('') + '</div>'
         + '<div class="cp-addfoot">' + btn('addx', 'Cancel', 'sm') + btn('addgo', st.busy === 'add' ? spin + 'Adding\u2026' : 'Add ' + (st.add.size || '') + (st.add.size === 1 ? ' Follower' : ' Followers'), 'sm pri', !st.add.size || !!st.busy) + '</div>'
         + '<p class="cp-hint">A new follower copies only orders you place from now on. It doesn\u2019t copy positions already open.</p></div>';
     } else if (!paused && room > 0 && addable.some((x) => !x.why)) adder = '<button type="button" class="cp-addlink" data-cp="add">' + ICON.plus + 'Add Follower</button>';
     return '<div class="cp-body"><p class="cp-intro">' + (paused ? 'Copying is paused.' : 'Changes apply from the next order. Switching a follower off or removing it keeps its open positions and cancels its copied pending orders.') + '</p>'
+      + (wind ? banner('wa', 'Copy Trading Isn\u2019t Available Right Now', WIND_TEXT) : '')
       + (paused ? pausedBanner(g, 'Copying Paused' + (down ? ' \u00b7 ' + noOf(ctx, g.leader) + ' ' + downWord : ''), st.busy) : '')
       + (st.error ? banner('no', st.error.title, st.error.text) : '')
       + '<div class="cp-lab">Leader</div><div class="cp-leadcard">' + (L ? tile(L, 'cpg', !!down) + who(L, down ? downWord : esc(sinceText(g))) : '')
       + (paused ? '<span class="pill wa">Paused</span>' : copyPill({ copy: { role: 'leader', status: 'active' } })) + '</div>'
       + '<div class="cp-lab">Followers <span>' + count + '</span></div><div class="cp-list">' + rows + '</div>' + adder + '</div>'
-      + foot(btn('stop', 'Stop Copying', 'danger', !!st.busy), paused ? btn('newleader', st.busy === 'leader' ? spin + 'Stopping\u2026' : 'Pick A New Leader', 'pri' + (st.busy === 'leader' ? ' busy' : ''), !!st.busy)
+      + foot(btn('stop', 'Stop Copying', 'danger', !!st.busy), paused && wind ? btn('close', 'Done') : paused ? btn('newleader', st.busy === 'leader' ? spin + 'Stopping\u2026' : 'Pick A New Leader', 'pri' + (st.busy === 'leader' ? ' busy' : ''), !!st.busy)
         : btn('pause', st.busy === 'pause' ? spin + 'Pausing\u2026' : 'Pause Copying', '', !!st.busy) + btn('close', 'Done'));
   }
 
@@ -270,10 +283,11 @@ function mountCopy(el, ctx, o) {
     let view = st.loading ? 'loading' : st.failed ? 'failed' : st.view;
     /* the group stopped elsewhere (another tab, staff) */
     if ((view === 'edit' || view === 'stop') && !current() && !st.busy) { st.group = null; toSetup(); view = 'setup'; }
+    if (view === 'setup' && !st.busy && !enabled()) view = 'off';
     if (view === 'setup' && !st.busy && !canPair()) view = 'empty';
-    const next = view === 'loading' ? skeleton() : view === 'failed' ? failed() : view === 'empty' ? empty() : view === 'setup' ? setup() : view === 'edit' ? edit() : view === 'stop' ? stop() : stopFail();
+    const next = view === 'loading' ? skeleton() : view === 'failed' ? failed() : view === 'off' ? unavailable() : view === 'empty' ? empty() : view === 'setup' ? setup() : view === 'edit' ? edit() : view === 'stop' ? stop() : stopFail();
     sheet.classList.toggle('cp-mid', view === 'edit');
-    sheet.classList.toggle('cp-small', view === 'stop' || view === 'stopfail' || view === 'empty' || view === 'failed');
+    sheet.classList.toggle('cp-small', view === 'stop' || view === 'stopfail' || view === 'empty' || view === 'failed' || view === 'off');
     titleEl.textContent = view === 'stop' ? 'Stop Copying?' : view === 'stopfail' ? 'Stop Copying' : 'Copy Trading';
     if (next === html) return;
     html = next;

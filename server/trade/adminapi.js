@@ -27,6 +27,7 @@
 // (feed off) the board shows them as Coming Soon.
 // Audit actions: trade.market.status, trade.market.oi, trade.market.oi_usd, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
 // trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js), trade.fees (below),
+// trade.copy.mode (the Copy Trading launch switch, kv trade.copy, admins only; read by server/trade/copyswitch.js),
 // trade.personal.release (a trader's personal lock ended for a platform error; written by server/trade/personal.js).
 //
 // Trading fees (GET/POST /fees): two pairs in kv trade.cfg, the only trade.cfg keys this file writes (the rest is kept as it is):
@@ -405,6 +406,30 @@ function mount(app, deps = {}) {
     if (!ta) bad('That trading account was not found.', 404);
     if (ta.engine && ta.engine !== 'fs') bad('Risk Settings are not available on accounts on the Trading Engine.', 409);
     return E.personal.release(ta.id, { reason: b.reason, actor: req.user.id });
+  }));
+
+  // Copy Trading launch switch (server/trade/copyswitch.js, kv trade.copy): who may use Copy Trading. Readers of the board see the mode in
+  // GET /copy (copyadmin.js); admins change it. POST { mode: 'off'|'staff'|'all', reason, confirm: true }. Audit trade.copy.mode on
+  // trade.copy, in the same transaction; the same mode again writes nothing. The groups that exist keep their state (copyfan.js).
+  const SWM = () => require('./copyswitch');
+  const switchOut = async (s) => { const live = await db().one("SELECT count(*) FILTER (WHERE status <> 'ended')::int AS live, count(*) FILTER (WHERE status = 'active')::int AS active FROM copy_groups");
+    return { mode: s.mode, by: s.by || null, at: s.at || null, modes: SWM().MODES, live: live.live, active: live.active }; };
+  R.get('/copy-switch', h(async (req) => { needRead(req.user); SWM().clear(); return switchOut(await SWM().read(db())); }));
+  R.post('/copy-switch', h(async (req) => {
+    if (!req.user || req.user.role !== 'admin') bad('Only admins can switch Copy Trading on or off.', 403);
+    const b = obj(req.body); confirmed(b); const S = SWM();
+    if (!S.MODES.includes(b.mode)) bad('Choose Off, Staff Only or Everyone.');
+    const reason = reasonOf(b);
+    const out = await db().tx(async (t) => {
+      const cur = await lockKv(t, S.KEY); const was = S.norm(cur).mode;
+      if (was === b.mode) return { changed: false, v: Object.assign({}, cur, { mode: was }) };
+      const n = await t.one("SELECT count(*)::int AS n FROM copy_groups WHERE status <> 'ended'");
+      const v = { mode: b.mode, by: req.user.id, at: new Date().toISOString() }; await saveKv(t, S.KEY, v);
+      await auditIn(t, req.user.id, 'trade.copy.mode', S.KEY, { from: was, to: b.mode, reason, liveGroups: n.n });
+      return { changed: true, v };
+    });
+    S.clear();
+    return Object.assign({ ok: true, changed: out.changed }, await switchOut(Object.assign(S.norm(out.v), { by: out.v.by || null, at: out.v.at || null })));
   }));
 
   require('./copyadmin').routes(R, { h, db });

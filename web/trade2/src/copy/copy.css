@@ -9,6 +9,8 @@
 .ac-pinned{position:sticky;bottom:0;z-index:1;background:var(--p2)}
 .t2-sbody .ac-pinned{background:var(--p1)}
 .ac-pinned .ac-riskb{position:static}
+/* hidden while the launch switch leaves this trader out (state.js copyShown) */
+.ac-copyb[hidden]{display:none}
 .ac-copyb{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-12);width:100%;min-height:52px;padding:var(--sp-8) var(--gutter);border-top:1px solid var(--ln2);text-align:left;font-size:14px;font-weight:600;color:var(--t2)}
 .ac-copyb>svg{flex:0 0 auto;width:16px;height:16px;color:var(--mu)}
 .ac-copyb>span{display:flex;flex-direction:column;gap:var(--sp-2);flex:1;min-width:0}

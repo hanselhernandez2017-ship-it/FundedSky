@@ -54,6 +54,11 @@
 //   stop). The job is queued in the switch-off's own transaction (copygroups.js setOn), so the sweeper's orphan pass finishes it after
 //   a crash. Copied TP / SL (tpsl, and moving or removing a whole-position TP / SL) reaches only a position holding size this group
 //   copied during the follower's current stay (copiedHere), as closes count it.
+// Launch switch (copyswitch.js, kv trade.copy; owner, Dec 29 2026): a group whose owner the switch doesn't allow (off, or staff only and
+//   the owner isn't staff) keeps its state and keeps copying what reduces or protects: closes, reduce-only orders, the closing part of a
+//   flip, cancels, Cancel All, TP / SL set, moved or removed, price and trigger moves of copied orders, leverage, stops. What would add
+//   exposure is skipped with code copy_off ("Copying Unavailable"): a new opening order, the opening part of a flip, and a size increase
+//   on a copied pending order. The trader can still pause, switch off, remove and stop (copyapi.js).
 // External engine (PTE): the same, through server/pte/tradeapi.js inside asCopy (every call at the client's 'trade' priority in the
 //   trader's own bucket, PTE_RPS shared with the leader). Leverage is fixed there, so it is never copied.
 'use strict';
@@ -182,6 +187,8 @@ function defaults() {
 function create(deps) {
   const o = Object.assign(defaults(), deps || {});
   const D = () => o.db(); const CG = () => o.groups(); const E = () => o.eng(); const PT = () => o.pte();
+  // may this group's owner copy new opening orders (the launch switch, copyswitch.js; deps.copyOn replaces it)
+  const copyOn = o.copyOn || ((userId) => require('./copyswitch').allowedFor(userId, D()));
   const bus = new EventEmitter(); bus.setMaxListeners(0);
   const warn = (what, e) => o.log(`[copy] ${what}: ${(e && e.message) || e}`);
   const audit = (action, target, meta) => Promise.resolve().then(() => o.audit(null, action, target, meta)).catch((e) => warn('audit', e));
@@ -415,6 +422,7 @@ function create(deps) {
   // ---------- one action ----------
   const late = () => ({ status: 'skipped', code: 'late', reason: "This couldn't be copied in time, so it wasn't placed." + LATER });
   const pausedRes = () => ({ status: 'skipped', code: 'paused', reason: "Copying was paused, so this wasn't copied." + LATER });
+  const offRes = () => ({ status: 'skipped', code: 'copy_off', reason: "Copy Trading isn't available right now, so new positions aren't copied. Closes, cancels and TP / SL changes still are." + LATER });
   async function processAction(act) {
     const p = act.payload || {}; const res = p.res || {};
     if (p.stop) return stopAction(act);
@@ -437,6 +445,8 @@ function create(deps) {
     if (res.unknown) { for (const f of left) await put(f, late()); return finish(act, out, live); }
     if (live.group.status !== 'active' && !reducing) { for (const f of left) await put(f, pausedRes()); return finish(act, out, live); }
     if (!reducing && Date.now() - t0 > o.staleMs) { for (const f of left) await put(f, late()); return finish(act, out, live); }
+    // the launch switch: nothing that adds exposure is copied for an owner it doesn't allow (orders, modifies)
+    if (!reducing && (act.kind === 'order' || act.kind === 'modify')) { try { ctx.copyOff = !(await copyOn(live.group.userId)); } catch (e) { warn('copy switch', e); ctx.copyOff = true; } }
     const H = { order: orders, close: orders, modify: modifies, cancel: cancels, cancel_all: cancelAlls, tpsl: tpsls, leverage: leverages }[act.kind];
     if (H && left.length) await H(ctx, left, put);
     return finish(act, out, live);
@@ -460,7 +470,7 @@ function create(deps) {
     await D().q(`INSERT INTO copy_results(action_id,group_id,follower_acct,status,code,reason,follower_cid,follower_order_id,size,filled,avg_px,latency_ms) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
       ON CONFLICT (action_id, follower_acct) DO NOTHING`, [act.id, act.group_id, f.acct, x.status, x.code || null, x.reason ? clean(x.reason, 300) : null, x.cid || null, x.orderId != null ? String(x.orderId) : null,
       x.size != null ? x.size : null, x.filled != null ? x.filled : null, x.avg != null ? x.avg : null, x.latencyMs != null ? Math.min(2147483647, Math.round(x.latencyMs)) : null]);
-    if ((x.status === 'skipped' || x.status === 'failed') && x.code !== 'paused') audit('trade.copy.skipped', 'T' + f.acct, { group: +act.group_id, action: +act.id, kind: act.kind, market: act.market, leader: +act.leader_acct, status: x.status, code: x.code, reason: x.reason, detail: x.detail || null });
+    if ((x.status === 'skipped' || x.status === 'failed') && x.code !== 'paused' && x.code !== 'copy_off') audit('trade.copy.skipped', 'T' + f.acct, { group: +act.group_id, action: +act.id, kind: act.kind, market: act.market, leader: +act.leader_acct, status: x.status, code: x.code, reason: x.reason, detail: x.detail || null });
   }
   // a follower order's answer as a result (both engines answer { order: { id, status, filled, avg } }); s: { label, sym, step, px }
   function resultOf(r, want, cid, s) {
@@ -496,8 +506,9 @@ function create(deps) {
         return { f, A, bk, cp, sz: sizeFor({ L0, dirn, qty, reduceOnly, cp, scale: f.scale, step: bk.step, min: bk.min }), why: null };
       } catch (e) { return { f, err: e }; }
     }));
-    // a follower that cannot open now still closes its copied part; then the open-interest cap across the whole group
-    for (const x of plans) { if (x.err || !(x.sz.fo > 0)) continue; const w = openBlock(x.f.row); if (w) { x.why = w; x.sz = closeOnly(x.sz); } }
+    // a follower that cannot open now still closes its copied part (Copy Trading switched off for the owner first); then the
+    // open-interest cap across the whole group
+    for (const x of plans) { if (x.err || !(x.sz.fo > 0)) continue; const w = ctx.copyOff ? offRes() : openBlock(x.f.row); if (w) { x.why = w; x.sz = closeOnly(x.sz); } }
     await groupCap(ctx, market, plans.filter((x) => !x.err && x.sz.fo > 0 && !x.why));
     await Promise.all(plans.map(async (x) => {
       const f = x.f; const label = (x.bk && x.bk.label) || labelOf(market);
@@ -624,6 +635,8 @@ function create(deps) {
       const m = {};
       if (x.leg !== 'entry') m.trigger = p.trigger; else { if (p.price != null) m.price = p.price; if (p.trigger != null) m.trigger = p.trigger; }
       if (x.leg === 'entry' && p.size != null) {
+        // switched off: a bigger copied pending order would add exposure (x.sz: the leader's order size before the change)
+        if (ctx.copyOff && !(+p.size <= +x.sz)) return offRes();
         const base = x.copy.leaderSz || x.sz; let step = 1e-8; let mn = null;
         try { const bk = await A.run(() => A.book(f.row, x.market)); step = bk.step; mn = bk.min; } catch (e) { /* the engine checks it again */ }
         const want = base > 0 && x.copy.size > 0 ? floorStep(x.copy.size * +p.size / base, step) : 0;
@@ -657,7 +670,10 @@ function create(deps) {
   // seconds, an 'acct' event of the leader at once). Our engine only.
   // Bounded: it starts from the followers' open copied orders (a MATERIALIZED CTE over the open-orders partial index trade_orders_open),
   // never from every order on an account or every action of a group.
-  const SYS_SCAN = `WITH fo AS MATERIALIZED (SELECT id, acct_id FROM trade_orders WHERE status IN ('open','waiting') AND cid LIKE 'cp\\_%')
+  // Asked for one leader ($1, the leader's 'acct' event), the CTE takes only that leader's live followers' open copied orders.
+  const SYS_SCAN = `WITH fo AS MATERIALIZED (SELECT id, acct_id FROM trade_orders WHERE status IN ('open','waiting') AND cid LIKE 'cp\\_%'
+      AND ($1::bigint IS NULL OR acct_id IN (SELECT m.acct_id FROM copy_members m JOIN copy_groups g ON g.id = m.group_id
+        WHERE g.leader_acct = $1 AND g.status <> 'ended' AND m.role = 'follower' AND m.left_at IS NULL)))
     SELECT DISTINCT x.group_id, x.leader_acct, x.leader_order_id, x.market, o.reason, CASE WHEN o.reason = 'Cancelled by you' THEN 'retry-' ELSE 'sys-' END AS pre
     FROM fo
     JOIN copy_results r ON r.follower_acct = fo.acct_id AND r.follower_order_id = fo.id::text
