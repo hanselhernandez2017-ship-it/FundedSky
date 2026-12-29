@@ -11,7 +11,8 @@ const N = require('../../server/notifcat');
 const cat = (title, go = 'account?acct=FS-50K-ABC') => N.category({ title, go });
 
 test('each category', () => {
-  for (const t of ['Take profit replaced on BTC-USD', 'Stop loss moved on BTC-USD', 'Waiting Orders Cancelled', 'Copy Trading Paused', 'Copying Resumed', 'Account Stopped Copying']) assert.equal(cat(t, 'accounts'), 'trading', t);
+  for (const t of ['Take profit replaced on BTC-USD', 'Stop loss moved on BTC-USD', 'Waiting Orders Cancelled']) assert.equal(cat(t, 'accounts'), 'trading', t);
+  for (const t of ['Copy Trading Paused', 'Copying Resumed', 'Account Stopped Copying']) assert.equal(cat(t, 'accounts'), null, t);
   for (const t of ['FS-50K-ABC is at 80% of today\'s loss limit', 'Daily loss limit reached on FS-50K-ABC', 'FS-50K-ABC is below its max loss floor', 'Position size rule broken on FS-50K-ABC', 'Trade on FS-50K-ABC to keep it open', 'Personal Daily Loss Limit Reached']) assert.equal(cat(t), 'risk', t);
   for (const t of ['Your account FS-50K-ABC is ready', 'FS-50K-ABC has been reset', 'Rules updated on FS-50K-ABC']) assert.equal(cat(t), 'challenge', t);
   assert.equal(cat('Winter Cup has started', 'competitions'), 'challenge');
@@ -32,7 +33,7 @@ test('the saved choice is cleaned, and only the chosen categories are filtered',
   assert.deepEqual(N.offList(['risk', 'nope', 'risk', 'trading']), ['trading', 'risk']);
   assert.deepEqual(N.offList('risk'), []);
   assert.deepEqual(N.offList(undefined), []);
-  const list = [{ title: 'Copying Resumed', go: 'accounts' }, { title: 'You\'re funded: FS-1', go: 'account' }, { title: 'Payout PO-1 sent', go: 'payouts' }];
+  const list = [{ title: 'Orders cancelled on BTC-USD', go: 'accounts' }, { title: 'You\'re funded: FS-1', go: 'account' }, { title: 'Payout PO-1 sent', go: 'payouts' }];
   assert.deepEqual(N.visible(list, ['trading']).map((n) => n.title), ['You\'re funded: FS-1', 'Payout PO-1 sent']);
   assert.equal(N.visible(list, []).length, 3);
 });
