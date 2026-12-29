@@ -1,0 +1,21 @@
+# Overnight summary (Dec 29)
+- API hunt: no critical/high. Mediums: cancel-all shares cancel bucket; rate limits per IP and close shares order bucket. Lows: close cid idempotency, float in min-size message, string reduceOnly, loose coercion. -> lane api-fix
+- Rules hunt: no money/rule-math errors. Fixes (lane rules-fix): bell/email names engine id T27840 instead of FS id; "Closed" dates in Eastern vs UTC rules; ticket Max At Market ignores margin/OI cap and shows on breached accounts; Back Office "Minimum Trading Days 1 of 0"; dashboard says Active without personal lock.
+- Owner questions: after a payout the 40% best-day rule restarts so >=3 days needed; trailing max loss room shrinks after payout on unlocked line ($600 -> $327 on $10K after $272.50 payout).
+- Orders hunt: fills/fees exact over 32 fills. MAJOR: Reverse/flip refused when the position uses > ~half the equity (margin of the closing part still counted) -> lane flip-fix. MAJOR: position P&L/mark refresh only every 3 s -> latency lane. Minors: nonsense liq price for unaffordable order, partly filled limit says "Order Filled", margin messages without thousands separators -> flip-fix.
+- Engine (fake PTE) hunt: CRITICAL position cap beaten by stacked opposite-side resting limits (each <= position) -> $10K account short $70K (lane pte-cap; check our engine too). HIGH dashboard never refreshes P&L -> latency lane. HIGH ticket ignores USD cap -> rules-fix. MEDIUM per-market engine restrictions not shown; leverage shown is market's not account's. LOW history rows, pause text, Account Controls on breached, footer text -> pte-cap.
+- Design hunt (Chromium): no page overflow/JS errors at 5 sizes; chart followed theme in Chromium. Fixes (lane design-fix): small equity graphs in rules card/phone rules sheet/account details; SOL missing logo; old page phone logo 15px square; tour step covered at 320; toasts all mono font; saved chart image/filenames say FundedSky; 2/4 charts offered where too narrow; drawing rail cut in multi-chart; phone touch targets < 32px; misc.
+- Owner question: keep the Portfolio equity curve (approved Dec 26)?
+- Theme: chart repaint fix merged (cause: chart library waits for one animation frame Safari can drop after Back/wake). Not verifiable in Safari here; owner to retest. Ask about Dark Reader-type extensions if it persists.
+- P&L speed (lane latency, in review): positions/uPnL/equity/margin/ticket Available/chart pill went from ~1.6 s avg (3.7 s worst) to ~33 ms avg (80 ms worst); rule meter Daily Loss Left 1.9 s -> ~36 ms median; fills on screen ~200 ms -> 75-110 ms; client numbers equal server's to the cent. Dashboard Accounts/Account pages now refresh every 2 s (before: only on reload).
+- API fixes merged into main (reviewed). Rules/dashboard fixes in review.
+- Rules/dashboard fixes merged (reviewed). Note: dashboard lock shows only time, no date (backlog).
+- P&L speed merged into main (reviewed); combined tests on main 150 pass / 0 fail.
+- Reverse/flip fix built (Reverse at 27.7K of 47.2K now works; resting limit flips keep the old check on purpose) -> in review.
+- Design fixes merged (12 items). SOL: CC0 icon added as fallback; engine logo wins.
+- Reverse/flip fix merged (reviewed). Backlog: maxPositionNotional should also cover a flip's opening part (safe today: 5M cap).
+- Cap bypass fix built (both engines; our engine reached 37.8x on a 10x market before): waiting orders count as filled, trimmed after closes, fill-time margin check on our engine; per-market engine restrictions; account-class leverage -> in review.
+- Cap bypass fix merged (reviewed). Full trading test pass on main: 315 tests, 294 pass, 0 fail, 21 skipped (need a running engine/lane); engine unit suites 186 pass, 0 fail.
+- Last notes in progress (lane last-fixes): flip cap at placement, shrinking modify on engine accounts, outdated admin test.
+- After deploy: check prod kv pte.trading for stale non-OPEN entries (restrict.js falls back to it if GET /v1/trading fails). Run Back Office diagnostics to reload logos.
+- Last fixes merged (reviewed after one BLOCK: shrink-and-move bypass closed). Main fe688e2 ready to deploy.
