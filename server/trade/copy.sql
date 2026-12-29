@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS copy_members (
   joined_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   left_at TIMESTAMPTZ,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  -- the trader's choice when it left (remove, or the group ended; owner, Dec 29 2026): false "Keep Copied Positions Open" (default),
+  -- true "Close Copied Positions At Market" (only positions opened by copying). The fan-out closes them and sets close_done_at.
+  close_copied BOOLEAN NOT NULL DEFAULT false,
+  close_done_at TIMESTAMPTZ,
   CONSTRAINT copy_members_leader_ck CHECK (role = 'follower' OR (is_on AND scale = 1)),
   CONSTRAINT copy_members_off_ck CHECK (is_on OR off_reason IS NOT NULL)
 );
@@ -91,6 +95,18 @@ CREATE TABLE IF NOT EXISTS copy_results (
   CONSTRAINT copy_results_one UNIQUE (action_id, follower_acct)
 );
 
+-- close_copied / close_done_at came after the first copy.sql (a database that already made copy_members gets them here). Checked in the
+-- catalog first, so once they exist a boot takes no lock; NOT NULL DEFAULT false is a catalog-only change (no table rewrite).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_members' AND column_name = 'close_copied') THEN
+    ALTER TABLE copy_members ADD COLUMN close_copied BOOLEAN NOT NULL DEFAULT false;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_members' AND column_name = 'close_done_at') THEN
+    ALTER TABLE copy_members ADD COLUMN close_done_at TIMESTAMPTZ;
+  END IF;
+END $$;
+
 -- Indexes, each made only when the catalog does not have it yet (no lock on a boot once applied)
 DO $$
 DECLARE ix TEXT[];
@@ -105,6 +121,8 @@ BEGIN
     ARRAY['copy_members_one_leader', 'CREATE UNIQUE INDEX copy_members_one_leader ON copy_members(group_id) WHERE role = ''leader'' AND left_at IS NULL'],
     ARRAY['copy_members_group', 'CREATE INDEX copy_members_group ON copy_members(group_id, id)'],
     -- an account's stays over time (the risk scan asks "were these two in the same group at that time")
+    -- close requests the fan-out has not done yet (also after a restart)
+    ARRAY['copy_members_close', 'CREATE INDEX copy_members_close ON copy_members(id) WHERE close_copied AND close_done_at IS NULL'],
     ARRAY['copy_members_acct', 'CREATE INDEX copy_members_acct ON copy_members(acct_id, joined_at DESC)'],
     -- the worker's queue per group in outbox order, a group's activity newest first, a retried leader request, a leader order's copies
     ARRAY['copy_actions_todo', 'CREATE INDEX copy_actions_todo ON copy_actions(group_id, id) WHERE state <> ''done'''],

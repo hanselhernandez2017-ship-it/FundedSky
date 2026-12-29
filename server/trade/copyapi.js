@@ -6,12 +6,14 @@
 //   POST /api/trade/copy/group  { leader, followers: [acct] }      -> { group }      new group (all checks in copygroups.js)
 //   POST /api/trade/copy/member { group, acct, on? }               -> { group, added }
 //        acct not in the group: added as a follower (on true or missing); acct a follower: switched on or off (on true / false)
-//   POST /api/trade/copy/remove { group, acct }                    -> { group }      the follower leaves (the last one ends the group)
+//   POST /api/trade/copy/remove { group, acct, positions? }        -> { group }      the follower leaves (the last one ends the group)
 //   POST /api/trade/copy/pause  { group, paused: true | false }    -> { group }      pause or resume the whole group
-//   POST /api/trade/copy/end    { group }                          -> { group }      ended for good
+//   POST /api/trade/copy/end    { group, positions? }              -> { group }      ended for good
+//        positions: 'keep' (default, "Keep Copied Positions Open") | 'close' ("Close Copied Positions At Market": only positions
+//        opened by copying, closed by the fan-out; the request is stored on the member rows)
 //   GET  /api/trade/copy/activity?group=&before=                   -> { group, actions: [...], next, changes? }
 // group: { id, code, engine, status, pausedReason, endedReason, maxFollowers, createdAt, updatedAt, endedAt, leader: member, followers: [member] }
-// member: { acct, name, kind, accountStatus, start, role, on, scale, offReason, joinedAt, leftAt }
+// member: { acct, name, kind, accountStatus, start, role, on, scale, offReason, joinedAt, leftAt, positions?, closeDone? } (the last two once it left)
 'use strict';
 
 const { bad } = require('../util');
@@ -38,10 +40,10 @@ function mount(app, { h, limit, signedIn, bodyOf }) {
     if (!inIt) return on === false ? { group: await CG().setOn(uid, g, a, false), added: false } : { group: await CG().addMember(uid, g, a), added: true };
     if (on === undefined) bad('Say whether the account should copy (on: true or false).');
     return { group: await CG().setOn(uid, g, a, on), added: false }; }));
-  app.post('/api/trade/copy/remove', W, h(async (req) => { const uid = me(req); const b = bodyOf(req); return { group: await CG().removeMember(uid, groupIn(b), acctIn(b)) }; }));
+  app.post('/api/trade/copy/remove', W, h(async (req) => { const uid = me(req); const b = bodyOf(req); return { group: await CG().removeMember(uid, groupIn(b), acctIn(b), { positions: b.positions }) }; }));
   app.post('/api/trade/copy/pause', W, h(async (req) => { const uid = me(req); const b = bodyOf(req); const g = groupIn(b); const p = flag(b.paused, 'the group should be paused');
     return { group: p ? await CG().pause(uid, g) : await CG().resume(uid, g) }; }));
-  app.post('/api/trade/copy/end', W, h(async (req) => { const uid = me(req); const b = bodyOf(req); return { group: await CG().end(uid, groupIn(b)) }; }));
+  app.post('/api/trade/copy/end', W, h(async (req) => { const uid = me(req); const b = bodyOf(req); return { group: await CG().end(uid, groupIn(b), { positions: b.positions }) }; }));
 }
 
 module.exports = { mount };

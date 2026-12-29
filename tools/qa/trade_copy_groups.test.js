@@ -334,9 +334,36 @@ test('end: every account leaves, the group shows who was in it, and nothing more
   r = await post('/api/trade/copy/remove', U.a.tok, { group: r.json.group.id, acct: A.e50 }); assert.equal(r.status, 200); assert.equal(r.json.group.status, 'ended'); assert.equal(r.json.group.endedReason, 'Its last follower was removed.');
 });
 
+test('stopping: positions keep (default) or close, stored per follower, hook after the commit, pending until done', async (t) => {
+  if (skipHttp()) return t.skip('no local server or database');
+  const row = (gid, id) => db.one('SELECT close_copied, close_done_at FROM copy_members WHERE group_id=$1 AND acct_id=$2', [gid, id]);
+  let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.m4, followers: [A.m5, A.m6, A.m7] }); assert.equal(r.status, 200); const gid = r.json.group.id;
+  // a value other than keep / close is refused and changes nothing
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: gid, acct: A.m5, positions: 'sell' }); assert.equal(r.status, 400); assert.match(r.json.error, /'keep' or 'close'/);
+  r = await post('/api/trade/copy/end', U.a.tok, { group: gid, positions: true }); assert.equal(r.status, 400);
+  assert.equal((await roleIn(A.m5)).group, gid);
+  // remove with no choice keeps; with close records the request on that follower only
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: gid, acct: A.m5 }); assert.equal(r.status, 200); assert.equal((await row(gid, A.m5)).close_copied, false);
+  assert.equal((await audits('T' + A.m5, 'trade.copy.remove'))[0].meta.positions, 'keep');
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: gid, acct: A.m6, positions: 'close' }); assert.equal(r.status, 200); assert.equal((await row(gid, A.m6)).close_copied, true);
+  assert.equal((await audits('T' + A.m6, 'trade.copy.remove'))[0].meta.positions, 'close');
+  // end with close: every follower still in it, never the leader; the hook runs after the commit with the member rows
+  const seen = []; CG.onStop((ev) => { seen.push(ev); });
+  await CG.end(U.a.id, gid, { positions: 'close' }); await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal((await row(gid, A.m7)).close_copied, true); assert.equal((await row(gid, A.m4)).close_copied, false);
+  assert.equal(seen.length, 1); assert.equal(seen[0].action, 'end'); assert.equal(seen[0].closeCopied, true); assert.deepEqual(seen[0].accts.sort(), [A.m4, A.m7].sort()); assert.equal(seen[0].members.length, 1);
+  assert.equal((await audits('CG' + gid, 'trade.copy.end'))[0].meta.positions, 'close');
+  const P = (await CG.pendingCloses()).filter((x) => x.group === gid); assert.deepEqual(P.map((x) => x.acct).sort(), [A.m6, A.m7].sort());
+  assert.equal(await CG.closeDone(P[0].member), true); assert.equal(await CG.closeDone(P[0].member), false, 'done once');
+  assert.equal((await CG.pendingCloses()).filter((x) => x.group === gid).length, 1);
+  const E = await get('/api/trade/copy?ended=1', U.a.tok); const eg = E.json.ended.find((x) => x.id === gid);
+  assert.equal(eg.followers.find((f) => f.acct === A.m7).positions, 'close'); assert.equal(eg.leader.positions, 'keep');
+});
+
 test('two tabs at once: the same account never lands in two groups', async (t) => {
   if (skipHttp()) return t.skip('no local server or database');
   const R = await Promise.all([post('/api/trade/copy/group', U.a.tok, { leader: A.m1, followers: [A.m2] }), post('/api/trade/copy/group', U.a.tok, { leader: A.m3, followers: [A.m2] })]);
+  // (m1-m3: free again after the max-followers test ended its group)
   assert.deepEqual(R.map((r) => r.status).sort(), [200, 409]);
   const n = await db.one('SELECT count(*)::int n FROM copy_members WHERE acct_id=$1 AND left_at IS NULL', [A.m2]); assert.equal(n.n, 1);
 });
