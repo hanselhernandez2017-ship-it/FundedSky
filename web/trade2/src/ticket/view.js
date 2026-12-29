@@ -12,6 +12,7 @@ export const TIPS = {
   slip: 'Estimated difference between the middle price and your average fill, from the order book.',
   fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book.',
   max: 'The largest size your available margin allows at this leverage.',
+  mxm: 'The largest market order that fills right now: what the order book holds within 5% of the middle price, less what your orders of the last few seconds took. A bigger market order is not sent; use a limit order for the rest.',
   safe: 'An estimate of the largest size that keeps the loss at this Stop Loss within ' + Math.round(RULE_SHARE * 100) + '% of what your Daily Loss and Max Loss leave, for today (UTC) only. It allows for fees, some slippage, funding and what your other positions and orders could lose at their stops. It is not a guarantee: stops trigger on the mark price and fill from the book, so gaps and slippage can go past it. Press to use this size.'
 };
 
@@ -81,7 +82,8 @@ export function ticketHtml(market, caps, phone) {
     + (stops.length ? '<button type="button" role="tab" data-type="stop">Stop ' + ICON.chev + '</button>' : '') + '</div>'
     + '<div class="tk-sub" role="group" aria-label="Stop order kind" hidden>' + stops.map(([k, l]) => '<button type="button" data-stop="' + k + '">' + l + '</button>').join('') + '</div>';
   const side = '<div class="tk-side" role="group" aria-label="Side"><button type="button" data-side="buy">Buy / Long</button><button type="button" data-side="sell">Sell / Short</button></div>';
-  const info = '<div class="tk-info"><div class="tk-kv"><span>Available To Trade</span><b class="num" data-k="avail"></b></div><div class="tk-kv" data-row="pos" hidden><span>Current Position</span><b class="num" data-k="pos"></b></div></div>';
+  const info = '<div class="tk-info"><div class="tk-kv"><span>Available To Trade</span><b class="num" data-k="avail"></b></div><div class="tk-kv" data-row="pos" hidden><span>Current Position</span><b class="num" data-k="pos"></b></div>'
+    + '<div class="tk-kv" data-row="mxm" hidden><span title="' + esc(TIPS.mxm) + '">Max At Market</span><b class="num" data-k="mxm"></b></div></div>';
   const tif = [['gtc', 'GTC'], ['post-only', 'Post Only'], ['ioc', 'IOC']].filter(([k]) => caps.tif.includes(k)).map(([k, l]) => '<option value="' + k + '">' + l + '</option>').join('');
   const fields = field(id, 'trig', 'Trigger', '<span class="tk-tag" title="Stops trigger on the mark price">Mark</span>')
     + '<p class="tk-help no" data-help="trig" hidden></p>'

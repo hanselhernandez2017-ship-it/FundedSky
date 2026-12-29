@@ -240,6 +240,18 @@ function create(o) {
   // a market held in P whose quote is not live (halted by the board, or a stale feed): checks wait while there is one
   const waitingOn = (P) => { const p = P.find((x) => { const q = quote(x.market); return !q || q.halted || !(+q.mark > 0); }); return p ? p.market : null; };
   const labelOf = (id) => { const i = inst(id); return (i && i.label) || id; };
+  // ---------- position sizes on the size step (owner, Dec 28 2026) ----------
+  // Partial fills add up in floating point, so a position that should be flat could keep a dust size (WLD-PERP -1e-10) that no
+  // close can match (an order's size is rounded to the step, so it is 0: "The smallest size is 1"). fill() keeps every position
+  // on its market's size step and anything under half a step is flat. A market the feed does not know (yet): under DUST is flat,
+  // anything else is kept to 1e-10 as before.
+  const DUST = 1e-8;
+  const stepOf = (m) => { const i = inst(m); return i && Number.isInteger(i.szDec) && i.szDec >= 0 ? INS.sizeStepOf(i.szDec) : null; };
+  const isDust = (sz, m) => { const st = stepOf(m); return Math.abs(+sz) < (st ? st / 2 : DUST); };
+  function onStep(sz, m) {
+    if (isDust(sz, m)) return 0; const st = stepOf(m); if (!st) return r10(sz);
+    return sgn(sz) * +(Math.round(Math.abs(sz) / st) * st).toFixed(inst(m).szDec);
+  }
   // a market held in P that the board halted (or null)
   const haltedIn = (P) => { const p = P.find((x) => statusNow(x.market) === 'halted'); return p ? p.market : null; };
   // a market SkyX no longer offers (not on the trading engine's list, server/trade/offered.js): nothing that adds exposure; closing,
@@ -287,6 +299,19 @@ function create(o) {
   }
   // what a walk would fill now for this trader, without reserving it
   const peek = (a, m, side, levels, sz, stopPx) => walk(levels || [], sz, side, stopPx, false, takenSz(takenKey(a, m, side)));
+  // The most a market order of this trader fills on this book right now: the levels within maxSlipPct of the mid, after the depth
+  // they took in the last depthWindowMs, rounded down to the size step (the same walk as the fill). -> { sz, skipped } | null
+  // (no book, mid or instrument: not known, nothing is refused on it). limits() gives the ticket maxSlipPct to show the same number.
+  function maxAtMarket(a, m, side, book, c) {
+    const q = feed.quote(m); const ins = inst(m); if (!book || !q || !(q.mid > 0) || !ins) return null;
+    const skip = takenSz(takenKey(a, m, side)); const bound = q.mid * (1 + (side === 'buy' ? 1 : -1) * c.maxSlipPct);
+    const w = walk(side === 'buy' ? book.asks : book.bids, 1e15, side, bound, false, skip);
+    return { sz: INS.roundSz(w.filled, ins.szDec), skipped: r10(skip) };
+  }
+  const slipText = (c) => `${r6(c.maxSlipPct * 100)}%`;
+  const baseOf = (ins) => ins.sym || ins.coin || ins.label;
+  const maxAtMarketMsg = (ins, mx, c) => `Max size at market right now is ${mx.sz.toLocaleString('en-US', { maximumFractionDigits: ins.szDec })} ${baseOf(ins)} (not enough liquidity within ${slipText(c)}). Lower the size or use a limit order.`;
+  const noLiqMsg = (ins, c, skipped) => (skipped > 0 ? `Not enough liquidity for ${ins.label} within ${slipText(c)} of the price right now: your orders of the last few seconds already took the size near the price. Try again in a few seconds.` : `Not enough liquidity for ${ins.label} within ${slipText(c)} of the price.`);
   // the first book received at or after since (ms): waits for it, at most bookMaxAge after since; then one direct read.
   // null: none came (the caller refuses or waits).
   async function bookAfter(m, since, c) {
@@ -450,6 +475,8 @@ function create(o) {
     const c = await config(); const fp = feesFor(c, inst(f.market) || { id: f.market }); const bps = f.liquidity === 'maker' ? fp.maker : fp.taker;
     const fee = r6(f.sz * f.px * bps / 1e4); const i = P.findIndex((p) => p.market === f.market); const pos = i >= 0 ? P[i] : null;
     const n = applyFill(pos ? { sz: +pos.sz, entry: +pos.entry_px } : null, f.side, f.sz, f.px);
+    // the new size on the market's size step; under half a step is flat (no dust row left behind, see onStep)
+    n.sz = onStep(n.sz, f.market); if (!n.sz) n.flipped = false;
     a.balance = r6(+a.balance + n.realized - fee);
     const lev = levOf(a, f.market);
     if (!n.sz) { await t.q('DELETE FROM trade_positions WHERE acct_id=$1 AND market=$2', [a.id, f.market]); if (i >= 0) P.splice(i, 1); }
@@ -652,9 +679,12 @@ function create(o) {
     // execution delay: an order that takes liquidity fills on the first book received execDelayMs after it was sent (no row lock
     // is held while it waits); a limit that no longer crosses that book just rests. An account that cannot trade is refused
     // first, without the wait (everything is checked again under the lock).
+    // pre: the most a market order fills on the book seen when it came in (maxAtMarket), for the depth check under the lock
+    let pre = null;
     if (c.execDelayMs > 0 && (o.type === 'market' || crossing(book))) {
       const a0 = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!a0) bad('That trading account was not found.', 404);
       gateIn(a0, o.reduceOnly ? 'reduce' : 'open');
+      if (o.type === 'market' && !o.reduceOnly) pre = maxAtMarket(a0, o.market, o.side, book, c);
       book = await bookAfter(o.market, t0 + c.execDelayMs, c);
       if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
     }
@@ -673,6 +703,13 @@ function create(o) {
       POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn }); offeredGate(o.market, psz, dirn, sz);
       if (PROP(a) && POL.grows(psz, dirn, sz)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
       POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk, thinOi: thinOiOf(ins) });
+      // a market order that opens, adds or flips is refused before anything fills when it is bigger than the book held within
+      // maxSlipPct of the mid when it came in (owner, Dec 28 2026: "stop it in the ticket"; the ticket shows the same number).
+      // Reduce-only orders and closes are never refused here: they fill what they can and the rest is cancelled, as before.
+      if (o.type === 'market' && !o.reduceOnly && POL.grows(psz, dirn, sz)) {
+        const mx = pre || maxAtMarket(a, o.market, o.side, book, c);
+        if (mx && sz > mx.sz + 1e-12) bad(mx.sz > 0 ? maxAtMarketMsg(ins, mx, c) : noLiqMsg(ins, c, mx.skipped), 409);
+      }
       // the walk this order fills with (market, or a limit crossing the book), after the depth this trader took in the last
       // depthWindowMs; it is reserved now and given back if the order is refused below
       const levels = book ? (o.side === 'buy' ? book.asks : book.bids) : [];
@@ -685,7 +722,7 @@ function create(o) {
       const px = o.type === 'limit' && takes && q.mid > 0 ? INS.roundPx(dirn > 0 ? Math.min(o.px, bound) : Math.max(o.px, bound), ins.szDec) : o.px;
       const w = takes && book ? take(a, o.market, o.side, levels, sz, o.type === 'market' ? bound : px) : null;
       try {
-        if (o.type === 'market' && !(w.filled > 0)) bad(w.skipped > 0 ? `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price right now: your orders of the last few seconds already took the size near the price. Try again in a few seconds.` : `Not enough liquidity for ${ins.label} within ${c.maxSlipPct * 100}% of the price.`, 409);
+        if (o.type === 'market' && !(w.filled > 0)) bad(noLiqMsg(ins, c, w.skipped), 409);
         // the price this order is likely to get, for the margin and size checks: the book walk for market orders; for a crossing
         // limit the walk for what fills and its (bounded) price for the rest, never below that price (a buy is checked at its limit
         // as before; a sell at what it really fills at); a resting limit: its price
@@ -719,7 +756,7 @@ function create(o) {
         if (w) {
           if (w.filled > 0) fills.push(await fill(t, a, P, O, { orderId: ord.id, market: o.market, side: o.side, sz: w.filled, px: w.avg, liquidity: 'taker', kind: o.reduceOnly ? 'close' : 'trade', bookPx: w.best }));
           const left = r10(sz - w.filled);
-          if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${c.maxSlipPct * 100}%${w.skipped > 0 ? ' after the size your orders of the last few seconds took' : ''}).` : '']);
+          if (o.type === 'market') await t.q("UPDATE trade_orders SET status=$2, reason=$3, updated_at=now() WHERE id=$1", [ord.id, left > 0 ? 'cancelled' : 'filled', left > 0 ? `Filled ${w.filled} of ${sz}; the rest was cancelled (not enough liquidity within ${slipText(c)}${w.skipped > 0 ? ' after the size your orders of the last few seconds took' : ''}).` : '']);
           // the rest of a market order never fills: a take profit level left with nothing to close (size 0, waiting) goes too
           if (o.type === 'market' && left > 0) await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: its share of what filled was below the smallest order size', updated_at=now() WHERE parent_id=$1 AND status='waiting' AND leg_pct IS NOT NULL", [ord.id]);
           else if (left <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [ord.id]);
@@ -733,12 +770,13 @@ function create(o) {
     });
   }
   // What the order ticket shows for one market and account (acctId null: signed out): the highest leverage, whether the market is
-  // thin and why, and for prop accounts the open-interest cap (percent, size and about how much in dollars).
+  // thin and why, and for prop accounts the open-interest cap (percent, size and about how much in dollars). maxSlipPct: the ticket's
+  // Max At Market walks its live book within this of the mid (maxAtMarket); engine (PTE) accounts do not send it.
   async function limits(acctId, marketId) {
     const c = await config(); const ins = INS.ID_RE.test(String(marketId || '')) ? inst(marketId) : null; if (!ins) bad('That market is not available.', 404);
     const a = acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null; const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
     const out = { market: ins.id, maxLev: capOf(a || { kind: 'practice' }, ins), marketMaxLev: marketMaxLev(ins), thin: th, thinMaxLev: th ? thinLev() : null, thinOiPct: th && PROP(a) ? c.thinOiPct : null,
-      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, oiPct: null, oiCap: null, oiCapUsd: null };
+      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, oiPct: null, oiCap: null, oiCapUsd: null };
     if (PROP(a)) {
       const frac = POL.oiFrac(a.rules, ins.id, (await controls()).markets, thinOiOf(ins));
       if (frac) { out.oiPct = r6(frac * 100); if (+q.oi > 0) { out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px); } }
@@ -763,7 +801,56 @@ function create(o) {
   }
   async function closePosition(acctId, market, cid) {
     const p = await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1 AND market=$2', [acctId, String(market || '')]); if (!p) bad('There is no open position in that market.', 404);
-    return placeOrder(acctId, { market, cid, side: +p.sz > 0 ? 'sell' : 'buy', type: 'market', sz: Math.abs(+p.sz), reduceOnly: true });
+    // dust (under half a size step, left by partial fills before sizes were kept on the step): cleared, never a 400
+    if (isDust(+p.sz, market)) return clearDust(acctId, market, 'close');
+    // the size sent on the nearest step (parse() rounds down; reduce-only then caps it at the position, so it closes in full)
+    const st = stepOf(market); const sz = st ? Math.max(st, Math.round(Math.abs(+p.sz) / st) * st) : Math.abs(+p.sz);
+    return placeOrder(acctId, { market, cid, side: +p.sz > 0 ? 'sell' : 'buy', type: 'market', sz, reduceOnly: true });
+  }
+  // A dust position: removed with no fill and no balance change (it is worth far less than a cent). Its reduce-only orders go as
+  // when a position closes (those of an entry order still resting wait for it again). In the caller's transaction, which holds the
+  // account's row lock. Audit trade.position.dust_cleared (by: 'close' | 'boot').
+  async function dropDust(t, a, p, by) {
+    await t.q('DELETE FROM trade_positions WHERE acct_id=$1 AND market=$2', [a.id, p.market]);
+    await t.q("UPDATE trade_orders c SET status='waiting', updated_at=now() FROM trade_orders p WHERE c.parent_id=p.id AND c.acct_id=$1 AND c.market=$2 AND c.reduce_only AND c.status='open' AND p.status='open' AND NOT p.reduce_only", [a.id, p.market]);
+    const gone = await t.all("UPDATE trade_orders SET status='cancelled', reason='Position closed', updated_at=now() WHERE acct_id=$1 AND market=$2 AND reduce_only AND status='open' RETURNING id", [a.id, p.market]);
+    if (gone.length) await t.q("UPDATE trade_orders SET status='cancelled', reason='Position closed', updated_at=now() WHERE parent_id = ANY($1::bigint[]) AND status='waiting'", [gone.map((x) => x.id)]);
+    await auditIn(t, a, 'trade.position.dust_cleared', { market: p.market, sz: +p.sz, entry: +p.entry_px, balance: r6(+a.balance), by, cancelled: gone.map((x) => String(x.id)) });
+  }
+  // Close on a dust position: cleared under the account's lock. -> { order: null, fills: [], cleared: { market, sz } | null (already gone) }
+  async function clearDust(acctId, market, by) {
+    return locked(acctId, async (t, a, P) => {
+      const i = P.findIndex((x) => x.market === market); if (i < 0) return { order: null, fills: [], cleared: null };
+      const p = P[i]; if (!isDust(+p.sz, market)) bad('That position changed. Try again.', 409);
+      await dropDust(t, a, p, by); P.splice(i, 1);
+      return { order: null, fills: [], cleared: { market, sz: +p.sz } };
+    });
+  }
+  // At start, once: the dust rows left from before fill() kept sizes on the step (owner, Dec 28 2026: WLD-PERP sz -1e-10 that no
+  // close could match). One transaction with its claim (kv migr.tradedust.v1): a failed run leaves no claim and is tried again at
+  // the next start; a second run (or a second server) finds the claim and does nothing. Our engine's accounts only (PTE owns its
+  // own); account rows are locked in id order, like every other multi-account change. -> number cleared, or null (already ran)
+  // (o.dustKey: a test engine's own claim key; a test engine (scope) without one does not sweep, so it never claims the app's)
+  const DUST_KEY = o.dustKey || 'migr.tradedust.v1';
+  async function dustSweep() {
+    const sc = await scopeIds(); const touched = []; if (sc && !o.dustKey) return null;
+    const n = await db.tx(async (t) => {
+      const claim = await t.one("INSERT INTO kv(k,v) VALUES($1, jsonb_build_object('at', now()::text, 'state', 'claimed')) ON CONFLICT (k) DO NOTHING RETURNING k", [DUST_KEY]); if (!claim) return null;
+      const R = await t.all("SELECT p.acct_id, p.market FROM trade_positions p JOIN trade_accounts a ON a.id=p.acct_id WHERE abs(p.sz) < 0.5 AND (a.engine IS NULL OR a.engine='fs') AND ($1::bigint[] IS NULL OR p.acct_id = ANY($1::bigint[])) ORDER BY p.acct_id, p.market", [sc]);
+      let k = 0;
+      for (const id of [...new Set(R.map((r) => r.acct_id))]) {
+        const a = await t.one('SELECT * FROM trade_accounts WHERE id=$1 FOR UPDATE', [id]); if (!a || notOurs(a)) continue;
+        for (const p of await t.all('SELECT * FROM trade_positions WHERE acct_id=$1 AND abs(sz) < 0.5 ORDER BY market FOR UPDATE', [id])) {
+          if (!isDust(+p.sz, p.market)) continue;
+          await dropDust(t, a, p, 'boot'); k++; if (!touched.includes(+id)) touched.push(+id);
+        }
+      }
+      await t.q("UPDATE kv SET v=jsonb_build_object('at', now()::text, 'state', 'done', 'cleared', $2::int), updated_at=now() WHERE k=$1", [DUST_KEY, k]);
+      return k;
+    });
+    for (const id of touched) evict(id);
+    if (n) console.log(`[trade] cleared ${n} dust position(s)`);
+    return n;
   }
   async function setLeverage(acctId, market, lev) {
     const ins = INS.ID_RE.test(String(market || '')) ? inst(market) : null; if (!ins) bad('That market is not available.');
@@ -1517,6 +1604,7 @@ function create(o) {
   }
   async function start() {
     await controls(true);
+    await dustSweep().catch((e) => console.error('[trade] dust sweep', e.message));
     const sc = await scopeIds();
     const ids = await db.all("SELECT acct_id FROM (SELECT DISTINCT acct_id FROM trade_positions UNION SELECT DISTINCT acct_id FROM trade_orders WHERE status='open') x WHERE $1::bigint[] IS NULL OR acct_id = ANY($1::bigint[])", [sc]);
     for (const r of ids) await refresh(r.acct_id);
@@ -1534,7 +1622,7 @@ function create(o) {
   const PSN = require('./personal').bind({ db, feed, quote, inst, summary, fresh, take, fill, firmAfter, config, locked, scopeIds, acctLabel: (a) => (a.kind === 'practice' ? 'your Practice account' : a.fs_account || 'T' + a.id) });
   E.personal = PSN;
 
-  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, setLeverage, reset, setPositionTpSl, modifyOrder, equityHistory, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
+  return Object.assign(E, { config, ensurePractice, state, history, placeOrder, cancel, cancelAll, closePosition, dustSweep, setLeverage, reset, setPositionTpSl, modifyOrder, equityHistory, processMarket, execResting, checkLiq, liquidate, fundingRun, fundingTick, sweep, start, stop, refresh, levOf, _index: byMarket,
     openProp, byFs, withAccount, withFs, adjust, pauseIn, closeIn, pause, unpause, close, reinstate, setRules, enforce, rollDue, notify, onTx,
     controls, statusNow, marketStatus, lastTick, limits, marketMaxLev, thinOf, _taken: taken });
 }

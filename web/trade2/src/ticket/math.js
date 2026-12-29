@@ -45,6 +45,24 @@ export function walkBook(levels, qty) {
   return { avg: got > 0 ? notional / got : 0, full: rem <= qty * 1e-9 };
 }
 
+/* Max At Market: the most a market order fills now, by the engine's own rule (server/trade/engine.js maxAtMarket): the book's
+   levels within `slip` (0.05 = 5%) of the middle price, after the size this trader took from that side in the last few seconds
+   (`taken`), rounded down to the size step. The server checks the same on its own book and refuses a bigger opening order. */
+export function depthAt(levels, mid, side, slip, taken, step) {
+  if (!(mid > 0) || !(slip > 0)) return 0;
+  const buy = side === 'buy';
+  const bound = mid * (1 + (buy ? 1 : -1) * slip);
+  let gone = taken > 0 ? taken : 0;
+  let got = 0;
+  for (const [p, s] of levels || []) {
+    if (buy ? p > bound + 1e-12 : p < bound - 1e-12) break;
+    let q = s;
+    if (gone > 0) { const g = Math.min(gone, q); gone -= g; q -= g; }
+    got += q;
+  }
+  return floorStep(got, step);
+}
+
 /* How much of the order reduces the open position and how much adds exposure. */
 export function split(pos, side, qty) {
   const opposite = !!pos && (pos.side === 'long') !== (side === 'buy');

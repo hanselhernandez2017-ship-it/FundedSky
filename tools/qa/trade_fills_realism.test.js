@@ -104,8 +104,9 @@ T2('depth: split orders walk the book like one order; the depth stays taken for 
   const D = await practice(); await E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 2 }));
   await assert.rejects(E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 1 })), /already took the size near the price/);
   const k = [...E._taken.keys()].find((x) => x.startsWith(D.user_id + '|BTC-PERP|buy')); assert.equal(E._taken.get(k).reduce((s, x) => s + x.sz, 0), 2);
-  // a refused order (margin) gives its depth back
-  clock.add(5000); btcBook(); const G = await practice();
+  // a refused order (margin) gives its depth back. 1000 BTC fits this book within 5%, not the margin of a $10,000 account
+  // (a market order bigger than the book holds is refused before that: tools/qa/trade_depth.test.js)
+  clock.add(5000); btcBook(); F.setBook('BTC-PERP', [[99.9, 1], [99.8, 1], [99.7, 1], [99.6, 50]], [[100, 1], [101, 1], [102, 1], [103, 5000]]); const G = await practice();
   await assert.rejects(E.placeOrder(G.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 1000 })), /Not enough margin/);
   near((await E.placeOrder(G.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 1 }))).fills[0].px, 100, 1e-9, 'nothing kept from the refused order');
 });
