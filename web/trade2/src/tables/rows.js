@@ -56,6 +56,8 @@ const typeOf = (r) => (r.trail ? 'Trailing Stop' : r.leg ? 'Take Profit ' + r.le
 const roleText = (r) => (r.kind === 'order' ? (r.liquidity === 'maker' ? 'Maker' : 'Taker') : (TYPE_LABEL[r.kind] || cap(r.kind)));
 const dirText = (r) => r.direction || sideWord(r.side);
 const filledPct = (r) => (r.wholePosition || !r.size ? DASH : Math.round(r.filled / r.size * 100) + '%');
+/* order history: the average fill, else the limit price, else (a stop, take profit or stop loss that never filled) its trigger price */
+const pastPx = (r, m) => (r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : r.triggerPrice ? 'Trigger ' + price(r.triggerPrice, m) : 'Market');
 /* order history: a whole-position TP / SL that never filled has no size */
 const pastSize = (r, m) => (r.wholePosition && !r.filled ? span('Position', 'mu') : num(size(r.size || r.filled, m)));
 const pastFilled = (r, m) => (r.wholePosition && !r.filled ? num(DASH, 'mu') : num(size(r.filled, m)));
@@ -170,7 +172,7 @@ export function columns(ctx, tab, perms, narrow) {
     col('trigger', 'Trigger', (r) => r.triggerPrice || 0, orderTrigger),
     cancel
   ];
-  const pastPrice = col('price', 'Price', (r) => r.avgFillPrice || r.price || 0, (r) => num(r.avgFillPrice ? price(r.avgFillPrice, M(r)) : r.price ? price(r.price, M(r)) : 'Market'));
+  const pastPrice = col('price', 'Price', (r) => r.avgFillPrice || r.price || r.triggerPrice || 0, (r) => num(pastPx(r, M(r))));
   const status = col('status', 'Status', (r) => r.status, (r) => statusPill(r));
   const orderId = col('id', 'Order ID', null, (r) => '<button class="tb-id num" data-act="copy" title="Copy Order ID">' + esc(r.id) + '</button>');
   if (tab === 'history' && narrow) return [
@@ -277,7 +279,7 @@ export function cardParts(ctx, tab, r, perms, compact) {
   const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at, true))], ['tb-grid', kv(cells)]], swipe: [] });
   if (tab === 'history') {
     return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + typeOf(r)) + statusPill(r), r.updatedAt,
-      [['Price', num(r.avgFillPrice ? price(r.avgFillPrice, m) : r.price ? price(r.price, m) : 'Market')], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);
+      [['Price', num(pastPx(r, m))], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);
   }
   if (tab === 'fills') {
     return past(sidePill(isLongSide(r.side), dirText(r)) + (isClosing(r) ? shareTrade(r) : ''), r.time,

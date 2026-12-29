@@ -113,8 +113,17 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   ids (`AAPL-PERP`, used for engine accounts before) still resolve: `market.js has/instrument` and every trade route, the stream, the
   logo route, ingest's entry lookup and riskscan read them as the current id; `trade_fills` rows are never rewritten. Market rows send
   `aka: ['AAPL-PERP']` and Trade 2 (`boot.js adoptAliases`, `router.js aliasOf`, `chart/ui.js loadDrawings`) moves the saved market,
-  stars, price alerts, chart size, drawings and `#/trade/` links once. Proxy size gate: position plus this market's waiting orders on
-  the same side, at the class cap (`tradeapi.js checks`). Tests `tools/qa/pte_tradfi.test.js`, `pte_ingest.test.js`.
+  stars, price alerts, chart size, drawings and `#/trade/` links once. Proxy size gate (QA Dec 28, worst case): every opening order already
+  waiting in that market on the order's side counts as filled first, so opposite limits stacked against a position cannot flip it
+  past the class or open-interest cap (refusal adds "Your waiting sell orders ... count as filled"); new, modified and stop orders alike,
+  reduce-only never refused (`tradeapi.js checks`, `capGate`). After a fill that makes the position smaller (a close, reduce-only, a
+  TP / SL, an ingested fill) the newest waiting opening orders that no longer fit are cancelled (`trimOpen`, bell, audit `trade.pte.trim`).
+  Our own engine checks each waiting limit's opening part against margin and the position cap (flips too) when it fills
+  (`engine.js execResting`, "Cancelled when it would fill: ..."). Market rows and the ticker carry the account's leverage
+  (min(market, class cap), `levRow`). Engine restrictions per market (CLOSE_ONLY / FLATTEN / HALT on one instrument or all):
+  `server/pte/restrict.js` (GET /v1/trading every 30 s while asked, at once after a general TRADING_MODE_SET; kv `pte.trading` when the
+  engine does not answer) -> the market's status in the list, header and stream, and per-market refusals ("ETH-USD is close-only right
+  now"). Tests `tools/qa/pte_tradfi.test.js`, `pte_proxy.test.js`, `pte_ingest.test.js`, `trade_engine.test.js`.
 - **Personal risk controls** (owner, Dec 28 2026; design `docs/company/personal-risk.md`): our engine only (engine accounts show
   "not available"). Stricter than the firm rules only; tighten at once, loosen at the next 00:00 UTC (pending, cancellable). A hit
   cancels opening orders, (loss limit, profit lock) closes everything with a book walk within `maxSlipPct` like a stop, never at the

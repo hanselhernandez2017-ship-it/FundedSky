@@ -84,10 +84,11 @@ function reasonOf(a) {
   const w = why(a);
   if (locked(a)) return PAY_LOCK_MSG(a.pay_lock);
   if (!a || a.status === 'active') return null;
-  if (a.status === 'paused') return `This account is paused${w ? ' (' + w + ')' : ''}. You can close positions and cancel orders, but not open new ones.`;
+  // a reason that already says it ("Paused by FundedSky") is the sentence itself, not "paused (Paused by FundedSky)"
+  if (a.status === 'paused') return `This account is ${/^paused\b/i.test(w) ? 'p' + w.slice(1) : 'paused' + (w ? ' (' + w + ')' : '')}. You can close positions and cancel orders, but not open new ones.`;
   if (a.status === 'breached') return `This account broke a rule${w ? ': ' + w : ''}. It can no longer trade.`;
   if (a.status === 'passed') return 'This evaluation has passed, so it can no longer trade.';
-  if (a.status === 'closed') return `This account is closed${w ? ': ' + w : ''}.`;
+  if (a.status === 'closed') return `This account is ${/^closed\b/i.test(w) ? 'c' + w.slice(1) : 'closed' + (w ? ': ' + w : '')}.`;
   if (a.status === 'liquidated') return 'This practice account was liquidated. Reset it to trade again.';
   return 'This account cannot trade right now.';
 }
@@ -126,7 +127,7 @@ function codeOf(st, msg) {
   if (st === 403) return 'forbidden';
   const POL = require('./policy');
   if (m === POL.MSG.halted || / is halted\b/.test(m)) return 'halted';
-  if (m === POL.MSG.close_only || m === require('./offered').MSG) return 'close_only';
+  if (m === POL.MSG.close_only || m === require('./offered').MSG || / is close-only right now\b/.test(m)) return 'close_only';
   if (/^Trading is paused while your payout/.test(m)) return 'pay_lock';
   if (/^New trades are locked by /.test(m)) return 'personal_lock';
   if (/^Rule checks on this account are waiting/.test(m)) return 'checks_wait';
@@ -268,7 +269,7 @@ function mount(app, { h, limit }) {
   // price. A market we price but the engine does not list (removed Dec 28 2026) is left out here, so it is in no list, search or
   // picker; it still answers ticker, book, candles and the stream so a position in it can be watched and closed. The engine's pairs
   // we do not price are shown to engine accounts only (their list is the engine's, PTE().markets()).
-  app.get('/api/trade/markets', h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().markets(); } pub(res, 2); const F = FEED(); const E = ENG(); await Promise.all([E.controls(), OFF().ensure()]); const [c, hl] = await Promise.all([E.config(), highLow()]);
+  app.get('/api/trade/markets', h(async (req, res) => { const pa = await pteOf(req); if (pa) { priv(res, 2); return PTE().markets(pa); } pub(res, 2); const F = FEED(); const E = ENG(); await Promise.all([E.controls(), OFF().ensure()]); const [c, hl] = await Promise.all([E.config(), highLow()]);
     const L = F.list().filter((i) => OFF().exact(i.id)); const top = new Set(L.map((i) => i.id));
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: L.map((i) => marketRow(i, c, hl.get(i.id))), trending: F.trending(F.list().length).filter((id) => top.has(id)).slice(0, 12), feed: F.name, haltAll: E.marketStatus().all }; }));
   // GET /api/trade/logo/:id: the market's logo from the engine's instrument list, read and checked by our server (server/pte/logos.js:
@@ -281,7 +282,7 @@ function mount(app, { h, limit }) {
     if (!r) return res.status(404).set('Cache-Control', 'public, max-age=300').type('text/plain').send('No logo for this market.');
     res.set('Cache-Control', 'public, max-age=86400').type(r.type).send(r.body);
   });
-  app.get('/api/trade/ticker', P, h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().ticker(clean(req.query.m, 60)); } const ins = mkt(req.query.m); pub(res, 2); const F = FEED(); await ENG().controls(); const q = quoteOut(ins.id, F.quote(ins.id)); const s = await F.stats24(ins.id).catch(() => ({}));
+  app.get('/api/trade/ticker', P, h(async (req, res) => { const pa = await pteOf(req); if (pa) { priv(res, 2); return PTE().ticker(clean(req.query.m, 60), pa); } const ins = mkt(req.query.m); pub(res, 2); const F = FEED(); await ENG().controls(); const q = quoteOut(ins.id, F.quote(ins.id)); const s = await F.stats24(ins.id).catch(() => ({}));
     const next = Math.ceil(Date.now() / 3600e3) * 3600e3; return { market: marketRow(ins, await ENG().config(), s), q, high: s.high, low: s.low, nextFunding: next }; }));
   // book and trades from memory only (the stream keeps them current for a watched market); never a Hyperliquid read per request
   app.get('/api/trade/book', P, h(async (req, res) => { if (await pteOf(req)) { priv(res, 1); return PTE().book(clean(req.query.m, 60)); } const ins = mkt(req.query.m); pub(res, 1); const b = FEED().book(ins.id); return { market: ins.id, book: b && Date.now() - b.t < 10000 ? { bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t } : null }; }));

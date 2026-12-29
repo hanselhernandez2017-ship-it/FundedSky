@@ -378,3 +378,31 @@ T2('accounts: one practice account per user, opened once with an audit entry', a
   const [a, b] = await Promise.all([E.ensurePractice(u.id), E.ensurePractice(u.id)]); assert.equal(a.id, b.id); assert.equal(+a.balance, 10000);
   assert.equal(AUD.filter((x) => x[1] === 'trade.account.open' && x[0] === u.id).length, 1);
 });
+// QA Dec 28 (engine accounts), checked on our engine: limits that only closed the position when placed need no margin then, so
+// several stacked against one position used to fill into a short many times the margin allowed (37x on a 10x market). Each waiting
+// limit's opening part is margin-checked when it fills, and the position cap counts a flip too.
+T2('stacked opposite limits: each fill that opens or flips is checked against margin and the position cap, so they cannot pass either', async () => {
+  freshPrices(); const A = await user();
+  F.setBook('BTC-PERP', ladder(99.9, 0.1, 1000, 30, -1), ladder(100.1, 0.1, 1000, 30, 1));
+  await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 900 }));
+  for (let i = 0; i < 5; i++) { const r = await E.placeOrder(A, { cid: 'stk-' + A + '-' + i, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 900, px: 102 }); assert.equal(r.order.status, 'open'); }
+  F.set('BTC-PERP', { mid: 102.5, mark: 102.5 }); F.setBook('BTC-PERP', ladder(102.4, 0.1, 100000, 30, -1), ladder(102.6, 0.1, 100000, 30, 1));
+  for (let i = 0; i < 8; i++) await E.processMarket('BTC-PERP');
+  const st = await E.state(A); const p = st.sum.positions.find((x) => x.market === 'BTC-PERP');
+  assert.ok(!p || Math.abs(p.sz) <= 900, 'at most one flip of 900: ' + (p && p.sz));
+  assert.ok(st.sum.lev <= 10 + 1e-6, 'account leverage within the 10x the margin allows: ' + st.sum.lev);
+  const rows = await db.all("SELECT status, reason FROM trade_orders WHERE acct_id=$1 AND type='limit' ORDER BY id", [A]);
+  assert.ok(rows.filter((r) => r.status === 'cancelled' && /^Cancelled when it would fill: Not enough margin\./.test(r.reason)).length >= 3, JSON.stringify(rows));
+  // the position cap on a flip: long $40,000, one sell limit that would flip to short $61,200 past a $50,000 cap is cancelled when it fills
+  const E2 = ENG.create({ db, feed: F, cfg: Object.assign({}, CFG, { maxPositionNotional: 50000 }), scope: MINE, audit: async () => {} });
+  freshPrices(); const B = await user(); await E2.setLeverage(B, 'BTC-PERP', 20);
+  F.setBook('BTC-PERP', ladder(99.9, 0.1, 1000, 30, -1), ladder(100.1, 0.1, 1000, 30, 1)); F.set('BTC-PERP', { mid: 100, mark: 100 });
+  await E2.placeOrder(B, market({ market: 'BTC-PERP', side: 'buy', sz: 400 }));
+  const fl = await E2.placeOrder(B, { cid: 'flip-' + B, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 1000, px: 102 }); assert.equal(fl.order.status, 'open');
+  F.set('BTC-PERP', { mid: 102.5, mark: 102.5 }); F.setBook('BTC-PERP', ladder(102.4, 0.1, 100000, 30, -1), ladder(102.6, 0.1, 100000, 30, 1));
+  await E2.processMarket('BTC-PERP');
+  const o2 = await db.one('SELECT status, reason FROM trade_orders WHERE id=$1', [fl.order.id]);
+  assert.equal(o2.status, 'cancelled'); assert.match(o2.reason, /^Cancelled when it would fill: A position can be at most \$50,000 of value\./);
+  assert.equal((await E2.state(B)).sum.positions[0].sz, 400, 'the long is untouched');
+  freshPrices();
+});

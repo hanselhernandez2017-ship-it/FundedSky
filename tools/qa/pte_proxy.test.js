@@ -302,6 +302,41 @@ test("a payout's close-only mode shows the payout message, not 'paused'", async 
   }
 });
 
+test('an engine restriction on one market shows on that market and is said per market; the account and other markets trade', async (t) => {
+  if (skip()) return t.skip('no local server, database or fake engine');
+  await fake('/_fake/mark', { instrumentId: 'ETHUSDT-PERP', price: 3400 });
+  await fake('/_fake/mark', { instrumentId: 'SOLUSDT-PERP', price: 150 });
+  const ord = (market, b) => post('/api/trade/order', U.a.tok, Object.assign({ acct: acct(), cid: cid(), market, side: 'buy', type: 'market' }, b));
+  const rowOf = async (id) => (await get('/api/trade/markets?acct=' + acct(), U.a.tok)).json.markets.find((x) => x.id === id);
+  // QA Dec 28: only ETH close-only on the engine; ETH still read "open" and a buy said "This account is paused (close-only mode)"
+  await fake('/_fake/halt', { mode: 'CLOSE_ONLY', instrumentId: 'ETHUSDT-PERP', reason: 'qa' });
+  await fake('/_fake/halt', { mode: 'HALT', instrumentId: 'SOLUSDT-PERP', reason: 'qa' });
+  try {
+    const s = await st(); assert.equal(s.acct.status, 'active'); assert.equal(s.acct.canTrade, true, 'the account is not paused');
+    let r = await ord('ETH-PERP', { sz: 0.1 });
+    assert.equal(r.status, 409, JSON.stringify(r.json)); assert.equal(r.json.code, 'close_only');
+    assert.match(r.json.error, /^ETH-USD is close-only right now \(set by the trading engine\)\. You can close or reduce your position and cancel orders, but not open or add to one\.$/);
+    // now known here too: refused before the engine, the same sentence; the list, the header and the ticker show it
+    r = await ord('ETH-PERP', { sz: 0.1 }); assert.equal(r.json.code, 'close_only'); assert.match(r.json.error, /^ETH-USD is close-only right now/);
+    assert.equal((await rowOf('ETH-PERP')).status, 'close_only');
+    const tk = await get('/api/trade/ticker?m=ETH-PERP&acct=' + acct(), U.a.tok); assert.equal(tk.json.q.status, 'close_only');
+    r = await ord('SOL-PERP', { sz: 1 }); assert.equal(r.status, 409); assert.equal(r.json.code, 'halted');
+    assert.match(r.json.error, /^SOL-USD is halted by the trading engine right now\./);
+    const sol = await rowOf('SOL-PERP'); assert.equal(sol.status, 'halted'); assert.equal(sol.halted, true);
+    assert.equal((await rowOf('BTC-PERP')).status, 'open');
+    r = await ord('BTC-PERP', { sz: 0.01 }); assert.equal(r.status, 200, 'another market trades: ' + JSON.stringify(r.json));
+    r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  } finally {
+    await fake('/_fake/halt', { mode: 'OPEN', instrumentId: 'ETHUSDT-PERP', reason: 'qa' });
+    await fake('/_fake/halt', { mode: 'OPEN', instrumentId: 'SOLUSDT-PERP', reason: 'qa' });
+  }
+  // lifted: a copy over 2 s old is read again before an order is refused
+  await sleep(2100);
+  let r = await ord('ETH-PERP', { sz: 0.1 }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'ETH-PERP', cid: cid() }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal((await rowOf('ETH-PERP')).status, 'open');
+});
+
 test('an engine halt says closes are refused too (one sentence for the state, orders and closes)', async (t) => {
   if (skip()) return t.skip('no local server, database or fake engine');
   let r = await post('/api/trade/order', U.a.tok, { acct: acct(), cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.01 }); assert.equal(r.status, 200, JSON.stringify(r.json));

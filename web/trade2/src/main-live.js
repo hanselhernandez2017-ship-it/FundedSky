@@ -9,9 +9,12 @@
 import { boot } from './boot.js';
 import { createLiveEngine } from './engine/live/index.js';
 
-/* the disclosure from the old platform page (web/trade/trade.js), word for word */
-const disclosure = (delayMs) => 'Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book: orders that take liquidity fill on the book about '
-  + delayMs / 1000 + ' s after you place them, and size you took in the last few seconds is not offered to you again. Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).';
+/* the disclosure from the old platform page (web/trade/trade.js), word for word, for accounts on our own engine; an account on the
+   trading engine (html.t2-pte, set by boot.js for the selected account) shows the engine's own line instead (its fills are not ours) */
+const disclosure = (delayMs) => '<span class="t2-disc-fs">Simulated trading: no real money and no orders on any exchange. Fills use live public market data, with slippage modelled on the order book: orders that take liquidity fill on the book about '
+  + delayMs / 1000 + ' s after you place them, and size you took in the last few seconds is not offered to you again.</span>'
+  + '<span class="t2-disc-pte">Simulated trading on our trading engine partner: no real money and no orders on any exchange. Fills follow its order book.</span>'
+  + ' Charts by <a href="https://www.tradingview.com/" rel="noopener">TradingView</a> Lightweight Charts™ (<a href="/static/lwc-LICENSE.txt">Licence</a>).';
 
 boot((q) => {
   const prefix = /^\/trade(\/|$)/.test(location.pathname) ? '/trade/' : '/';

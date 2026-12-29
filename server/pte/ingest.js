@@ -43,7 +43,7 @@
 //   bridge.mirror(t, ta, { events }) copies balance, days and phase into accounts in the same transaction, and bridge.kick() after
 //   the commit sends the same emails, bell, Discord, Phase 2 and agreement steps as for our engine's accounts.
 // Sequence-0 items (outside any account journal; from the inbox or the stream): platform TRADING_MODE_SET (empty accountId) -> kv
-//   pte.trading + audit; one naming an account: not ours -> passed over (inbox error 'account is not ours'), ours -> audit only;
+//   pte.trading + audit + server/pte/restrict.js note() (the market's status for every engine account); one naming an account: not ours -> passed over (inbox error 'account is not ours'), ours -> audit only;
 //   RISK_FLAG -> pte_flags (flag_id = String(engine flag id), as adminapi reviews it; alert only), DAILY_REPORT -> kv
 //   pte.daily_report, PING and the rest -> nothing.
 // Single runner: server/lease.js key pte.ingest (Railway can run two instances during a deploy). Only the holder streams, sweeps
@@ -85,6 +85,8 @@ const deps = {
   payouts: () => { try { require.resolve('./payouts'); } catch (e) { return null; } return require('./payouts'); },
   // after a batch with fills: the position TP / SL follows the new size (server/pte/tradeapi.js syncTpSl); not awaited
   tpsl: (ta, instrumentIds) => require('./tradeapi').afterFills(ta, instrumentIds),
+  // the engine's per-market restrictions (server/pte/restrict.js): a general TRADING_MODE_SET is noted there at once
+  restrict: () => require('./restrict'),
   // our id for an engine instrument id, as Trade 2 shows it (server/pte/market.js ourId: the loaded list with its overrides first,
   // else instruments.fromPte); null when neither knows it
   ourId: (pid) => { try { return require('./market').ourId(pid); } catch (e) { return INS.fromPte(pid); } }
@@ -657,6 +659,8 @@ async function handleZero(ev) {
         break;
       }
       await db.q("INSERT INTO kv(k,v) VALUES('pte.trading', jsonb_build_object($1::text, $2::jsonb)) ON CONFLICT (k) DO UPDATE SET v = kv.v || jsonb_build_object($1::text, $2::jsonb), updated_at=now()", [k, JSON.stringify(v)]);
+      // the market status every engine account sees (server/pte/restrict.js reads kv pte.trading when the engine does not answer)
+      try { deps.restrict().note(k, v); } catch (e) { opts.warn('[pte ingest] restriction note: ' + errMsg(e)); }
       await db.q("INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,'pte.trading_mode','pte',$1)", [JSON.stringify(Object.assign({ instrumentId: k }, v))]);
       break;
     }

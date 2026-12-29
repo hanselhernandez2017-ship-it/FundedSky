@@ -285,3 +285,61 @@ test('engine account: the list is the engine\'s 131; an engine pair we do not pr
   const close = await post('/api/trade/close?acct=' + A, U.tok, { market: 'XYZ-CRWD-PERP', cid: cid() });
   assert.equal(close.status, 200, JSON.stringify(close.json));
 });
+
+test('engine account: leverage shown per market is this account\'s (class cap), not the market\'s maximum', async (t) => {
+  if (skip()) return t.skip('no local lane, database or fake engine');
+  const A = 'T' + T;
+  const L = await get('/api/trade/markets?acct=' + A, U.tok); assert.equal(L.status, 200);
+  const by = Object.fromEntries(L.json.markets.map((x) => [x.id, x]));
+  assert.equal(by['XYZ-AAPL-PERP'].maxLev, R.PERPS_LEV.equity, 'stocks: the stock class cap (4x), not the instrument\'s 20x');
+  assert.equal(by['BTC-PERP'].maxLev, R.PERPS_LEV.btc_eth, 'BTC: the account\'s 10x, not "Up To 20x"');
+  assert.equal(by['XYZ-CRWD-PERP'].maxLev, 3, 'never above the instrument\'s own 3x');
+  const tk = await get('/api/trade/ticker?m=XYZ-AAPL-PERP&acct=' + A, U.tok); assert.equal(tk.status, 200); assert.equal(tk.json.market.maxLev, R.PERPS_LEV.equity, 'the header reads the same');
+  const pub = await get('/api/trade/markets'); assert.equal(pub.status, 200, 'the public list is unchanged');
+});
+
+test('engine account: opposite limits stacked against a position count as filled (worst case); reduce-only always passes; modify and a close are checked too', async (t) => {
+  if (skip()) return t.skip('no local lane, database or fake engine');
+  const A = 'T' + T; const MK = 'XYZ-CRWD-PERP';
+  await fake('/_fake/mark', { instrumentId: 'CRWDUSDT-PERP', price: 480 });
+  const ord = (b) => post('/api/trade/order?acct=' + A, U.tok, Object.assign({ cid: cid(), market: MK }, b));
+  const openOf = async () => ((await get('/api/trade/account?acct=' + A, U.tok)).json.orders || []).filter((x) => x.market === MK && x.status === 'open');
+  const posOf = async () => { const s = (await get('/api/trade/account?acct=' + A, U.tok)).json; const p = s.sum.positions.find((x) => x.market === MK); return p ? p.sz : 0; };
+  try {
+    // long 20 (~$9,600; the fixed $10,000 cap for this pair, under 3x the $5,000 equity)
+    const buy = await ord({ side: 'buy', type: 'market', sz: 20 }); assert.equal(buy.status, 200, JSON.stringify(buy.json));
+    // QA Dec 28: sell limits that each are no bigger than the position used to skip every size gate. Now each is judged as if the
+    // waiting sells filled first: 20 (back to flat) and 15 (short 15, ~$7,200) fit; 10 more (short 25, ~$12,000) does not
+    const s1 = await ord({ side: 'sell', type: 'limit', px: 500, sz: 20 }); assert.equal(s1.status, 200, JSON.stringify(s1.json));
+    const s2 = await ord({ side: 'sell', type: 'limit', px: 500, sz: 15 }); assert.equal(s2.status, 200, JSON.stringify(s2.json));
+    const s3 = await ord({ side: 'sell', type: 'limit', px: 500, sz: 10 }); assert.equal(s3.status, 400, JSON.stringify(s3.json));
+    assert.equal(s3.json.code, 'position_limit');
+    assert.match(s3.json.error, /at most \$10,000 of value on this account \(the limit for this market\)\. Your waiting sell orders in CRWD-USD count as filled: cancel some of them, or send this order as Reduce Only\./);
+    // a stop on the same side counts the same way
+    const st3 = await ord({ side: 'sell', type: 'stop-market', trigger: 400, sz: 10 }); assert.equal(st3.status, 400, JSON.stringify(st3.json));
+    // reduce-only is never refused by the caps, resting or at market
+    const ro = await ord({ side: 'sell', type: 'limit', px: 600, sz: 20, reduceOnly: true }); assert.equal(ro.status, 200, JSON.stringify(ro.json));
+    const rm = await ord({ side: 'sell', type: 'market', sz: 5, reduceOnly: true }); assert.equal(rm.status, 200, JSON.stringify(rm.json));
+    for (let i = 0; i < 20 && (await posOf()) !== 15; i++) await sleep(100);
+    assert.equal(await posOf(), 15);
+    // modify: the 15 to 25 (with the other 20: short 30, $15,000 at its price, past 3x and $10,000) is refused; to 10 (short 15) fits
+    const id2 = s2.json.order.id;
+    const m1 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 25 }); assert.equal(m1.status, 400, JSON.stringify(m1.json)); assert.equal(m1.json.code, 'position_limit');
+    const m2 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 10 }); assert.equal(m2.status, 200, JSON.stringify(m2.json));
+    // a close takes the position to flat: the sells left (20 + 10: short 30 if both fill) no longer fit, so the newest is cancelled
+    const cl = await post('/api/trade/close?acct=' + A, U.tok, { market: MK, cid: cid() }); assert.equal(cl.status, 200, JSON.stringify(cl.json));
+    let left = [];
+    for (let i = 0; i < 40; i++) { left = (await openOf()).filter((x) => x.side === 'sell' && !x.reduceOnly); if (left.length === 1) break; await sleep(100); }
+    assert.deepEqual(left.map((x) => [x.id, x.sz]), [[s1.json.order.id, 20]], 'the oldest (20) stays, the newest (10) is cancelled');
+    const au = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='trade.pte.trim' ORDER BY id DESC LIMIT 1", ['T' + T]);
+    assert.ok(au && au.meta.cancelled.length === 1 && au.meta.cancelled[0].id === id2, JSON.stringify(au));
+    // the price passes the sells: short 20 at most, never the 30 the stack could have made
+    await fake('/_fake/mark', { instrumentId: 'CRWDUSDT-PERP', price: 501 });
+    let p = 0; for (let i = 0; i < 30; i++) { p = await posOf(); if (p) break; await sleep(100); }
+    assert.equal(p, -20);
+  } finally {
+    await post('/api/trade/cancel-all?acct=' + A, U.tok, {});
+    await post('/api/trade/close?acct=' + A, U.tok, { market: MK, cid: cid() });
+    await fake('/_fake/mark', { instrumentId: 'CRWDUSDT-PERP', price: 480 });
+  }
+});
