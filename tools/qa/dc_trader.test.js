@@ -165,8 +165,8 @@ dbt('/account: up to 5 open accounts, each a SkyX account (T<id>) with equity, d
   assert.equal(r.now.type, 5); assert.ok(r.body.embeds.length >= 1 && r.body.embeds.length <= 5);
   assert.equal(r.body.embeds.length, Math.min(5, want.length));
   for (const e of r.body.embeds) {
-    assert.equal(e.color, 0x7CC4FF); const x = want.find((y) => e.title.startsWith('T' + y.tid + ' · ')); assert.ok(x, 'one of the trader\'s own open accounts: ' + e.title);
-    assert.equal(e.title, `T${x.tid} · $${x.size / 1000}K ${PLANS[x.plan]} ${x.kind === 'evaluation' ? 'Evaluation' : 'Funded'}`);
+    assert.equal(e.color, 0x7CC4FF); const x = want.find((y) => e.title.startsWith(y.id + ' · ')); assert.ok(x, 'one of the trader\'s own open accounts: ' + e.title);
+    assert.equal(e.title, `${x.id} · $${x.size / 1000}K ${PLANS[x.plan]} ${x.kind === 'evaluation' ? 'Evaluation' : 'Funded'}`);
     assert.match(e.description, /on SkyX$/);
     const S = x.rules; assert.equal(S.mode, 'perps');
     assert.ok(fieldOf(e, 'Equity').value.startsWith(money(x.balance) + ' ('), 'equity of a flat account is its balance: ' + fieldOf(e, 'Equity').value);
@@ -198,7 +198,7 @@ dbt('/account <id>: payout eligibility is finconn\'s (rules.payoutQuote plus the
 dbt('an account with no SkyX account yet says so, and /rules has nothing to show', async () => {
   const id = await mkAcct(TRADER, 'P1', 'evaluation', 'active', 'classic', 25000);
   try {
-    const r = await ask(cmd('account', { account: id })); const e = r.body.embeds[0]; assert.equal(e.title, 'Pending · $25K Classic Evaluation'); assert.match(fieldOf(e, 'SkyX Account').value, /^Not opened yet/);
+    const r = await ask(cmd('account', { account: id })); const e = r.body.embeds[0]; assert.equal(e.title, `${id} · $25K Classic Evaluation`); assert.match(fieldOf(e, 'SkyX Account').value, /^Not opened yet/);
     assert.match((await ask(cmd('rules', { account: id }))).body.content, /has no SkyX account yet/);
   } finally { await dbm.q('DELETE FROM accounts WHERE id=$1', [id]); }
 });
@@ -217,11 +217,11 @@ dbt('/account: an own breached or closed account says so; a value that is not an
   assert.match((await ask(cmd('account', { account: gone.id }))).body.content, new RegExp(`^${gone.id} is (breached|closed)`));
   assert.match((await ask(cmd('account', { account: '<@1> hi' }))).body.content, /not an account number/);
 });
-dbt('autocomplete: only the asker\'s open accounts with their T<id>, at most 25, filtered by what they type; nothing for strangers', async () => {
+dbt('autocomplete: only the asker\'s open accounts with their FundedSky id, at most 25, filtered by what they type; nothing for strangers', async () => {
   const mine = await openAccounts(TRADER);
   const all = (await DC.handle(C, auto('account', 'account', ''), true)).now;
   assert.equal(all.type, 8); assert.deepEqual(all.data.choices.map((c) => c.value).sort(), mine.map((x) => x.id).sort().slice(0, 25));
-  assert.ok(all.data.choices.every((c) => c.name.length <= 100 && new RegExp('^' + c.value + ' · T\\d+ · \\$').test(c.name)));
+  assert.ok(all.data.choices.every((c) => c.name.length <= 100 && new RegExp('^' + c.value + ' · \\$').test(c.name)));
   const one = mine[0].id; const f = (await DC.handle(C, auto('rules', 'account', one.slice(-4).toLowerCase()), true)).now.data.choices; assert.ok(f.some((c) => c.value === one));
   const byT = (await DC.handle(C, auto('rules', 'account', 't' + mine[0].tid), true)).now.data.choices; assert.ok(byT.some((c) => c.value === one), 'typing the T number finds the account');
   assert.deepEqual((await DC.handle(C, auto('account', 'account', '', NOBODY), true)).now.data.choices, []);
@@ -229,7 +229,7 @@ dbt('autocomplete: only the asker\'s open accounts with their T<id>, at most 25,
 dbt('/rules <id>: the perps rule rows for that account, from its own snapshot', async () => {
   const want = await openAccounts(TRADER); const ev = want.find((x) => x.kind === 'evaluation');
   const r = await ask(cmd('rules', { account: ev.id })); const e = r.body.embeds[0]; const S = ev.rules;
-  assert.equal(e.title, 'Rules for This Account'); assert.ok(e.description.includes('T' + ev.tid)); assert.equal(e.color, 0x7CC4FF);
+  assert.equal(e.title, 'Rules for This Account'); assert.ok(e.description.includes(ev.id)); assert.equal(e.color, 0x7CC4FF);
   const names = e.fields.map((f) => f.name);
   for (const k of ['Profit Target', 'Max Loss (Static)', 'Daily Loss Limit', 'Leverage: BTC and ETH', 'Leverage: Top 10 Coins', 'Leverage: Other Crypto', 'Leverage: Stocks and Indices', 'Leverage: Commodities', 'Trading Hours']) assert.ok(names.includes(k), k);
   assert.ok(!names.includes('Leverage: Forex'), 'forex is 0x: not listed');

@@ -87,21 +87,30 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
     const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
     x.status = tight ? 'Careful' : 'Active'; x.st = tight ? 'no' : 'ok';
   }
+  // the trader's own lock (Risk Settings, trade/personal.js): the account stays Active, new trades are locked until a UTC time
+  const prow = ta.status === 'active' && (C.plocks || {})[ta.id];
+  if (prow) {
+    const PS = require('./trade/personal'); const now = new Date(); const L = PS.lockOf(PS.effective(prow, now), now);
+    if (L) x.perps.lock = { title: L.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + (PS.TITLE[L.why] || 'Your Risk Settings'), until: L.until.toISOString().slice(11, 16) };
+  }
   const url = (() => { try { return require('./trade/bridge').tradeUrl(); } catch (e) { return 'https://trade.fundedsky.com'; } })();
   x.perps.url = ta.status === 'active' || ta.status === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;
 }
+// Rule and close dates on a perps account are UTC days, as the rules are (the futures catalog keeps New York, util.shortDate)
+const utcShort = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
 // An account closed by staff shows this instead of the staff reason, which can hold internal notes or Risk alert ids (the reason stays for staff and in the audit log)
 const STAFF_CLOSED = 'Closed after a review by our risk team';
 // Two-step accounts only (one-step output has no "two" key): the plan's name with its route, the phase this account is, the
 // two phases' targets, the date Phase 1 passed (steps.passed on Phase 1, steps.phase1.passed_at on Phase 2; passed_at stays empty
 // on Phase 1) and the ids of the neighbouring phases. stage: 1 = Phase 1, 2 = Phase 2, 3 = funded.
 function twoView(cat, a, r, C) {
+  const dayOf = R.isPerps(cat, a) ? utcShort : shortDate;
   const st = a.steps || {}; const funded = a.kind === 'funded'; const stage = funded ? 3 : R.stageOf(a) === 2 ? 2 : 1;
   const root = st.root || (stage === 1 ? a.id : ''); const ph1 = stage === 2 && st.phase1 ? st.phase1 : null;
   const p1id = stage === 1 ? a.id : root; const p1 = (C.accts || []).find((y) => y.id === p1id);
   const p1pass = stage === 1 ? st.passed : ph1 ? ph1.passed_at : p1 && p1.steps ? p1.steps.passed : '';
   const p2id = stage === 1 ? st.phase2 || '' : stage === 2 ? a.id : a.parent_id || '';
-  return { name: require('./catalog').displayName(a.plan, { cat }), stage, p1: p1id && p1id !== a.id ? p1id : '', p2: p2id && p2id !== a.id ? p2id : '', p1passed: p1pass ? shortDate(p1pass) : '', targets: Array.isArray(r.targets) ? r.targets : [], passedP1: stage === 1 && !!st.passed };
+  return { name: require('./catalog').displayName(a.plan, { cat }), stage, p1: p1id && p1id !== a.id ? p1id : '', p2: p2id && p2id !== a.id ? p2id : '', p1passed: p1pass ? dayOf(p1pass) : '', targets: Array.isArray(r.targets) ? r.targets : [], passedP1: stage === 1 && !!st.passed };
 }
 function acctView(cat, a, C) {
   const { pays, ordById, cbOrders, accts, compsAll, today } = C; const OPEN = core.OPEN_PAY;
@@ -135,16 +144,17 @@ function acctView(cat, a, C) {
   if (a.today_date === today && today_pnl) curve.push(bal);
   const steps = [];
   const sp = a.steps || {};
-  if (sp.passed) steps.push(['Passed', shortDate(sp.passed)]);
-  if (sp.agreement) steps.push(['Agreement Signed', shortDate(sp.agreement)]);
-  if (sp.activation) steps.push(['Activation Fee Paid', shortDate(sp.activation)]);
-  if (sp.funded) steps.push(['Funded Account Created', shortDate(sp.funded)]);
+  const perps = R.isPerps(cat, a); const dayOf = perps ? utcShort : shortDate; const closedAt = a.breached_at || a.closed_at;
+  if (sp.passed) steps.push(['Passed', dayOf(sp.passed)]);
+  if (sp.agreement) steps.push(['Agreement Signed', dayOf(sp.agreement)]);
+  if (sp.activation) steps.push(['Activation Fee Paid', dayOf(sp.activation)]);
+  if (sp.funded) steps.push(['Funded Account Created', dayOf(sp.funded)]);
   const x = {
     id: a.id, kind, base: a.kind, phase: a.phase, pid: a.plan, instant: a.plan === 'instant', size: K(a.size), sz: a.size, platform: require('./util').platformName(a.platform),
     bal: round2(bal), held: round2(heldBal), onHold: round2(pendGross), start, today: round2(today_pnl), dllUsed: Math.max(0, -today_pnl), days: a.days_traded, best: Number(a.best_day),
     status, st, bought: shortDate(a.created_at), order: o ? o.code : '', peak: Number(a.peak_eod), addons: a.addons || [],
-    cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? shortDate(a.funded_at) : '', steps,
-    closed: a.breached_at ? shortDate(a.breached_at) : a.closed_at ? shortDate(a.closed_at) : '', breach: a.sim && a.sim.staffClosed ? STAFF_CLOSED : a.breach_reason || '',
+    cycle: (a.payout_count || 0) + 1, paid: Number(a.paid_total), payouts: a.payout_count || 0, funded: a.funded_at ? dayOf(a.funded_at) : '', steps,
+    closed: closedAt ? dayOf(closedAt) + (perps ? ' UTC' : '') : '', breach: a.sim && a.sim.staffClosed ? STAFF_CLOSED : a.breach_reason || '',
     plan: p.name, planShort: p.short, rv: 1, dll: r.dllOff ? 0 : r.dll, dllOff: !!r.dllOff || !r.dll, dllMode: r.dllMode, ddAmt: r.maxLoss, ddLabel: { eod: 'Max Loss (Trailing, End of Day)', intraday: 'Max Loss (Trailing, Intraday)', static: 'Max Loss (Static)', [R.TRAIL]: R.ML_LABEL[R.TRAIL] }[r.ddType] || 'Max Loss (Trailing, End of Day)', ct: R.allowedContracts(r, a), ctMax: r.fullContracts || r.contracts, scaling: !!r.scaling, minDays: r.minDays || 0, consOff: !!r.consOff, newsTxt: r.news ? `No new orders ${r.news.win} min before and after` : 'Allowed', holdTxt: r.overnight === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET each day` : r.weekend === false ? `Flat by ${require('./ruletable').t12(r.closeAt)} ET Friday` : 'Allowed', scalpTxt: r.scalp ? `Trades under ${r.scalp.hold}s: max ${r.scalp.pct}% of profit` : 'Allowed', idleDays: r.inactivity || 0,
     cons: r.consistency, split: r.split || cat.fundedCommon.split, buffer: r.kind === 'funded' ? (r.buffer != null ? r.buffer : r.cushion) || 0 : 0,
     floor: Number(a.floor), price: s.price, activation: s.activation || 0, payoutMin: r.payoutMin, winDayMin: r.winDayMin, freeResets: a.free_resets, resetAddon: (a.addons || []).includes('reset'), resets: a.reset_count,
@@ -253,11 +263,12 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
+  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); }
   // engine (PTE) accounts: live equity and open positions from the engine (short cache; unreadable -> not live, see liveEquity)
   const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads
   for (const a of accts) {
-    const x = acctView(cat, a, { tas, tpos, plive, pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
+    const x = acctView(cat, a, { tas, tpos, plocks, plive, pays, ordById, cbOrders, accts, compsAll, today, dd: daysBy[a.id] || [], trs: tradesBy[a.id] || [] });
     (a.phase === 'closed' ? HIST : ACC).push(x);
   }
 

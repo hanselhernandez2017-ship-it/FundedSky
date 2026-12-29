@@ -260,5 +260,5 @@ test('fills.loginVars: SkyX gives trade_url, trade_cta and no login', async () =
   if (!DB_OK) return;
   const v = await require('../../server/fills').loginVars('FundedSky Trade');
   assert.equal(v.trade_cta, 'Open SkyX'); assert.match(v.trade_url, /^https?:\/\/trade\./); assert.equal(v.trade_acct, ''); assert.equal(v.login, ''); assert.equal(v.platform_live, true);
-  const A = await buy(); const w = await require('../../server/fills').loginVars('FundedSky Trade', A.id); assert.equal(w.trade_acct, 'T' + A.ta.id);
+  const A = await buy(); const w = await require('../../server/fills').loginVars('FundedSky Trade', A.id); assert.equal(w.trade_acct, A.id); assert.ok(w.trade_url.endsWith('/?acct=T' + A.ta.id)); assert.match(w.login_note, new RegExp('pick account ' + A.id + ' '));
 });
