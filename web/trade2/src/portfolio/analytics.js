@@ -98,8 +98,11 @@ function anStatus(d) {
   const tone = (p) => (p == null ? '' : p >= 80 ? 'no' : p >= 60 ? 'wa' : 'ok');
   if (s.target) rows.push(prog('Profit Target', anPct(s.target.pct), s.target.pct, s.target.pct >= 100 ? 'ok' : '', `${anSg(s.target.gain)} of ${anUsd(s.target.amount)}, closed P&L`));
   if (s.maxLoss) rows.push(prog('Drawdown Used', s.maxLoss.pct == null ? 'Not Live' : anPct(s.maxLoss.pct), s.maxLoss.pct || 0, tone(s.maxLoss.pct), s.maxLoss.used == null ? NL : `${anUsd(s.maxLoss.used)} of ${anUsd(s.maxLoss.amount)}. ${s.maxLoss.trailing ? 'Trailing floor' : 'Floor'} ${anUsd(s.maxLoss.floor)}`));
-  if (s.daily && open) rows.push(prog('Daily Loss Used', s.daily.pct == null ? 'Not Live' : anPct(s.daily.pct), s.daily.pct || 0, tone(s.daily.pct), `${s.daily.used == null ? NL : `${anUsd(s.daily.used)} of ${anUsd(s.daily.amount)}`}. Today started at ${anUsd(s.daily.dayStart)}. Resets in <span data-anreset="${esc(s.daily.resetsAt)}">${anUntil(s.daily.resetsAt)}</span>`));
-  rows.push(`<div class="an-prog"><div class="l"><span>Days Remaining</span><b>${open ? 'Unlimited' : 'Ended'}</b></div><small>${s.tradingDays} trading ${s.tradingDays === 1 ? 'day' : 'days'} so far</small></div>`);
+  /* engine account, today's 00:00 UTC start not in from the trading platform yet (server/analytics.js status daily.stale): Updating */
+  if (s.daily && open && s.daily.stale) rows.push(prog('Daily Loss Used', 'Updating', 0, '', `Today\u2019s 00:00 UTC start is on its way from the trading platform. Your ${anUsd(s.daily.amount)} limit still applies. Resets in <span data-anreset="${esc(s.daily.resetsAt)}">${anUntil(s.daily.resetsAt)}</span>`));
+  else if (s.daily && open) rows.push(prog('Daily Loss Used', s.daily.pct == null ? 'Not Live' : anPct(s.daily.pct), s.daily.pct || 0, tone(s.daily.pct), `${s.daily.used == null ? NL : `${anUsd(s.daily.used)} of ${anUsd(s.daily.amount)}`}. Today started at ${anUsd(s.daily.dayStart)}. Resets in <span data-anreset="${esc(s.daily.resetsAt)}">${anUntil(s.daily.resetsAt)}</span>`));
+  rows.push(`<div class="an-prog"><div class="l"><span>Days Remaining</span><b>${open ? 'Unlimited' : s.opening ? 'Not Open Yet' : 'Ended'}</b></div><small>${s.tradingDays} trading ${s.tradingDays === 1 ? 'day' : 'days'} so far</small></div>`);
+  if (s.opening) return anPanel('Account Status', `<div class="an-st">${rows.join('')}</div>`, bd(s.opening === 'setup' ? 'Setup Problem' : 'Opening', s.opening === 'setup' ? 'no' : 'wa'));
   return anPanel('Account Status', `<div class="an-st">${rows.join('')}</div>`, bd({ active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[s.state] || 'Active', s.state === 'breached' ? 'no' : s.state === 'paused' ? 'wa' : s.state === 'closed' ? 'pl' : 'ok'));
 }
 

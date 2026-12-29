@@ -49,6 +49,7 @@ function model(a, now) {
   const switchBtn = '<button type="button" class="btn sm" data-act="switch">Switch Account</button>';
   if (a.status === 'breached') return { tone: 'no', icon: ICON.warn, lead: 'Account Breached.', body: (a.statusReason || '') + ' This account is read only.', actions: switchBtn + dashboardLink('Open Dashboard') };
   if (a.status === 'passed') return { tone: 'sk', icon: ICON.check, lead: 'Account Passed.', body: (a.statusReason || '') + ' This account is read only. Your next step opens from your dashboard.', actions: switchBtn + dashboardLink('Open Dashboard') };
+  if (a.status === 'halted' && a.opening) return { tone: a.opening === 'setup' ? 'no' : 'wa', icon: ICON.warn, lead: (a.opening === 'setup' ? 'Setup Problem' : 'Opening') + '.', body: a.statusReason || '', actions: dashboardLink('Open Dashboard') };
   if (a.status === 'halted') {
     return { tone: 'wa', icon: ICON.warn, lead: 'Trading Halted.', body: a.statusReason || 'No new orders for now. You can still cancel orders.', actions: '' };
   }
@@ -57,7 +58,7 @@ function model(a, now) {
   const pl = a.status === 'close-only' && a.personal && a.personal.locked && a.personal.lock && a.statusReason === a.personal.lock.msg ? a.personal.lock : null;
   if (pl) return { tone: 'wa', icon: ICON.lock, lead: (pl.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + pl.title) + '.', body: 'New trades are locked until ' + new Date(pl.until).toISOString().slice(11, 16) + ' UTC (in ' + countdown(pl.until - now) + '). You can still close positions, set take profit and stop loss, and cancel orders. This is your own setting and it does not fail the account.' + (a.personal.flatPending ? ' Some positions could not be closed yet; they close as soon as prices allow.' : ''), actions: '<button type="button" class="btn sm" data-act="risk">Risk Settings</button>' };
   if (a.status === 'close-only') return { tone: 'mu', icon: ICON.lock, lead: 'Close Only.', body: a.statusReason || 'You can reduce or close positions, but not open new ones.', actions: '' };
-  if (!dl) return null;
+  if (!dl || dl.stale) return null;
   const used = dl.used / dl.limit;
   if (used < WARN_AT || hidden(a, used, now)) return null;
   return { tone: used >= DANGER_AT ? 'no' : 'wa', icon: ICON.warn, lead: 'Daily Loss ' + lossPct(used) + '% Used.',

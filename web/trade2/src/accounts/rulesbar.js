@@ -7,7 +7,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd, countdown, lossPct, usedPct } from '../core/format.js';
 import { bindTips } from '../markets/tip.js';
-import { sizeText, ruleRows, lossTone, whole, acctNo } from './parts.js';
+import { sizeText, ruleRows, lossTone, whole, acctNo, dayStale, UPDATING, statusPill } from './parts.js';
 import { watchRules } from './rulewatch.js';
 import { NAMES, pkeys, pmodel, isFinal, finalHtml } from './rulemeter.js';
 import { hasRisk, openRiskSettings } from './risk.js';
@@ -41,6 +41,7 @@ function model(a, key, now) {
     return { value: whole(p.progress) + ' / ' + whole(p.target), tone: done ? 'ok' : 'sk', frac: usedPct(p.progress / p.target) / 100 };
   }
   const rule = key === 'daily' ? a.rules.dailyLoss : a.rules.maxLoss;
+  if (key === 'daily' && dayStale(a)) return { value: UPDATING, tone: '', frac: 0, tail: '\u00b7 Limit ' + whole(rule.limit), alert: false, day: rule.resetsAt || Math.floor(now / 86400000) };
   const frac = rule.used / rule.limit;
   const tail = key === 'daily' ? '\u00b7 Resets In ' + countdown(rule.resetsAt - now) : rule.type === 'trailing' && rule.floor != null ? '\u00b7 Floor ' + whole(rule.floor) : '';
   return { value: usd(rule.used) + ' / ' + (rule.limit != null ? whole(rule.limit) : '\u2014'), tone: lossTone(frac), frac, tail, alert: lossPct(frac) >= 90, day: rule.resetsAt || Math.floor(now / 86400000) };
@@ -63,13 +64,14 @@ export function mountRulesBar(el, ctx, opts) {
     const a = signedIn ? ctx.account() : null;
     el.hidden = !a;
     if (!a) { key = null; el.innerHTML = ''; return; }
-    const final = isFinal(a);
+    /* an engine account not open yet: its state instead of the meters, as the dashboard shows it */
+    const final = isFinal(a) || !!a.opening;
     /* a phone shows Daily Loss first: only the first meters are on screen without scrolling */
     const found = final ? [] : meterKeys(a, ctx.store.get().prefs);
     const meters = phone ? found.slice().reverse() : found;
     const mine = final ? [] : pkeys(a);
     const gear = !phone && !final && hasRisk(ctx, a);
-    const next = [a.id, a.status, meters.join(), mine.join(), gear, !!a.rules, a.label, hasStats(a)].join('|');
+    const next = [a.id, a.status, a.opening, meters.join(), mine.join(), gear, !!a.rules, a.label, hasStats(a)].join('|');
     if (next !== key) {
       key = next;
       const badge = '<span class="ac-rbb" title="' + esc(a.label + ' \u00b7 ' + acctNo(a)) + '"><b>' + kindWord(a) + (sizeText(a.startBalance) ? ' ' + sizeText(a.startBalance) : '') + '</b><span class="mu num">' + esc(shortId(a)) + '</span></span>';
@@ -77,7 +79,7 @@ export function mountRulesBar(el, ctx, opts) {
       const rules = meters.map((k) => item(k, LABEL[k], true)).join('') + mine.map((k) => item(k, NAMES[k][1], true)).join('');
       const none = !a.rules && !mine.length ? '<span class="ac-rbn mu">No Rules</span>' : '';
       /* a phone shows the limits first: the account bar above already names the account */
-      const body = final ? badge + item('balance', LABEL.balance) + finalHtml(a, false) : phone ? badge + rules + none + money : badge + money + rules + none;
+      const body = final ? badge + item('balance', LABEL.balance) + (a.opening ? statusPill(a) + (phone ? '' : '<span class="ac-rmf">' + esc(a.statusReason || '') + '</span>') : finalHtml(a, false)) : phone ? badge + rules + none + money : badge + money + rules + none;
       el.innerHTML = '<div class="ac-rbs" role="group" aria-label="Account rules">' + body + (phone && hasStats(a) ? '<a class="ac-rbst" data-stats>Stats ' + ICON.chevr + '</a>' : '') + '</div>'
         + (phone ? '' : '<div class="ac-rbx">' + (gear ? '<button type="button" class="ac-rmrs" data-risk title="Risk Settings">' + ICON.lock + '<span>Risk Settings</span></button>' : '') + (hasStats(a) ? '<a class="ac-rbst" data-stats title="Account Stats">Stats</a>' : '') + '</div>');
     }
@@ -102,7 +104,8 @@ export function mountRulesBar(el, ctx, opts) {
       if (phone || !bar) continue;
       const row = rows.find((r) => r.key === k);
       if (own) node.setAttribute('data-tip', m.tip);
-      else if (row) node.setAttribute('data-tip', k === 'target' ? 'Profit Target ' + row.value + ' of ' + row.limit + '. ' + row.tip + ' ' + row.left + '.' : (k === 'daily' ? 'Daily Loss ' : 'Drawdown ') + lossPct(row.frac) + '% used, ' + row.value + ' left. ' + row.tip + ' ' + row.left + '.');
+      else if (row && row.stale) node.setAttribute('data-tip', 'Daily Loss: Updating. ' + row.tip);
+      else if (row) node.setAttribute('data-tip', k === 'target' ? 'Profit Target ' + row.value + ' of ' + row.limit + (row.closed ? ' on your closed balance' : '') + '. ' + row.tip + ' ' + row.left + '.' : (k === 'daily' ? 'Daily Loss ' : 'Drawdown ') + lossPct(row.frac) + '% used, ' + row.value + ' left. ' + row.tip + ' ' + row.left + '.');
     }
   };
 

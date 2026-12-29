@@ -20,6 +20,9 @@
 //                                                                  says "ready" at purchase for one; it writes the audit row
 //                                                                  pte.ready.deferred, and the purchase's own bell and 'ready' email,
 //                                                                  core.readyNote, go here instead). One key, so exactly one ready.
+//                                                                  A Phase 2 opened on the engine (core.openPhase2 writes
+//                                                                  pte.phase2.deferred) gets "Your Phase 2 account <id> is ready"
+//                                                                  and the 'phase2' email here instead (core.phase2Note).
 // start() / stop()           bells() every minute and shortly after an activation (provision 'active'); server/automations.js.
 
 const db = require('../db');
@@ -144,6 +147,18 @@ async function readyOnce(key, userId, fsId) {
     return true;
   });
 }
+// a Phase 2 opened on the engine (core.openPhase2 deferred it): "Your Phase 2 account is ready" bell, then the 'phase2' email after commit
+async function phase2Once(key, userId, fsId) {
+  let send = null;
+  const ok = await db.tx(async (t) => {
+    const got = await t.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', [key]);
+    if (!got) return false;
+    send = await require('../core').phase2Note(t, userId, fsId);
+    return true;
+  });
+  if (ok && send) { try { send(); } catch (e) { console.error('[pte opening] phase2 email', e.message); } }
+  return ok;
+}
 let busy = null;
 function bells() {
   if (busy) return busy;
@@ -155,13 +170,15 @@ function bells() {
         AND t.status='provisioning' AND t.fs_account IS NOT NULL AND COALESCE(a.phase,'active')='active'
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) ORDER BY p.id LIMIT 200`, [LATE_MIN]);
     for (const w of waits) if (await bellOnce('pte.open.wait.' + w.id, w.user_id, WAIT(w.fs_account), 'account?acct=' + w.fs_account)) out.wait++;
-    const ready = await db.all(`SELECT p.id, t.fs_account, t.user_id, EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account) AS deferred
+    const ready = await db.all(`SELECT p.id, t.fs_account, t.user_id, EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account) AS deferred,
+        EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.phase2.deferred' AND d.target=t.fs_account) AS phase2
       FROM pte_provision p JOIN trade_accounts t ON t.id=p.acct_id
       WHERE p.status='done' AND p.updated_at > now() - make_interval(days => $1) AND t.status IN ('active','paused') AND t.fs_account IS NOT NULL
-        AND (EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) OR EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account))
+        AND (EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) OR EXISTS (SELECT 1 FROM audit d WHERE d.action IN ('pte.ready.deferred','pte.phase2.deferred') AND d.target=t.fs_account))
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.ready.' || p.id) ORDER BY p.id LIMIT 200`, [opts.readyDays]);
     // deferred at purchase: the purchase's own bell and 'ready' email (core.readyNote); otherwise (bought before the deferral, then late) the short ready bell
-    for (const w of ready) if (w.deferred ? await readyOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
+    // a Phase 2 deferred by core.openPhase2: "Your Phase 2 account is ready" and the 'phase2' email (core.phase2Note)
+    for (const w of ready) if (w.phase2 ? await phase2Once('pte.open.ready.' + w.id, w.user_id, w.fs_account) : w.deferred ? await readyOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
     return out;
   })().finally(() => { busy = null; });
   return busy;

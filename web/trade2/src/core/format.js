@@ -144,6 +144,9 @@ export function tone(v) {
 }
 
 /* Words for account status and kinds, Title Case for labels. */
+/* an engine account not open yet (Account.opening): the dashboard's words (server/pte/live.js OPENING_TEXT) */
+export const OPENING_NAME = { opening: 'Opening', setup: 'Setup Problem' };
+export const openingName = (a) => (a && a.opening ? OPENING_NAME[a.opening] || 'Opening' : '');
 export const STATUS_LABEL = { active: 'Active', halted: 'Halted', 'close-only': 'Close Only', 'payout-review': 'Payout Review', breached: 'Breached', passed: 'Passed' };
 export const STATUS_TONE = { active: 'ok', halted: 'wa', 'close-only': '', 'payout-review': '', breached: 'no', passed: 'sk' };
 export const KIND_LABEL = { practice: 'Practice', evaluation: 'Evaluation', funded: 'Funded' };

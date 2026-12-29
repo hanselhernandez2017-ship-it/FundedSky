@@ -13,7 +13,7 @@ const pos = (v, lo, hi) => (hi > lo ? Math.max(0, Math.min(100, (v - lo) / (hi -
 export function rangeOf(a) {
   const r = a.rules;
   const line = r && (r.maxLoss || r.dailyLoss);
-  if (!line || !(line.floor >= 0) || !(a.startBalance > 0) || a.equity == null) return null;
+  if (!line || line.floor == null || !(line.floor >= 0) || !(a.startBalance > 0) || a.equity == null) return null;
   const lo = line.floor;
   const start = a.startBalance;
   const target = r.profitTarget ? start + r.profitTarget.target : null;
@@ -86,6 +86,7 @@ export function paintValues(el, a) {
 export function ruleValue(a, r) {
   if (r.key === 'target') return { text: r.value + ' / ' + r.limit, tone: r.tone === 'ok' ? 'up' : '', pct: usedPct(r.frac) };
   const rule = r.key === 'daily' ? a.rules.dailyLoss : a.rules.maxLoss;
+  if (r.stale) return { text: r.value, tone: '', pct: 0 };
   return { text: usd(rule.used) + ' / ' + (rule.limit != null ? whole(rule.limit) : '\u2014'), tone: r.tone === 'no' ? 'dn' : r.tone, pct: lossPct(r.frac) };
 }
 
@@ -97,6 +98,6 @@ export function paintRuleKv(el, a) {
     const u = row.querySelector('[data-u]');
     setText(u, v.text);
     u.className = 'num ' + v.tone;
-    row.setAttribute('data-tip', (r.key === 'target' ? 'Profit Target ' + r.value + ' of ' + r.limit : (r.key === 'daily' ? 'Daily Loss' : 'Drawdown') + ' ' + v.pct + '% used, ' + r.value + ' left') + '. ' + r.tip + ' ' + r.left + '.');
+    row.setAttribute('data-tip', r.stale ? 'Daily Loss: Updating. ' + r.tip : (r.key === 'target' ? 'Profit Target ' + r.value + ' of ' + r.limit + (r.closed ? ' on your closed balance' : '') : (r.key === 'daily' ? 'Daily Loss' : 'Drawdown') + ' ' + v.pct + '% used, ' + r.value + ' left') + '. ' + r.tip + ' ' + r.left + '.');
   }
 }

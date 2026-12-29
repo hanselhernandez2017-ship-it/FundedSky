@@ -34,7 +34,11 @@ function rulesAt(R, eq) {
     const left = r2(eq - num(R.maxLoss.floor));
     out.maxLoss = Object.assign({}, R.maxLoss, { left, used: used(num(R.maxLoss.limit), left) });
   }
-  if (R.profitTarget && num(R.profitTarget.line) != null) {
+  /* a target measured on the closed balance (engine accounts, basis 'closed') does not move with the price: only what is left at
+     today's prices (equityLeft) does */
+  if (R.profitTarget && num(R.profitTarget.line) != null && R.profitTarget.basis === 'closed') {
+    out.profitTarget = Object.assign({}, R.profitTarget, { equityLeft: r2(Math.max(0, num(R.profitTarget.line) - eq)) });
+  } else if (R.profitTarget && num(R.profitTarget.line) != null) {
     const left = r2(Math.max(0, num(R.profitTarget.line) - eq));
     const tg = num(R.profitTarget.target);
     out.profitTarget = Object.assign({}, R.profitTarget, { left, progress: tg != null ? r2(Math.max(0, Math.min(tg, tg - left))) : null });
@@ -42,14 +46,14 @@ function rulesAt(R, eq) {
   return out;
 }
 
-/* perpsCheck's left ({ daily, max, target }) from its lines at equity eq */
-function leftAt(lines, left, eq) {
+/* perpsCheck's left ({ daily, max, target }) from its lines at equity eq; closed: the target is on the closed balance (kept as sent) */
+function leftAt(lines, left, eq, closed) {
   if (!lines || typeof lines !== 'object') return left;
   const L = (k) => num(lines[k]);
   return {
     daily: L('daily') != null ? r2(eq - L('daily')) : null,
     max: L('max') != null ? r2(eq - L('max')) : null,
-    target: L('target') != null ? r2(Math.max(0, L('target') - eq)) : null
+    target: closed ? (left ? left.target : null) : L('target') != null ? r2(Math.max(0, L('target') - eq)) : null
   };
 }
 
@@ -99,7 +103,7 @@ export function remark(st, marks) {
   const eq = sum.equity;
   const acct = Object.assign({}, A);
   if (A.rules) acct.rules = rulesAt(A.rules, eq);
-  if (A.lines && A.left) acct.left = leftAt(A.lines, A.left, eq);
+  if (A.lines && A.left) acct.left = leftAt(A.lines, A.left, eq, !!(A.rules && A.rules.profitTarget && A.rules.profitTarget.basis === 'closed'));
   if (A.personal) acct.personal = personalAt(A.personal, eq);
   return Object.assign({}, st, { sum, acct });
 }

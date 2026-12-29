@@ -97,7 +97,10 @@ test('engine (PTE) account: the same figures as server/pte/tradeapi.js remark()'
   const s0 = { balance: 9990, upnl: 23, equity: 10011.8, reserved: 120, used: 1291.8, maint: 138.3, free: 8600, notional: 8283, lev: 0.83, health: 0.98, positions: pos };
   const row = { id: 9, engine: 'pte', rules: SNAP, day_start_equity: 10020 };
   const k0 = R.perpsCheck(SNAP, { equity: s0.equity, dayStartEquity: 10020, open: true, status: 'active' });
-  const st0 = { acct: { id: 9, engine: 'pte', lines: k0.lines, left: k0.left, rules: { dailyLoss: { limit: 300, floor: k0.lines.daily, left: k0.left.daily }, maxLoss: { limit: 500, floor: k0.lines.max, left: k0.left.max }, profitTarget: { target: 800, line: k0.lines.target, left: k0.left.target } } }, sum: s0, orders: [] };
+  // the target of an engine account is on the closed balance (tradeapi.js rulesOut basis 'closed'): its left and progress do not move
+  // with the marks; only equityLeft (what is left at today's prices) does
+  const tLeft = r2(k0.lines.target - s0.balance); const L0 = Object.assign({}, k0.left, { target: tLeft });
+  const st0 = { acct: { id: 9, engine: 'pte', lines: k0.lines, left: L0, rules: { dailyLoss: { limit: 300, floor: k0.lines.daily, left: k0.left.daily }, maxLoss: { limit: 500, floor: k0.lines.max, left: k0.left.max }, profitTarget: { target: 800, line: k0.lines.target, left: tLeft, progress: Math.max(0, r2(800 - tLeft)), basis: 'closed', equityLeft: r2(k0.lines.target - s0.equity) } } }, sum: s0, orders: [] };
   for (const m1 of [{ 'BTC-PERP': 90655.5 }, { 'ETH-PERP': 3188.25 }, { 'BTC-PERP': 93001, 'ETH-PERP': 3001.75 }]) {
     marks = Object.assign({ 'BTC-PERP': 91200, 'ETH-PERP': 3090 }, m1);
     const want = T.remark(row, st0); const got = remark(st0, m1);
@@ -105,6 +108,8 @@ test('engine (PTE) account: the same figures as server/pte/tradeapi.js remark()'
     got.sum.positions.forEach((p, i) => { for (const k of ['mark', 'upnl', 'margin', 'notional', 'roe', 'maint', 'liqPx']) near(p[k], want.sum.positions[i][k], p.market + '.' + k); });
     assert.deepEqual(got.acct.left, want.acct.left);
     for (const r of ['dailyLoss', 'maxLoss']) for (const k of ['floor', 'left', 'used']) assert.equal(got.acct.rules[r][k], want.acct.rules[r][k], r + '.' + k);
-    for (const k of ['line', 'left', 'progress']) assert.equal(got.acct.rules.profitTarget[k], want.acct.rules.profitTarget[k], 'profitTarget.' + k);
+    for (const k of ['line', 'left', 'progress', 'basis', 'equityLeft']) assert.equal(got.acct.rules.profitTarget[k], want.acct.rules.profitTarget[k], 'profitTarget.' + k);
+    assert.equal(got.acct.rules.profitTarget.left, tLeft, 'closed balance basis: left does not move with the price');
+    assert.equal(got.acct.rules.profitTarget.equityLeft, r2(Math.max(0, k0.lines.target - got.sum.equity)), 'equityLeft follows the price');
   }
 });

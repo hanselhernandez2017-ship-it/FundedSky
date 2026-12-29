@@ -40,10 +40,11 @@ test('account from list row and state: engine rules, day start, trading days, id
   assert.equal(a.todayPnl, -10);
   assert.equal(a.tradingDays, 3);
   assert.equal(a.minTradingDays, null);
-  assert.deepEqual(a.rules.dailyLoss, { limit: 300, used: 10, left: 290, floor: 9710, resetsAt: 1798416000000 });
+  assert.deepEqual(a.rules.dailyLoss, { limit: 300, used: 10, left: 290, floor: 9710, resetsAt: 1798416000000, stale: false });
   assert.equal(a.rules.maxLoss.floor, 9500);
   assert.equal(a.rules.maxLoss.type, 'static');
-  assert.deepEqual(a.rules.profitTarget, { target: 800, progress: 0, left: 800 });
+  // line and basis from the server (an engine account sends basis 'closed' and equityLeft, server/pte/tradeapi.js rulesOut)
+  assert.deepEqual(a.rules.profitTarget, { target: 800, progress: 0, left: 800, line: 10800, basis: 'equity', equityLeft: null });
 });
 
 test('rules: null daily loss stays null, trailing type kept, Practice has none, older server falls back to the list lines', async () => {

@@ -71,13 +71,10 @@ function perpsLive(cat, a, ta, P, L) {
   const { eq, live, open, unknown } = liveEquity(ta, P, L);
   const rd = pte && L && L[ta.id] && 'equity' in L[ta.id] ? L[ta.id] : null; const eff = LV.effective(ta, rd);
   let S = S0; let floorSrc = null;
-  if (pte) { floorSrc = rd && rd.floor != null ? 'engine' : 'calculated'; if (floorSrc === 'engine') S = Object.assign({}, S0, { lines: Object.assign({}, S0.lines || {}, { max: rd.floor }) }); }
-  let dse; let dayStale = false;
-  if (rd && rd.sod != null) dse = rd.sod;
-  else {
-    dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
-    dayStale = pte && LV.canHold(ta) && !(ta.day_start_at && new Date(ta.day_start_at) >= R.utcMidnight(new Date()));
-  }
+  if (pte) { const em = LV.withEngineMax(S0, rd); S = em.S; floorSrc = em.src; }
+  // the day's base: one rule with SkyX and the Back Office (live.dayBase)
+  const db0 = pte ? LV.dayBase(ta, rd, eq) : { dse: ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq), stale: false };
+  const dse = db0.dse; const dayStale = db0.stale;
   const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: open != null ? open : P.length > 0, status: eff.status });
   if (unknown || state) ck.left = Object.assign({}, ck.left, { daily: null, max: null });
   if (state) ck.left.target = null;
@@ -93,8 +90,8 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
   let reason = ''; try { reason = require('./trade/api').reasonOf(Object.assign({}, ta, { status: eff.status, closed_reason: eff.closed_reason })) || ''; } catch (e) { reason = ''; }
   if (x.breach && tst === 'breached' && ta.status === 'breached') reason = x.breach;
   // an engine account being opened: 'Opening', or 'Setup Problem' when opening it failed or is stuck (live.openingOf)
-  if (state) reason = state === 'setup' ? 'We could not finish opening this account on the trading platform. Our team has been alerted and is fixing it.' : 'This account is being opened on the trading platform. It usually takes under a minute.';
-  const nm = state ? (state === 'setup' ? 'Setup Problem' : 'Opening') : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active';
+  if (state) reason = require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].reason;
+  const nm = state ? require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].name : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active';
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
   x.perps = { tid: 'T' + ta.id, tstatus: tst, tname: nm, state: state || null, reason: tst === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, dayStale, floorSrc, lines: ck.lines, left: ck.left,

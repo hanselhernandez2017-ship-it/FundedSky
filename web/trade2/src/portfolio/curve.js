@@ -83,9 +83,9 @@ export function initCurve(el, ctx, opts = {}) {
     const span = Math.max(hi - lo, a.startBalance * 0.005);
     /* a floor far below the curve would flatten it: it is then named under the chart instead of drawn */
     const floors = !a.rules ? [] : [
-      { key: 'daily', label: 'Daily Loss Floor', value: a.rules.dailyLoss.floor, today: true },
-      { key: 'max', label: 'Max Loss Floor', value: a.rules.maxLoss.floor }
-    ].map((f) => ({ ...f, on: lo - f.value <= span * 6 }));
+      { key: 'daily', label: 'Daily Loss Floor', value: a.rules.dailyLoss ? a.rules.dailyLoss.floor : null, today: true },
+      { key: 'max', label: 'Max Loss Floor', value: a.rules.maxLoss ? a.rules.maxLoss.floor : null }
+    ].filter((f) => f.value != null).map((f) => ({ ...f, on: lo - f.value <= span * 6 }));
     for (const f of floors) if (f.on) { lo = Math.min(lo, f.value); hi = Math.max(hi, f.value); }
     let peak = -Infinity;
     const peaks = pts.map((p) => (peak = Math.max(peak, p[k])));

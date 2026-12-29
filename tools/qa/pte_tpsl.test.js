@@ -203,7 +203,7 @@ test('4: two old legs that cannot be cancelled: plural wording and both prices a
 });
 
 test('live figures: an order switches the stream to an at-once read; P&L and Daily Loss Left follow the mark every second', async () => {
-  const a = Object.assign(await mkAcct(), { day_start_equity: 100000 }); rowNow = a;
+  const a = Object.assign(await mkAcct(), { day_start_equity: 100000, day_start_at: new Date().toISOString() }); rowNow = a;
   const out = []; const res = { writeHead() {}, write(x) { out.push(String(x)); return true; }, end() {} };
   const S = { timers: [] }; const req = { query: { m: 'ETH-PERP' } };
   const acctEvents = () => out.filter((x) => x.startsWith('event: acct')).map((x) => JSON.parse(x.split('data: ')[1]));

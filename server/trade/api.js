@@ -94,6 +94,8 @@ function reasonOf(a) {
   if (a.status === 'passed') return 'This evaluation has passed, so it can no longer trade.';
   if (a.status === 'closed') return `This account is ${/^closed\b/i.test(w) ? 'c' + w.slice(1) : 'closed' + (w ? ': ' + w : '')}.`;
   if (a.status === 'liquidated') return 'This practice account was liquidated. Reset it to trade again.';
+  // an engine account not open yet (server/pte/live.js OPENING_TEXT; SkyX's state names Opening or Setup Problem itself)
+  if (a.status === 'provisioning') return require('../pte/live').OPENING_TEXT.opening.reason;
   return 'This account cannot trade right now.';
 }
 // op: 'open' (an order that can add risk, leverage), 'reduce' (close, reduce-only order), 'cancel'

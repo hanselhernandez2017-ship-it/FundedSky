@@ -100,7 +100,7 @@ function mountBasic(top, perf, ctx) {
     g.hidden = !r;
     if (!r) return;
     const k = (n) => usd(n, { d: 0 });
-    const dayG = () => { const d = r.dailyLoss.used / r.dailyLoss.limit; const day = lossRoom(a, 'daily'); return gauge('Daily Loss', d, day.left + ' left', '', lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor), day.why); };
+    const dayG = () => { if (r.dailyLoss.stale) return gauge('Daily Loss', 0, 'Updating', '', '', 'Limit ' + k(r.dailyLoss.limit), 'Today\u2019s 00:00 UTC start is on its way'); const d = r.dailyLoss.used / r.dailyLoss.limit; const day = lossRoom(a, 'daily'); return gauge('Daily Loss', d, day.left + ' left', '', lossTone(d), 'Equity floor ' + usd(r.dailyLoss.floor), day.why); };
     const maxG = () => { const m = r.maxLoss.used / r.maxLoss.limit; const max = lossRoom(a, 'max'); return gauge('Max Loss', m, max.left + ' left', '', lossTone(m), 'Equity floor ' + usd(r.maxLoss.floor), max.why); };
     g.innerHTML = '<h2>Rules</h2><div class="t2-gs">' + (r.dailyLoss ? dayG() : '')
       + (r.maxLoss ? maxG() : '')

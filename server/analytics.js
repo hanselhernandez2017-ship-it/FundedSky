@@ -208,9 +208,11 @@ function status(a, ta, P, cat, v, days) {
   const known = !v.unknown;
   return {
     state: ta.status, live: v.live, unknown: !known,
+    // an engine account not open yet (trader.perpsLive state): 'opening' or 'setup', named as on the dashboard
+    opening: v.state || null,
     target: target ? { amount: target, gain: r2(gain), pct: r2(Math.max(0, gain / target) * 100) } : null,
     maxLoss: ml ? { amount: ml, floor: lineMax, used: known && ref != null ? r2(Math.max(0, ref - v.eq)) : null, pct: known && ref != null ? r2(Math.min(100, Math.max(0, ref - v.eq) / ml * 100)) : null, trailing: R.isTrail(S) } : null,
-    daily: dll ? { amount: dll, dayStart: r2(v.dse), level: v.ck.lines.daily, used: known ? r2(v.used) : null, pct: known ? r2(Math.min(100, v.used / dll * 100)) : null, resetsAt: R.utcDay(new Date(Date.now() + DAY)) + 'T00:00:00Z' } : null,
+    daily: dll ? (v.dayStale ? { amount: dll, dayStart: null, level: null, used: null, pct: null, stale: true, resetsAt: R.utcDay(new Date(Date.now() + DAY)) + 'T00:00:00Z' } : { amount: dll, dayStart: r2(v.dse), level: v.ck.lines.daily, used: known ? r2(v.used) : null, pct: known ? r2(Math.min(100, v.used / dll * 100)) : null, resetsAt: R.utcDay(new Date(Date.now() + DAY)) + 'T00:00:00Z' }) : null,
     daysLimit: null, tradingDays: days
   };
 }
@@ -245,6 +247,9 @@ async function compute(user, id, now = new Date()) {
   const eq = v.unknown ? null : v.eq;
   const days = dayList({ fills, rows, start, today, end, liveEq: open ? eq : null });
   addLines(days, fills, v.S, v.ck.lines.max);
+  // engine account whose day roll for today has not reached us (trader.perpsLive dayStale, server/pte/live.js dayBase): no daily loss
+  // line for today, as the dashboard and the trade screen show Updating rather than yesterday's level
+  if (v.dayStale && days.length && days[days.length - 1].day === today) days[days.length - 1].dllLine = null;
   const trips = roundTrips(fills.map((f) => Object.assign({ fs: a.id }, f)));
   const since = new Date(now.getTime() - DAY);
   const recent = fills.filter((f) => new Date(f.created_at) > since);

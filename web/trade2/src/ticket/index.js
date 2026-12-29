@@ -8,7 +8,7 @@
 import { paintCopyTicket, copyTicketAct } from '../copy/ticket.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { num, price as fmtPrice, size as fmtSize, usd, orderUsd, pairName } from '../core/format.js';
+import { num, price as fmtPrice, size as fmtSize, usd, orderUsd, pairName, openingName } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
 import { floorStep, parseNum, grouped, walkBook, split, maxOpen, flipFrees, estLiq, pctToPrice, priceToPct, depthAt } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
@@ -458,6 +458,7 @@ function mountTicket(el, ctx, opts) {
     if (!a) return { ...out, label: 'No Account', dim: true };
     if (a.status === 'breached') return { ...out, label: 'Trading Stopped', dim: true, banner: banner('no', 'Account Breached', a.statusReason || 'This account is read only.') };
     if (a.status === 'passed') return { ...out, label: 'Evaluation Passed', dim: true, banner: banner('sk', 'Account Passed', a.statusReason || 'This account is read only.') };
+    if (a.status === 'halted' && a.opening) return { ...out, label: openingName(a), dim: true, banner: banner(a.opening === 'setup' ? 'no' : 'wa', openingName(a), a.statusReason || '') };
     if (a.status === 'halted') return { ...out, label: 'Trading Paused', dim: true, banner: banner('wa', 'Trading Paused', a.statusReason || 'Trading on this account is paused.') };
     const t = tick || {};
     if (d.closeOnly) out.banner = banner('mu', 'Close Only', a.status === 'payout-review' ? 'Payout under review. You can cancel orders and reduce or close positions.' : (t.status === 'close-only' ? t.statusReason : a.statusReason) || 'You can reduce or close positions.');
@@ -667,7 +668,9 @@ function mountTicket(el, ctx, opts) {
       const be = q('[data-k="breach"]');
       setText(be, bp ? fmtPrice(bp.price, m) : sized ? 'None' : DASH);
       be.className = 'num' + (bp ? ' no' : '');
-      be.title = bp ? (bp.rule === 'daily' ? 'Daily Loss limit' : 'Max Loss limit') : '';
+      /* Daily Loss still updating (today's start not in yet): the estimate is for the Max Loss line only, and says so */
+      const dStale = !!(d.a.rules.dailyLoss && d.a.rules.dailyLoss.stale);
+      be.title = bp ? (bp.rule === 'daily' ? 'Daily Loss limit' : dStale ? 'Max Loss limit only: today\u2019s Daily Loss line is updating' : 'Max Loss limit') : '';
     }
     const slip = sized && d.walk && book ? Math.abs(d.walk.avg - book.mid) / book.mid : null;
     const slipText = slip == null ? DASH : (d.walk.full ? '' : '> ') + num(slip * 100, 3) + '%';
@@ -696,7 +699,8 @@ function mountTicket(el, ctx, opts) {
       const rr = d.a && d.a.rules;
       rules.hidden = !rr || !signedIn();
       const fig = (v) => '<span class="num">' + usd(v, { d: 0 }) + '</span>';
-      const line = rr ? 'Daily Loss ' + fig(Math.floor(rr.dailyLoss.left)) + ' left · Max Loss ' + fig(Math.floor(rr.maxLoss.left)) + ' left' : '';
+      const dl = rr && rr.dailyLoss; const ml = rr && rr.maxLoss;
+      const line = rr ? [dl ? 'Daily Loss ' + (dl.stale || dl.left == null ? 'Updating' : fig(Math.floor(dl.left)) + ' left') : '', ml && ml.left != null ? 'Max Loss ' + fig(Math.floor(ml.left)) + ' left' : ''].filter(Boolean).join(' · ') : '';
       if (rules.dataset.v !== line) { rules.dataset.v = line; rules.innerHTML = line; }
     }
 

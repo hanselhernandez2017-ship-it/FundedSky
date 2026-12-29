@@ -2,7 +2,7 @@
    Rule wording goes through SUP + LEG before it goes live. */
 
 import { esc } from '../core/dom.js';
-import { usd, usedPct, lossPct, STATUS_LABEL, STATUS_TONE } from '../core/format.js';
+import { usd, usedPct, lossPct, STATUS_LABEL, STATUS_TONE, OPENING_NAME, openingName } from '../core/format.js';
 
 export const WARN_AT = 0.75;
 export const DANGER_AT = 0.9;
@@ -58,9 +58,19 @@ export const acctNo = (a) => String((a.fsAccount && a.fsAccount.id) || a.id);
 /* the closed balance; equity stays on the rules card and in the portfolio */
 export const balanceText = (a) => (a.balance == null ? '\u2014' : usd(a.balance));
 
+/* an engine account not open yet (a.opening): the dashboard's words, Opening or Setup Problem (core/format.js) */
+export { OPENING_NAME, openingName };
+
 export function statusPill(a) {
+  if (a.opening) return '<span class="pill ' + (a.opening === 'setup' ? 'no' : 'wa') + '">' + esc(openingName(a)) + '</span>';
   return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
 }
+
+/* Daily Loss while today's 00:00 UTC start has not come from the trading engine (rules.dailyLoss.stale): no room or level is shown
+   from yesterday's base, the same as the dashboard */
+export const UPDATING = 'Updating';
+export const UPDATING_WHY = 'Today\u2019s 00:00 UTC start is on its way';
+export const dayStale = (a) => !!(a && a.rules && a.rules.dailyLoss && a.rules.dailyLoss.stale);
 
 export const readOnly = (a) => a.status === 'breached' || a.status === 'passed';
 
@@ -85,6 +95,7 @@ export function lossRoom(a, key) {
   const daily = key === 'daily';
   const rule = daily ? a.rules.dailyLoss : a.rules.maxLoss;
   const raw = rule.left;
+  if (daily && (rule.stale || raw == null)) return { left: UPDATING, why: UPDATING_WHY };
   const left = leftText(raw);
   const limit = whole(rule.limit);
   if (raw <= 0) return { left, why: (daily ? 'Today\u2019s loss' : 'Loss') + ' reached the ' + limit + ' limit' };
@@ -105,7 +116,10 @@ export function ruleRows(a) {
   const r = a.rules;
   if (!r) return [];
   const out = [];
-  if (r.dailyLoss) {
+  if (r.dailyLoss && dayStale(a)) {
+    out.push({ key: 'daily', label: 'Daily Loss', head: 'Daily Loss Left', value: UPDATING, limit: whole(r.dailyLoss.limit), frac: 0, tone: '', left: UPDATING_WHY, stale: true,
+      tip: 'Today\u2019s 00:00 UTC starting equity is still on its way from the trading platform, so Daily Loss Left and its level show again once it arrives. Your ' + whole(r.dailyLoss.limit) + ' limit still applies.' });
+  } else if (r.dailyLoss) {
     const df = r.dailyLoss.used / r.dailyLoss.limit;
     /* an evaluation fails ("Breached"); a funded account is closed (Terms 4.3) */
     const ends = a.kind === 'funded' ? 'Closes the account' : 'Breached';
@@ -124,8 +138,14 @@ export function ruleRows(a) {
   if (r.profitTarget) {
     const p = r.profitTarget;
     const done = p.progress >= p.target;
-    out.push({ key: 'target', label: 'Profit Target', head: 'Profit Target', value: whole(p.progress), limit: whole(p.target), frac: p.progress / p.target, tone: done ? 'ok' : 'sk', left: done ? 'Target Reached' : usd(p.left) + ' to go',
-      tip: 'Reached when your closed balance is ' + usd(a.startBalance + p.target) + ' or more with no open positions.' });
+    /* basis 'closed' (engine accounts): the figure is the closed balance, as the engine passes on; open positions count once closed.
+       What is left at today's prices is added to the tip when it differs. */
+    const closed = p.basis === 'closed';
+    const open = closed && a.positionsCount > 0;
+    const atPrices = open && p.equityLeft != null && Math.round(p.equityLeft) !== Math.round(p.left) ? ' At today\u2019s prices, with your open positions: ' + (p.equityLeft > 0 ? usd(p.equityLeft) + ' to go.' : 'reached.') : '';
+    out.push({ key: 'target', label: 'Profit Target', head: 'Profit Target', value: whole(p.progress), limit: whole(p.target), frac: p.progress / p.target, tone: done ? 'ok' : 'sk',
+      left: done ? (open ? 'Reached On Closed Balance' : 'Target Reached') : usd(p.left) + ' to go' + (closed ? ' on closed balance' : ''), closed,
+      tip: 'Reached when your closed balance is ' + usd(a.startBalance + p.target) + ' or more with no open positions.' + (closed ? ' Progress is on your closed balance; open positions count once closed.' : '') + atPrices });
   }
   return out;
 }

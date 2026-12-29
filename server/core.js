@@ -586,15 +586,38 @@ async function openPhase2(c, phase1, opt = {}) {
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, Object.assign({}, st1, { passed: passedAt, phase2: id })]);
   const meta = { phase1: a.id, phase2: id, via: opt.why || 'pass', balance: round2(a.balance) };
   await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4),($1,$2,$5,$4)', [opt.actor || null, 'account.phase2', a.id, meta, id]);
-  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const rr2 = R.rulesFor(cat, b); const tgt = rr2.target;
+  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); const tgt = R.rulesFor(cat, b).target;
+  // An engine (PTE) Phase 2 is not open yet: it is queued for the engine (server/pte/provision.js). The trader hears they passed now;
+  // "Phase 2 is open" (the bell and the 'phase2' email, phase2Note) goes once the engine has opened it (server/pte/opening.js bells,
+  // marked by the audit row pte.phase2.deferred), as fulfilOrder does with pte.ready.deferred.
+  if (b.engine === 'pte') {
+    await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is being opened on SkyX. We will tell you here as soon as it is ready. You do not need to do anything.`, 'account?acct=' + id);
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.phase2.deferred', id, JSON.stringify({ phase1: a.id })]);
+    return { id, created: true };
+  }
   await notify(c, a.user_id, `You passed Phase 1 of ${a.id}`, `Your Phase 2 account ${id} is open on SkyX.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''}`, 'account?acct=' + id);
-  // 'phase2' email (emaildefs.json E.phase2); these vars are its contract. dll and max_loss: Phase 2's own limits (its baked snapshot,
-  // which may differ from Phase 1's); dll is empty when the plan has no daily loss limit. mail.fillVars makes limits_line from them.
-  const vars = { account: id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '',
-    dll: !rr2.dllOff && Number(rr2.dll) > 0 ? money(rr2.dll) : '', max_loss: Number(rr2.maxLoss) > 0 ? money(rr2.maxLoss) : '', url: require('./auth').BASE() + '/app#account?acct=' + id };
+  const vars = await phase2Vars(cat, a, b);
   const send = () => M('phase2', a.user_id, vars);
   if (Array.isArray(opt.after)) opt.after.push(send); else send();
   return { id, created: true };
+}
+// 'phase2' email (emaildefs.json E.phase2); these vars are its contract. dll and max_loss: Phase 2's own limits (its baked snapshot,
+// which may differ from Phase 1's); dll is empty when the plan has no daily loss limit. mail.fillVars makes limits_line from them.
+// a: Phase 1's row (id, plan, size), b: Phase 2's row.
+async function phase2Vars(cat, a, b) {
+  const rr2 = R.rulesFor(cat, b); const tgt = rr2.target;
+  return { account: b.id, phase1: a.id, plan: await pName(a.plan), size: kLabel(a.size), target: tgt > 0 ? money(tgt) : '',
+    dll: !rr2.dllOff && Number(rr2.dll) > 0 ? money(rr2.dll) : '', max_loss: Number(rr2.maxLoss) > 0 ? money(rr2.maxLoss) : '', url: require('./auth').BASE() + '/app#account?acct=' + b.id };
+}
+// "Phase 2 is open" for an engine Phase 2 once the engine has opened it (server/pte/opening.js bells): the bell in c, and the 'phase2'
+// email as a function for the caller to run after its commit. -> the send function, or null (no such Phase 2)
+async function phase2Note(c, userId, id) {
+  const b = await c.one('SELECT * FROM accounts WHERE id=$1', [id]); if (!b || !b.parent_id) return null;
+  const a = await c.one('SELECT id, plan, size FROM accounts WHERE id=$1', [b.parent_id]); if (!a) return null;
+  const cat = await catalog(); const tgt = R.rulesFor(cat, b).target;
+  await notify(c, userId, `Your Phase 2 account ${id} is ready`, `It is open on SkyX now.${tgt > 0 ? ` Reach the ${money(tgt)} Phase 2 target to get funded.` : ''} Your rules are on the account page.`, 'account?acct=' + id);
+  const vars = await phase2Vars(cat, a, b);
+  return () => M('phase2', userId, vars);
 }
 
 // The order a two-step chain was bought with: the account's own order_id, else its Phase 1's (steps.root) or parent's
@@ -1202,4 +1225,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { readyNote, engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
+module.exports = { readyNote, phase2Note, engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
