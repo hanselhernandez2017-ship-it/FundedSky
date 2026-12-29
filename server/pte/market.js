@@ -67,7 +67,7 @@ function defaults() {
     logos: require('./logos'),
     // the shared offered-markets list (server/trade/offered.js); null in tests that make their own instance
     offered: require('../trade/offered'),
-    listMs: 60000, tickerMs: 10000, fillWaitMs: 3000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
+    listMs: 60000, tickerMs: 10000, fillWaitMs: 3000, staleMs: 20000, bookMs: 10000, bookPollMs: 900, bookPollMax: 4, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
     log: (s) => console.error(s)
   };
 }
@@ -172,7 +172,7 @@ function create(deps) {
     const pid = f.instrumentId || (x && x.instrumentId) || (Array.isArray(x) && x[0] && x[0].instrumentId);
     const id = byPid.get(pid); if (!id || !x) return;
     if (kind.startsWith('ticker')) { takeTicker(id, x); tkFrames.push(Date.now()); if (tkFrames.length > 20000) tkFrames.splice(0, 10000); }
-    else if (kind.startsWith('book')) takeBook(id, x);
+    else if (kind.startsWith('book') || kind.startsWith('orderbook') || kind.startsWith('depth')) takeBook(id, x, 'ws');
     else if (kind.startsWith('trade')) takeTrades(id, Array.isArray(x) ? x : [x]);
     else if (kind.startsWith('candle')) { if ((f.source || x.source || 'last') === 'last') takeBar(id, f.interval || x.interval, x); }
   }
@@ -286,10 +286,27 @@ function create(deps) {
 
   // ---------- book ----------
   const levels = (L) => (Array.isArray(L) ? L : []).map((x) => (Array.isArray(x) ? [num(x[0]), num(x[1])] : [num(x.price), num(x.qty)])).filter((x) => x[0] > 0 && x[1] > 0).slice(0, DEPTH);
-  function takeBook(id, b) {
+  // src: 'ws' (a stream frame) or 'rest' (a read); counted per market for the minute's log line and Back Office (streamStats)
+  function takeBook(id, b, src = 'rest') {
     const d = data(id); const ok = b.synced !== false;
-    d.book = { bids: ok ? levels(b.bids) : [], asks: ok ? levels(b.asks) : [], t: Date.now() };
+    d.book = { bids: ok ? levels(b.bids) : [], asks: ok ? levels(b.asks) : [], t: Date.now(), src };
+    const c = bkOf(id); c[src === 'ws' ? 'ws' : 'rest']++; c[src === 'ws' ? 'wsAt' : 'restAt'] = d.book.t;
     for (const w of d.watchers) call(w.onBook, d.book);
+  }
+  const BK = new Map(); let bkFrom = Date.now(); let bkLast = []; let bkAt = 0;
+  const bkOf = (id) => { let c = BK.get(id); if (!c) BK.set(id, c = { ws: 0, rest: 0, wsAt: 0, restAt: 0 }); return c; };
+  // books per second per watched market since bkFrom; reset starts the next minute
+  function bookRows(reset) {
+    const now = Date.now(); const secs = Math.max(1, (now - bkFrom) / 1000); const rows = [];
+    for (const [id, d] of M) { if (!d.watchers.size) continue; const c = bkOf(id); rows.push({ id, viewers: [...d.watchers].filter((w) => typeof w.onBook === 'function').length, ws: +(c.ws / secs).toFixed(2), rest: +(c.rest / secs).toFixed(2), src: d.book ? d.book.src || null : null, bookAgeMs: d.book ? now - d.book.t : null, wsAgeMs: c.wsAt ? now - c.wsAt : null }); }
+    rows.sort((a, b) => b.viewers - a.viewers || (a.id < b.id ? -1 : 1));
+    if (reset) { for (const c of BK.values()) { c.ws = 0; c.rest = 0; } bkFrom = now; }
+    return { secs, rows };
+  }
+  function bookReport() {
+    const { secs, rows } = bookRows(true); bkLast = rows; bkAt = Date.now(); if (!rows.length) return null;
+    const line = `[pte] order books, last ${Math.round(secs)} s: ` + rows.slice(0, 12).map((r) => `${r.id} ${(r.ws + r.rest).toFixed(1)}/s (ws ${r.ws}, rest ${r.rest}; ${r.viewers} viewing)`).join('; ') + (rows.length > 12 ? `; and ${rows.length - 12} more` : '');
+    (o.info || ((m) => console.log(m)))(line); return line;
   }
   function fetchBook(id) {
     const ins = list.get(id); const d = data(id); if (!ins) return Promise.resolve();
@@ -438,11 +455,17 @@ function create(deps) {
       d.watchers.delete(w); release(d, 'book'); release(d, 'trades'); if (w.iv) releaseCandles(id, w.iv);
     };
   }
-  // once a second: a quiet watched market is read over REST before it counts as stale, and an old book is emptied
+  // once a second: a quiet watched market is read over REST before it counts as stale, and an old book is emptied; a book a viewer
+  // shows (a watcher with onBook) that the stream has not refreshed for bookPollMs is read over REST (fetchBook: at most once a second
+  // per market, at most bookPollMax markets a second, so the engine's 20 requests a second are never used up by books)
+  let tickN = 0;
   function tick() {
+    if (++tickN % Math.max(1, Math.round(60000 / o.checkMs)) === 0) { try { bookReport(); } catch (e) { /* next minute */ } }
+    let polls = 0;
     for (const [id, d] of M) {
       if (!d.watchers.size) continue;
       if (Date.now() - d.tkAt > o.staleMs / 2) fetchTicker(id);
+      if (polls < o.bookPollMax && d.book && freshBook(d) && Date.now() - d.book.t >= o.bookPollMs && !d.bookP && [...d.watchers].some((w) => typeof w.onBook === 'function')) { polls++; fetchBook(id); }
       if (d.book && !freshBook(d)) fetchBook(id).then(() => {
         if (d.book && !freshBook(d) && (d.book.bids.length || d.book.asks.length)) { d.book = { bids: [], asks: [], t: d.book.t }; for (const w of d.watchers) call(w.onBook, d.book); }
       });
@@ -457,7 +480,8 @@ function create(deps) {
     const last = tkFrames.length ? tkFrames[tkFrames.length - 1] : 0;
     let fresh = 0; for (const id of list.keys()) if (now - data(id).tkAt <= o.tickerMs) fresh++;
     return { markets: list.size, fresh, tickerFrames60: tkFrames.length, lastTickerFrameAt: last || null, live: !!last && now - last < 15000,
-      stream: o.stream ? 'shared' : streamState.state, streamAt: streamState.at || null, restRefills: fillCount, refilling: !!filling };
+      stream: o.stream ? 'shared' : streamState.state, streamAt: streamState.at || null, restRefills: fillCount, refilling: !!filling,
+      books: { at: bkAt || null, last: bkLast, now: bookRows(false).rows, pollMs: o.bookPollMs } };
   }
 
   // ---------- diagnostics (Back Office › Trading Engine › Run Diagnostics) ----------
@@ -516,7 +540,7 @@ function create(deps) {
     M.clear(); bars.clear(); fails.clear(); candleSubs.clear(); list = new Map(); byPid = new Map(); listAt = 0; loading = null; lastLoad = null;
   }
 
-  return { ready, has, instrument, ourId, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe, streamStats };
+  return { ready, has, instrument, ourId, markets, ticker, quote, mids, book, trades, candles, watch, check, stop, inventory, probe, streamStats, bookReport };
 }
 
 module.exports = Object.assign(create(), { create });

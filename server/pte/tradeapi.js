@@ -1042,17 +1042,21 @@ function create(deps) {
       const m = want ? (M().has(want) ? M().instrument(want).id : null) : M().has('BTC-PERP') ? 'BTC-PERP' : null; S.m = m;
       let st = 'open'; try { st = m ? E().statusNow(m) : 'open'; } catch (e) { /* engine not started */ }
       send('hello', Object.assign({ feed: 'pte', market: m, iv, signedIn: true, status: st }, want && !m ? { unavailable: want } : {}));
-      if (m) off = M().watch(m, { iv, onQuote: (q) => { D.q = q; }, onBook: (b) => { D.book = b; }, onTrades: (L) => { D.trades.push(...L); if (D.trades.length > 50) D.trades.splice(0, D.trades.length - 50); }, onCandle: (b) => { D.candle = b; }, onStatus: (s) => send('status', s) });
+      if (m) off = M().watch(m, { iv, onQuote: (q) => { D.q = q; soon(); }, onBook: (b) => { D.book = b; soon(); }, onTrades: (L) => { D.trades.push(...L); if (D.trades.length > 50) D.trades.splice(0, D.trades.length - 50); soon(); }, onCandle: (b) => { D.candle = b; }, onStatus: (s) => send('status', s) });
       sendMids(true);
       pushAcct();
     });
-    every(100, () => {
-      sendMarks();
+    // quote, book and prints go out as soon as they arrive, at most every 100 ms (coalesced); the 100 ms tick sends marks and candles
+    let flushT = null; let flushAt = 0;
+    function flush() {
+      flushT = null; flushAt = Date.now(); if (gone) return;
       if (D.q) { send('q', D.q); D.q = null; }
-      if (D.book) { send('book', { m: S.m, bids: D.book.bids.slice(0, 20), asks: D.book.asks.slice(0, 20), t: D.book.t }); D.book = null; }
+      if (D.book) { send('book', { m: S.m, bids: D.book.bids.slice(0, 20), asks: D.book.asks.slice(0, 20), t: D.book.t, src: D.book.src || null }); D.book = null; }
       if (D.trades.length) send('trades', D.trades.splice(0));
       if (D.candle) { send('candle', D.candle); D.candle = null; }
-    });
+    }
+    function soon() { if (flushT || gone) return; flushT = setTimeout(flush, Math.max(0, 100 - (Date.now() - flushAt))); if (flushT.unref) flushT.unref(); }
+    every(100, () => { sendMarks(); if (D.q || D.book || D.trades.length || D.candle) soon(); });
     every(250, () => sendMids(false));
     every(1000, () => {
       // between full reads: positions, P&L and the rule figures at the current mark (an older Trade 2 has no marks event)
@@ -1061,7 +1065,7 @@ function create(deps) {
     every(3000, () => { if (hasLive || Date.now() - lastAcct > 15000) pushAcct(); });
     every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });
     every(60000, async () => { if (!S.sess) return; try { const ok = await DB().one('SELECT 1 FROM sessions WHERE token=$1 AND expires_at > now()', [S.sess]); if (!ok) { send('signedout', {}); res.end(); } } catch (e) { /* keep going */ } });
-    return () => { gone = true; if (off) off(); off = null; if (eng) eng.removeListener('controls', onControls); bus.removeListener('touch', onTouch); if (ing) ing.removeListener('applied', onApplied); for (const f of posWatch.values()) f(); posWatch.clear(); };
+    return () => { gone = true; if (flushT) clearTimeout(flushT); if (off) off(); off = null; if (eng) eng.removeListener('controls', onControls); bus.removeListener('touch', onTouch); if (ing) ing.removeListener('applied', onApplied); for (const f of posWatch.values()) f(); posWatch.clear(); };
   }
 
   return {

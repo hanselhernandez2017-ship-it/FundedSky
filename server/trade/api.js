@@ -441,17 +441,19 @@ function mount(app, { h, limit }) {
     const send = (ev, d) => { try { res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`); } catch (e) { /* closed */ } };
     res.write('retry: 3000\n\n');
     const m = ins ? ins.id : null; const S = { m, user: acctId ? req.user.id : null, sess: req.sess, res, acct: acctId || null, dirty: { q: true, book: true, candle: null }, trades: [], timers: [] };
-    STREAMS.add(S);
-    if (m) { F.watch(m, 'book'); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv); }
+    STREAMS.add(S); let flushT = null; let flushAt = 0;
+    if (m) { F.watch(m, 'book', null, true); F.watch(m, 'trades'); F.watch(m, 'ctx'); F.watch(m, 'candle', iv); }
     send('hello', Object.assign({ feed: F.name, market: m, iv, signedIn: !!S.user, status: m ? E.statusNow(m) : 'open' }, m ? {} : { unavailable: want }));
-    const onTick = (id) => { if (id === m) S.dirty.q = true; if (held.has(id)) marksSoon(); };
-    const onBook = (id) => { if (id === m) { S.dirty.book = true; S.dirty.q = true; } };
-    const onTrades = (id, L) => { if (id === m) { S.trades.push(...L); if (S.trades.length > 50) S.trades.splice(0, S.trades.length - 50); } };
+    // the focused market's quote, book and prints go out as soon as they change, at most every 100 ms (soon below)
+    const onTick = (id) => { if (id === m) { S.dirty.q = true; soon(); } if (held.has(id)) marksSoon(); };
+    const onBook = (id) => { if (id === m) { S.dirty.book = true; S.dirty.q = true; soon(); } };
+    const onBbo = (id) => { if (id === m) { S.dirty.q = true; soon(); } };
+    const onTrades = (id, L) => { if (id === m) { S.trades.push(...L); if (S.trades.length > 50) S.trades.splice(0, S.trades.length - 50); soon(); } };
     const onCandle = (id, civ, bar) => { if (id === m && civ === iv) S.dirty.candle = bar; };
     const onStatus = (id) => { if (m && id === m) { const q = F.quote(m) || {}; const st = E.statusNow(m); send('status', { id, halted: !!q.halted || st === 'halted', why: q.halted ? q.haltWhy || '' : st === 'halted' ? 'halted by FundedSky' : '', status: st }); } };
     // the control board changed a market's status: the focused market's status again, and the account (its positions' statuses)
     const onControls = () => { onStatus(m); pushAcct(); };
-    F.on('tick', onTick); F.on('book', onBook); F.on('ctx', onTick); F.on('trades', onTrades); F.on('candle', onCandle); F.on('halt', onStatus); F.on('resume', onStatus);
+    F.on('tick', onTick); F.on('book', onBook); F.on('bbo', onBbo); F.on('ctx', onTick); F.on('trades', onTrades); F.on('candle', onCandle); F.on('halt', onStatus); F.on('resume', onStatus);
     // account updates for the signed-in user: a change is read 25 ms after it is announced (a fill's several events become one
     // read), one read at a time, and a change announced during a read is read again after it, so states are never sent out of order
     let acctTimer = null; let hasLive = false; let reading = false; let again = false;
@@ -476,13 +478,17 @@ function mount(app, { h, limit }) {
     const onAcct = (id) => { if (id === S.acct) pushAcct(); };
     if (S.acct) pushAcct();
     E.on('acct', onAcct); E.on('liquidated', onAcct); E.on('controls', onControls); if (m && E.statusNow(m) !== 'open') onStatus(m);
-    const tick = () => {
-      marks(); if (!m) return; const D = S.dirty;
+    // flush: what changed since the last one; soon(): a flush now, or 100 ms after the last one (coalesced, at most 10 a second),
+    // so a book reaches the browser within 100 ms of arriving instead of waiting for a fixed tick
+    function flush() {
+      flushT = null; flushAt = Date.now(); if (!m || !STREAMS.has(S)) return; const D = S.dirty;
       if (D.q) { D.q = false; const q = F.quote(m); if (q) send('q', quoteOut(m, q)); }
-      if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { m, bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t }); }
+      if (D.book) { D.book = false; const b = F.book(m); if (b) send('book', { m, bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t, src: b.src || null }); }
       if (S.trades.length) { send('trades', S.trades.splice(0)); }
       if (D.candle) { send('candle', D.candle); D.candle = null; }
-    };
+    }
+    function soon() { if (flushT) return; flushT = setTimeout(flush, Math.max(0, 100 - (Date.now() - flushAt))); }
+    const tick = () => { marks(); const D = S.dirty; if (m && (D.q || D.book || D.candle || S.trades.length)) soon(); };
     const every = (ms, fn) => { const h0 = setInterval(fn, ms); S.timers.push(h0); };
     every(100, tick); if (!midsTimer) { midsTimer = setInterval(midsTick, MIDS_MS); if (midsTimer.unref) midsTimer.unref(); } every(3000, () => { if (hasLive) pushAcct(); }); every(15000, () => { try { res.write(': ping\n\n'); } catch (e) { /* closed */ } });
     // a session signed out elsewhere (or expired) stops getting account updates
@@ -490,10 +496,10 @@ function mount(app, { h, limit }) {
     res.write(midsEvent(midsAll()));
     const close = () => {
       if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
-      for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer); if (marksTimer) clearTimeout(marksTimer);
-      F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
+      for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer); if (marksTimer) clearTimeout(marksTimer); if (flushT) clearTimeout(flushT);
+      F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('bbo', onBbo); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
       E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls);
-      if (m) { F.unwatch(m, 'book'); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv); }
+      if (m) { F.unwatch(m, 'book', null, true); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv); }
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
   }

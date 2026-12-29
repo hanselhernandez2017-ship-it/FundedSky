@@ -84,6 +84,7 @@ function create(opts = {}) {
       const m = M[sub.coin];
       if (sub.type === 'allMids') { const o = {}; for (const x of dexOf(sub.dex)) if (!x.delisted && !x.silent) o[x.coin] = fx(x.px, x.sd); emit({ channel: 'allMids', data: { mids: o } }); }
       else if (sub.type === 'l2Book' && m) emit({ channel: 'l2Book', data: book(m) });
+      else if (sub.type === 'bbo' && m) { const b = book(m); emit({ channel: 'bbo', data: { coin: m.coin, time: b.time, bbo: [b.levels[0][0], b.levels[1][0]] } }); }
       else if (sub.type === 'trades' && m) { const k = Math.floor(R() * 4); if (k) emit({ channel: 'trades', data: trades(m, k) }); }
       else if (sub.type === 'activeAssetCtx' && m) emit({ channel: 'activeAssetCtx', data: { coin: m.coin, ctx: ctxOf(m) } });
       else if (sub.type === 'candle' && m && IVMS[sub.interval]) { const h = hist(m, sub.interval); emit({ channel: 'candle', data: candleOut(m, sub.interval, h[h.length - 1]) }); }
