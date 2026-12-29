@@ -247,6 +247,20 @@ T2('fills: market orders never fill beyond the slippage bound; an opening order 
   F.setBook('ETH-PERP', [[49.9, 1]], [[60, 100]]);
   await assert.rejects(E.placeOrder(A, market({ market: 'ETH-PERP', side: 'buy', sz: 1 })), /Not enough liquidity/);
 });
+T2('fills: a walk past a fast book\'s top levels asks the feed for depth first (feed.depthFor) and walks the book it returns', async () => {
+  freshPrices(); const A = await user(); const calls = [];
+  // only 5 asks held (a fast top whose deeper levels are old); the feed's depth read finds 30
+  F.setBook('BTC-PERP', ladder(99.9, 0.1, 1, 30, -1), ladder(100.1, 0.1, 1, 5, 1));
+  F.depthFor = async (m, book, side, sz, bound) => { calls.push([m, side, sz, bound > 100]); return Object.assign({}, book, { asks: ladder(100.1, 0.1, 1, 30, 1) }); };
+  try {
+    const r = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 7 }));
+    assert.equal(r.order.status, 'filled'); assert.equal((await E.state(A)).sum.positions[0].sz, 7);
+    assert.ok(calls.length >= 1); assert.deepEqual(calls[0], ['BTC-PERP', 'buy', 7, true]);
+  } finally { delete F.depthFor; }
+  // without the depth read the same order is refused at 5 (the book held)
+  const B = await user(); F.setBook('BTC-PERP', ladder(99.9, 0.1, 1, 30, -1), ladder(100.1, 0.1, 1, 5, 1));
+  await assert.rejects(E.placeOrder(B, market({ market: 'BTC-PERP', side: 'buy', sz: 7 })), /Max size at market right now is 5 BTC/);
+});
 T2('fills: a resting limit fills as a maker when the price crosses; a crossing limit takes at once and rests the rest', async () => {
   freshPrices(); const A = await user();
   const r = await E.placeOrder(A, { cid: 'lim-rest-01', market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 98 }); assert.equal(r.order.status, 'open'); assert.equal(r.fills.length, 0);

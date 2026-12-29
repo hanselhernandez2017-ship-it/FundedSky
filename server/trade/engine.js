@@ -323,6 +323,9 @@ function create(o) {
     const w = walk(side === 'buy' ? book.asks : book.bids, 1e15, side, bound, false, skip);
     return { sz: INS.roundSz(w.filled, ins.szDec), skipped: r10(skip) };
   }
+  // a walk past a fast book's top 5 levels whose deeper levels are old reads REST depth first (feed.depthFor; on failure the book as
+  // it was). sz is the order's own size (depth this trader took in the window is not added: at worst no extra read)
+  const deep = (m, book, side, sz, bound) => (book && typeof feed.depthFor === 'function' ? feed.depthFor(m, book, side, sz, bound) : book);
   const slipText = (c) => `${r6(c.maxSlipPct * 100)}%`;
   const baseOf = (ins) => ins.sym || ins.coin || ins.label;
   const maxAtMarketMsg = (ins, mx, c) => `Max size at market right now is ${mx.sz.toLocaleString('en-US', { maximumFractionDigits: ins.szDec })} ${baseOf(ins)} (not enough liquidity within ${slipText(c)}). Lower the size or use a limit order.`;
@@ -704,6 +707,8 @@ function create(o) {
     await controls(); await OFF.ensure(); halted(ins);
     const t0 = clock.now(); const crossing = (b) => !!b && o.type === 'limit' && (o.side === 'buy' ? o.px >= b.asks[0][0] : o.px <= b.bids[0][0]);
     let book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
+    const q0 = quote(o.market); const bnd0 = q0 && q0.mid > 0 ? q0.mid * (1 + (o.side === 'buy' ? 1 : -1) * c.maxSlipPct) : null;
+    if (book && (o.type === 'market' || crossing(book))) book = await deep(o.market, book, o.side, o.sz, bnd0);
     if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
     // execution delay: an order that takes liquidity fills on the first book received execDelayMs after it was sent (no row lock
     // is held while it waits); a limit that no longer crosses that book just rests. An account that cannot trade is refused
@@ -715,6 +720,7 @@ function create(o) {
       gateIn(a0, o.reduceOnly ? 'reduce' : 'open');
       if (o.type === 'market' && !o.reduceOnly) pre = maxAtMarket(a0, o.market, o.side, book, c);
       book = await bookAfter(o.market, t0 + c.execDelayMs, c);
+      if (book) book = await deep(o.market, book, o.side, o.sz, bnd0);
       if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
     }
     await rollFirst(acctId);
@@ -1338,7 +1344,9 @@ function create(o) {
   async function execResting(orderId, acctId) {
     const r0 = await db.one("SELECT o.market, o.type, o.side, o.px, o.sz, o.filled_sz, a.user_id FROM trade_orders o JOIN trade_accounts a ON a.id=o.acct_id WHERE o.id=$1 AND o.status='open'", [orderId]); if (!r0) return null;
     // every waiting order fills against the book (a limit: the size shown at or through its price; a trigger: the walk)
-    const book = await feed.bookFor(r0.market, cfg.bookMaxAge); if (!book) return null;
+    let book = await feed.bookFor(r0.market, cfg.bookMaxAge); if (!book) return null;
+    const qr = quote(r0.market); const bndR = r0.type === 'limit' ? +r0.px : qr && qr.mid > 0 ? qr.mid * (1 + (r0.side === 'buy' ? 1 : -1) * cfg.maxSlipPct) : null;
+    book = await deep(r0.market, book, r0.side, r10(+r0.sz - +r0.filled_sz), bndR);
     const lv = r0.side === 'buy' ? book.asks : book.bids;
     // a limit whose size at its price this trader has just taken waits for the next book (no lock taken)
     if (r0.type === 'limit' && !(peek(r0, r0.market, r0.side, lv, r10(+r0.sz - +r0.filled_sz), +r0.px).filled > 0)) return null;
@@ -1448,8 +1456,8 @@ function create(o) {
     return liquidate(acctId, pol ? pol.breach : null);
   }
   async function liquidate(acctId, why) {
-    const P0 = await db.all('SELECT market FROM trade_positions WHERE acct_id=$1', [acctId]); const books = {};
-    for (const p of P0) { books[p.market] = await feed.bookFor(p.market, cfg.bookMaxAge); if (!books[p.market]) return false; }
+    const P0 = await db.all('SELECT market, sz FROM trade_positions WHERE acct_id=$1', [acctId]); const books = {};
+    for (const p of P0) { books[p.market] = await feed.bookFor(p.market, cfg.bookMaxAge); if (!books[p.market]) return false; books[p.market] = await deep(p.market, books[p.market], +p.sz > 0 ? 'sell' : 'buy', Math.abs(+p.sz), null); }
     let info = null;
     await locked(acctId, async (t, a, P, O) => {
       // a prop account is never liquidated: it is judged by its rules (a margin call is a breach)

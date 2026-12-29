@@ -118,8 +118,8 @@ test('feed: the minute line says books per second per watched market and where t
   for (let i = 0; i < 50; i++) T.push(bookMsg('BTC', 92460, 92461, 1000 + i));
   F.takeBook(HL.parseBook(bookMsg('BTC', 92460, 92461, 5000).data), Date.now(), 'rest');
   const line = F.bookReport();
-  assert.match(line, /^\[trade\] order books, last 10 s \(socket (live|down)\): BTC-PERP 5\.1\/s \(ws raw 5\/s \[fast 0\/s, deep 5\/s\], taken 5\/s; rest 0\.1\/s; 1 viewing; book 0\.0 s old, levels 2\/2\)$/);
-  assert.equal(lines.length, 1); const s = F.bookStats(); assert.equal(s.last[0].id, 'BTC-PERP'); assert.equal(s.last[0].ws, 5); assert.equal(s.now[0].ws, 0, 'counters start again');
+  assert.match(line, /^\[trade\] order books, last 10 s \(socket (live|down)\): BTC-PERP 5\.1\/s \(ws raw 5\/s \[fast 0\/s, deep 5\/s, 50 short unmarked\], taken 5\/s; rest 0\.1\/s; 1 viewing; book 0\.0 s old, levels 2\/2\)$/);
+  assert.equal(lines.filter((l) => /order books, last/.test(l)).length, 1); const s = F.bookStats(); assert.equal(s.last[0].id, 'BTC-PERP'); assert.equal(s.last[0].ws, 5); assert.equal(s.now[0].ws, 0, 'counters start again');
   F.stop();
 });
 
@@ -138,7 +138,7 @@ test('feed: socket books at 5 a second interleaved with REST answers stamped 1.5
   // a REST answer older than the book held is still ignored
   F.takeBook(HL.parseBook(bookMsg('BTC', 92400, 92401, t0).data), Date.now(), 'rest'); assert.deepEqual(st.dr, { older: 1 }); assert.equal(F.book('BTC-PERP').src, 'ws');
   const r = F.bookRows(Date.now()).rows[0]; assert.ok(r.ws >= 4.5, 'taken a second: ' + r.ws); assert.equal(r.raw, 5);
-  const line = F.bookReport(); assert.match(line, /BTC-PERP [\d.]+\/s \(ws raw 5\/s \[fast 0\/s, deep 5\/s\], taken 5\/s; rest 1\.7\/s, dropped: older 1; 17 socket books taken behind a REST time \(by up to 1\.3 s\); 1 viewing/);
+  const line = F.bookReport(); assert.match(line, /BTC-PERP [\d.]+\/s \(ws raw 5\/s \[fast 0\/s, deep 5\/s, 50 short unmarked\], taken 5\/s; rest 1\.7\/s, dropped: older 1; 17 socket books taken behind a REST time \(by up to 1\.3 s\); 1 viewing/);
   F.stop();
 });
 

@@ -46,7 +46,11 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   "ws raw 0.08/s"); every watched book also holds `{type:'l2Book', coin, fast:true}` (5 levels every 0.5 s, frames marked
   `fast:true`; `TRADE_BOOK_FAST=0` turns it off; refused once, dropped for good). A fast frame sets the top 5 levels, the levels
   beyond come from the newest 20-level book (socket or REST, at most `TRADE_BOOK_DEEP_MAX_MS` 30 s old); each speed is ordered
-  on its own Hyperliquid clock; the 20-level subscription is resubscribed after 30 s quiet, the fast one after 15 s. The first
+  on its own Hyperliquid clock; the 20-level subscription is resubscribed after 30 s quiet, the fast one after 15 s. A frame not
+  marked fast with at most 5 levels a side, on a coin holding a fast subscription, is taken as top-only too (never replaces the
+  depth; counted "short unmarked", logged once). Engine walks (market fills, max size at market, TP/SL and limit fills,
+  liquidation) that need more than a fast top's 5 levels while the depth under it is older than `TRADE_BOOK_DEEP_STALE_MS` (6 s)
+  read REST depth first (`feed.depthFor`; on failure the book as it was). The first
   `subscriptionResponse` of each kind is logged whole. Every socket `l2Book` frame
   updates the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
   views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). The socket

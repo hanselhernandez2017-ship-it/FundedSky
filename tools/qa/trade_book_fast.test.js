@@ -143,3 +143,54 @@ test('answers: the first subscriptionResponse of each kind is logged whole, once
   const line = R.F.bookReport(); assert.match(line, /subscribed allMids 2, (l2Book fast 2, l2Book 2|l2Book 2, l2Book fast 2); unsubscribed l2Book 1/);
   R.stop();
 });
+
+// a feed on a hand-driven socket; info answers l2Book with o.rest(body) (throw to fail) and records every call
+async function manual(o = {}) {
+  const lines = []; const calls = [];
+  const T = { name: 's', info: async (b, prio) => { calls.push({ type: b.type, coin: b.coin, prio }); if (b.type === 'l2Book') return o.rest(b); return b.type === 'metaAndAssetCtxs' ? fx(b.dex ? 'meta_xyz.json' : 'meta_main.json') : fx('all_mids.json'); },
+    socket: (h) => { const s = { h, open: true, send() {}, close() {} }; T.s = s; setTimeout(() => h.onOpen(), 1); return s; } };
+  const F = new Feed(Object.assign({ transport: T, log: (m) => lines.push(m) }, o.feed)); await F.loadMarkets(); F.started = true; F.connect(); await sleep(5);
+  F.watch('BTC-PERP', 'book'); calls.length = 0;
+  return { F, T, lines, calls, push: (m) => T.s.h.onMessage(JSON.stringify(m)) };
+}
+
+test('short unmarked frames: 5 levels without the fast mark never replace the 20-level depth; logged once; 20-level frames unchanged', async () => {
+  const { F, lines, push } = await manual();
+  push(frame('BTC', 92460.5, 1000, 20, false)); assert.equal(F.book('BTC-PERP').bids.length, 20);
+  // an unmarked 5-level frame (as if Hyperliquid stopped marking fast frames): its top, the 20-level levels beyond it
+  push(frame('BTC', 92461.5, 1100, 5, false)); let b = F.book('BTC-PERP');
+  assert.equal(b.bids[0][0], 92461); assert.equal(b.bids.length, 21, 'its 5 levels and the 16 deeper ones below 92457'); assert.equal(b.fast, true, 'treated as a top');
+  push(frame('BTC', 92462.5, 1200, 5, false)); b = F.book('BTC-PERP'); assert.equal(b.bids[0][0], 92462); assert.ok(b.bids.length > 5);
+  const said = lines.filter((l) => /without the fast mark/.test(l)); assert.equal(said.length, 1, 'logged once'); assert.match(said[0], /only 5\/5 levels \(BTC\)/);
+  const st = F.bk.get('BTC-PERP'); assert.equal(st.short, 2); assert.equal(st.rawD, 3, 'still counted by their (missing) mark');
+  F.bookRateFrom = Date.now() - 10000; assert.match(F.bookReport(), /deep 0\.3\/s, 2 short unmarked\]/);
+  // a real 20-level frame newer than the top still replaces the whole book
+  push(frame('BTC', 92463.5, 1300, 20, false)); b = F.book('BTC-PERP'); assert.equal(b.bids[0][0], 92463); assert.equal(b.fast, false); assert.equal(b.bids.length, 20);
+  F.stop();
+});
+
+test('depthFor: a walk past the fast top with old depth reads REST first; not when the top covers it, the depth is fresh, or REST fails', async () => {
+  let restMid = 92461.5; let fail = false;
+  const { F, calls, push } = await manual({ rest: (b) => { if (fail) throw new Error('HTTP 500'); return { coin: b.coin, time: 1050, levels: levels(b.coin, restMid, 20) }; }, feed: { bookDeepStaleMs: 200 } });
+  push(frame('BTC', 92460.5, 1000, 20, false)); push(frame('BTC', 92461.5, 1100, 5, true));
+  const bound = 92461.5 * 1.05;
+  // deep levels fresh (under 200 ms): no read even for a big walk
+  let b = await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 10, bound); assert.equal(calls.length, 0);
+  await sleep(250); push(frame('BTC', 92461.5, 1200, 5, true));
+  // the top 5 asks hold 5: a walk of 3 needs no more; a walk beyond the bound inside the top needs no more
+  b = await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 3, bound); assert.equal(calls.length, 0);
+  b = await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 10, 92463); assert.equal(calls.length, 0, 'the bound stops the walk inside the top');
+  assert.equal(F.needsDepth(F.book('BTC-PERP'), 'sell', 10, null), true); assert.equal(F.needsDepth({ bids: [[1, 1]], asks: [[2, 1]] }, 'sell', 10, null), false, 'a short side has no deeper levels');
+  // a walk of 10: one REST read; its answer is older than the fast top, so its levels go under the top (the top stays)
+  b = await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 10, bound);
+  assert.deepEqual(calls.map((c) => c.type + ':' + c.coin + ':' + (c.prio || '')), ['l2Book:BTC:']); assert.equal(b.asks[0][0], 92462, 'fast top kept'); assert.equal(b.asks.length, 20);
+  assert.ok(Date.now() - b.deepAt < 50, 'depth fresh'); assert.equal(F.stats.depthReads, 1);
+  // fresh now: the next walk reads nothing
+  await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 10, bound); assert.equal(calls.length, 1);
+  // REST failing: the book as it was
+  await sleep(250); push(frame('BTC', 92461.5, 1300, 5, true)); fail = true; const before = F.book('BTC-PERP');
+  b = await F.depthFor('BTC-PERP', before, 'buy', 10, bound); assert.equal(b, before); assert.equal(calls.length, 2);
+  // not a fast book (a 20-level or REST book): never read
+  push(frame('BTC', 92461.5, 1400, 20, false)); fail = false; await F.depthFor('BTC-PERP', F.book('BTC-PERP'), 'buy', 100, null); assert.equal(calls.length, 2);
+  F.stop();
+});

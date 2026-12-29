@@ -100,6 +100,8 @@ class Feed extends EventEmitter {
     // without a frame; deep levels older than bookDeepMaxMs are not shown under a fast top
     this.fastBook = o.fastBook != null ? !!o.fastBook : process.env.TRADE_BOOK_FAST !== '0';
     this.bookDeepResubMs = o.bookDeepResubMs || (o.bookResubMs ? o.bookResubMs * 2 : 30000); this.bookDeepMaxMs = o.bookDeepMaxMs || envNum('TRADE_BOOK_DEEP_MAX_MS', 30000); this.bookFastHoldMs = o.bookFastHoldMs || 2000;
+    // a walk past a fast top's 5 levels reads REST depth first when the levels under it are older than this (depthFor)
+    this.bookDeepStaleMs = o.bookDeepStaleMs || envNum('TRADE_BOOK_DEEP_STALE_MS', 6000);
     this.ackShapes = new Set();
     // socket notes for the minute line: subscription answers by type, error frames, l2Book frames for coins we do not list
     this.wsNotes = { acks: {}, errs: 0, err: '', unknown: new Map() };
@@ -232,6 +234,11 @@ class Feed extends EventEmitter {
     const ws = src === 'ws'; const id = this.byCoin.get(b.coin);
     if (!id) { if (ws) this.noteUnknown(b.coin); return; }
     const st = this.bkOf(id); const D = ws ? st.dw : st.dr; const fast = ws && this.isFast(b); if (ws) this.noteRaw(st, fast, now);
+    // short: a socket frame not marked fast with no more than 5 levels a side. Taken as top-only like a fast frame, so it never replaces
+    // deeper levels (should Hyperliquid's fast frames ever come unmarked); real 20-level frames are unaffected. Counted, logged once.
+    // Only on a coin we hold a fast subscription for (otherwise a short frame is simply a thin market's whole book).
+    const short = ws && !fast && b.bids.length <= FAST_LEVELS && b.asks.length <= FAST_LEVELS && this.fastBook && this.subs.has(this.subKey({ type: 'l2Book', coin: b.coin, fast: true })); const topOnly = fast || short;
+    if (short) this.noteShort(st, b);
     if (!b.bids.length || !b.asks.length) { st.rej++; inc(D, 'empty'); return; }
     const bb = b.bids[0][0], ba = b.asks[0][0];
     if (bb >= ba) { this.stats.rejected++; st.rej++; inc(D, 'crossed'); return; }
@@ -239,21 +246,24 @@ class Feed extends EventEmitter {
     const cur = this.books.get(id);
     if (ws) {
       // each speed is in order on its own clock (a 20-level snapshot can be stamped before the last fast one and is still good)
-      const S = fast ? st.f : st.d;
+      const S = topOnly ? st.f : st.d;
       if (S.hlT && b.t < S.hlT) { st.old++; inc(D, 'older'); return; }
       if (S.hlT && b.t === S.hlT && S.bids && sameBook(S, b)) { inc(D, 'duplicate'); return; }
       if (cur && cur.src === 'rest' && cur.hlT > b.t) { st.behind++; st.behindMax = Math.max(st.behindMax, cur.hlT - b.t); }
-      Object.assign(S, { bids: b.bids, asks: b.asks, hlT: b.t, at: now }); if (!fast) st.tail = S;
+      Object.assign(S, { bids: b.bids, asks: b.asks, hlT: b.t, at: now }); if (!topOnly) st.tail = S;
       // the top: this fast frame, or for a 20-level frame the last fast one while it is fresh and not older; levels beyond a fast top
       // from the newest 20-level book (socket or REST) while it is younger than bookDeepMaxMs
-      const top = fast || (st.f.at && now - st.f.at <= this.bookFastHoldMs && st.f.hlT >= b.t) ? st.f : st.d;
+      const top = topOnly || (st.f.at && now - st.f.at <= this.bookFastHoldMs && st.f.hlT >= b.t) ? st.f : st.d;
       const tail = top === st.f && st.tail && now - st.tail.at <= this.bookDeepMaxMs ? st.tail : null;
       this.books.set(id, { bids: deeper(top.bids, tail && tail.bids, true), asks: deeper(top.asks, tail && tail.asks, false), t: top.at, hlT: top.hlT || now, src, fast: top === st.f, deepAt: top === st.f ? (tail ? tail.at : 0) : top.at });
       const q = this.q.get(id); if (q) { q.bid = top.bids[0][0]; q.ask = top.asks[0][0]; q.bookAt = top.at; }
       st.ws++; st.wsAt = now; if (fast) st.wsF++; else st.wsD++;
       this.emit('book', id); return;
     }
-    if (cur && cur.hlT && b.t && b.t < cur.hlT) { st.old++; inc(D, 'older'); return; }
+    if (cur && cur.hlT && b.t && b.t < cur.hlT) { st.old++; inc(D, 'older');
+      // older than a fast top, but still the newest depth: its levels go under the fast top (the top stays)
+      if (cur.fast && st.f.bids) { st.tail = { bids: b.bids, asks: b.asks, hlT: b.t, at: now }; this.books.set(id, Object.assign({}, cur, { bids: deeper(st.f.bids, b.bids, true), asks: deeper(st.f.asks, b.asks, false), deepAt: now })); this.emit('book', id); }
+      return; }
     this.books.set(id, { bids: b.bids, asks: b.asks, t: now, hlT: b.t || now, src }); const q = this.q.get(id); if (q) { q.bid = bb; q.ask = ba; q.bookAt = now; }
     st.tail = { bids: b.bids, asks: b.asks, hlT: b.t || now, at: now };
     st.rest++; st.restAt = now;
@@ -262,10 +272,14 @@ class Feed extends EventEmitter {
   // a fast frame: Hyperliquid marks each one fast:true. An unmarked frame is taken as a 20-level one (still a fresh book; the minute line
   // would then show fast 0/s while deep runs at about 2/s)
   isFast(b) { return b.fast === true; }
+  noteShort(st, b) {
+    st.short++; if (this.saidShort) return; this.saidShort = true;
+    this.log(`[trade] order book: an l2Book frame without the fast mark and only ${b.bids.length}/${b.asks.length} levels (${b.coin}); such frames are taken as top-only so they never replace the 20-level depth. If the minute line shows fast 0/s with "short" frames, Hyperliquid's fast frames come unmarked.`);
+  }
   noteRaw(st, fast, now) { st.raw++; st.rawAt = now; if (fast) { st.rawF++; st.rawFAt = now; } else { st.rawD++; st.rawDAt = now; } }
   // f / d: the last fast and 20-level socket frames (bids, asks, Hyperliquid time hlT, our time at); tail: the newest 20-level book
   // from either source; raw / ws counters split by speed (F fast, D deep); resubAt / resubFAt per speed
-  bkOf(id) { let s = this.bk.get(id); if (!s) this.bk.set(id, s = { ws: 0, rest: 0, rej: 0, old: 0, bbo: 0, wsAt: 0, restAt: 0, pollAt: 0, polling: false, resubAt: 0, resubFAt: 0, resubs: 0, raw: 0, rawAt: 0, rawF: 0, rawD: 0, rawFAt: 0, rawDAt: 0, wsF: 0, wsD: 0, f: { hlT: 0, at: 0, bids: null, asks: null }, d: { hlT: 0, at: 0, bids: null, asks: null }, tail: null, behind: 0, behindMax: 0, dw: {}, dr: {} }); return s; }
+  bkOf(id) { let s = this.bk.get(id); if (!s) this.bk.set(id, s = { ws: 0, rest: 0, rej: 0, old: 0, bbo: 0, wsAt: 0, restAt: 0, pollAt: 0, polling: false, resubAt: 0, resubFAt: 0, resubs: 0, raw: 0, rawAt: 0, rawF: 0, rawD: 0, rawFAt: 0, rawDAt: 0, wsF: 0, wsD: 0, short: 0, f: { hlT: 0, at: 0, bids: null, asks: null }, d: { hlT: 0, at: 0, bids: null, asks: null }, tail: null, behind: 0, behindMax: 0, dw: {}, dr: {} }); return s; }
   // an l2Book frame we could not read: counted on its market (raw, dropped 'unreadable'), or with the unknown coins
   badBook(coin, now = Date.now(), fast = false) { const id = coin && this.byCoin.get(coin); if (!id) return this.noteUnknown(coin ? coin : '(unreadable)'); const st = this.bkOf(id); this.noteRaw(st, !!fast, now); inc(st.dw, 'unreadable'); }
   noteUnknown(coin) { const U = this.wsNotes.unknown; if (U.size < 50 || U.has(coin)) U.set(coin, (U.get(coin) || 0) + 1); }
@@ -365,13 +379,13 @@ class Feed extends EventEmitter {
       if (s.sub.type !== 'l2Book' || s.sub.fast || !(s.n > 0)) continue; const id = this.byCoin.get(s.sub.coin); if (!id) continue;
       const st = this.bkOf(id); const b = this.books.get(id);
       rows.push({ id, viewers: s.v || 0, watchers: s.n, ws: +(st.ws / secs).toFixed(2), rest: +(st.rest / secs).toFixed(2), rejected: st.rej, older: st.old, bbo: +(st.bbo / secs).toFixed(2), resubs: st.resubs,
-        raw: +(st.raw / secs).toFixed(2), rawFast: +(st.rawF / secs).toFixed(2), rawDeep: +(st.rawD / secs).toFixed(2), wsFast: +(st.wsF / secs).toFixed(2), wsDeep: +(st.wsD / secs).toFixed(2),
+        raw: +(st.raw / secs).toFixed(2), rawFast: +(st.rawF / secs).toFixed(2), rawDeep: +(st.rawD / secs).toFixed(2), wsFast: +(st.wsF / secs).toFixed(2), wsDeep: +(st.wsD / secs).toFixed(2), short: st.short,
         fast: this.fastBook && this.subs.has(this.subKey({ type: 'l2Book', coin: s.sub.coin, fast: true })), depth: b ? b.bids.length + '/' + b.asks.length : '0/0', deepAgeMs: b && b.deepAt ? now - b.deepAt : null, wsDropped: per(st.dw), restDropped: { ...st.dr }, behind: st.behind, behindMaxMs: st.behindMax || null,
         src: b ? b.src : null, bookAgeMs: b ? now - b.t : null, wsAgeMs: st.wsAt ? now - st.wsAt : null, restAgeMs: st.restAt ? now - st.restAt : null });
     }
     rows.sort((a, b) => b.viewers - a.viewers || b.watchers - a.watchers || (a.id < b.id ? -1 : 1));
     const N = this.wsNotes; const notes = { acks: { ...N.acks }, errors: N.errs, lastError: N.err || null, unknown: Object.fromEntries(N.unknown) };
-    if (reset) { for (const st of this.bk.values()) { st.ws = 0; st.rest = 0; st.rej = 0; st.old = 0; st.bbo = 0; st.resubs = 0; st.raw = 0; st.rawF = 0; st.rawD = 0; st.wsF = 0; st.wsD = 0; st.behind = 0; st.behindMax = 0; st.dw = {}; st.dr = {}; }
+    if (reset) { for (const st of this.bk.values()) { st.ws = 0; st.rest = 0; st.rej = 0; st.old = 0; st.bbo = 0; st.resubs = 0; st.raw = 0; st.rawF = 0; st.rawD = 0; st.wsF = 0; st.wsD = 0; st.short = 0; st.behind = 0; st.behindMax = 0; st.dw = {}; st.dr = {}; }
       this.wsNotes = { acks: {}, errs: 0, err: '', unknown: new Map() }; this.bookRateFrom = now; }
     return { secs, rows, notes };
   }
@@ -382,7 +396,7 @@ class Feed extends EventEmitter {
     if (!rows.length && !tail) return null;
     const f = (x) => (x == null ? '-' : (x / 1000).toFixed(1) + ' s');
     const drops = (o, unit) => { const L = Object.entries(o).filter(([, v]) => v > 0); return L.length ? ', dropped: ' + L.map(([k, v]) => k + ' ' + v + unit).join(', ') : ''; };
-    const line = `[trade] order books, last ${Math.round(secs)} s (socket ${this.sockLive(now) ? 'live' : 'down'}): ` + (rows.length ? rows.slice(0, 12).map((r) => `${r.id} ${(r.ws + r.rest).toFixed(1)}/s (ws raw ${r.raw}/s [fast ${r.fast ? r.rawFast + '/s' : 'off'}, deep ${r.rawDeep}/s], taken ${r.ws}/s${drops(r.wsDropped, '/s')}; rest ${r.rest}/s${drops(r.restDropped, '')}${r.bbo ? '; bbo ' + r.bbo + '/s' : ''}${r.behind ? `; ${r.behind} socket books taken behind a REST time (by up to ${f(r.behindMaxMs)})` : ''}${r.resubs ? '; resubscribed' : ''}; ${r.viewers} viewing; book ${f(r.bookAgeMs)} old, levels ${r.depth}${r.deepAgeMs != null ? ', deep ' + f(r.deepAgeMs) + ' old' : ''})`).join('; ') + (rows.length > 12 ? `; and ${rows.length - 12} more` : '') : 'no watched books') + (tail ? ' | socket: ' + tail : '');
+    const line = `[trade] order books, last ${Math.round(secs)} s (socket ${this.sockLive(now) ? 'live' : 'down'}): ` + (rows.length ? rows.slice(0, 12).map((r) => `${r.id} ${(r.ws + r.rest).toFixed(1)}/s (ws raw ${r.raw}/s [fast ${r.fast ? r.rawFast + '/s' : 'off'}, deep ${r.rawDeep}/s${r.short ? `, ${r.short} short unmarked` : ''}], taken ${r.ws}/s${drops(r.wsDropped, '/s')}; rest ${r.rest}/s${drops(r.restDropped, '')}${r.bbo ? '; bbo ' + r.bbo + '/s' : ''}${r.behind ? `; ${r.behind} socket books taken behind a REST time (by up to ${f(r.behindMaxMs)})` : ''}${r.resubs ? '; resubscribed' : ''}; ${r.viewers} viewing; book ${f(r.bookAgeMs)} old, levels ${r.depth}${r.deepAgeMs != null ? ', deep ' + f(r.deepAgeMs) + ' old' : ''})`).join('; ') + (rows.length > 12 ? `; and ${rows.length - 12} more` : '') : 'no watched books') + (tail ? ' | socket: ' + tail : '');
     this.log(line); return line;
   }
   // Back Office: the last minute's figures, and the current one so far
@@ -409,6 +423,25 @@ class Feed extends EventEmitter {
     const b2 = this.books.get(id); return b2 && Date.now() - b2.t <= maxAge ? b2 : null;
   }
   book(id) { return this.books.get(id) || null; }
+  // a walk of sz on side (buy walks the asks) within bound (null: none) needs more than a fast top's levels: that side is full (5
+  // levels, so deeper ones exist), all 5 are within the bound, and together they hold less than sz
+  needsDepth(book, side, sz, bound) {
+    const L = (side === 'buy' ? book.asks : book.bids) || []; if (L.length < FAST_LEVELS) return false; let held = 0;
+    for (let i = 0; i < FAST_LEVELS; i++) { const px = L[i][0]; if (bound != null && (side === 'buy' ? px > bound : px < bound)) return false; held += L[i][1]; }
+    return held + 1e-12 < sz;
+  }
+  // the book for a walk (engine fills, max size at market, liquidation): a fast book whose levels under the top are older than
+  // bookDeepStaleMs (6 s), when the walk needs more than the top 5 levels, gets one REST l2Book read first (the normal l2Book tier):
+  // newer than the top it becomes the book; older, its levels go under the fast top. Any failure: the book as it was.
+  async depthFor(id, book, side, sz, bound) {
+    if (!book || !book.fast || !(sz > 0)) return book;
+    if (book.deepAt && Date.now() - book.deepAt <= this.bookDeepStaleMs) return book;
+    if (!this.needsDepth(book, side, sz, bound)) return book;
+    const ins = this.inst.get(id); if (!ins) return book; this.stats.depthReads = (this.stats.depthReads || 0) + 1;
+    try { const j = HL.parseBook(await this.t.info({ type: 'l2Book', coin: ins.coin })); if (j) this.takeBook(j, Date.now(), 'rest'); }
+    catch (e) { if (!e.quiet) this.warn('bookDepth', 'order book depth over REST: ' + e.message); return book; }
+    const b2 = this.books.get(id); return b2 && b2.t >= book.t ? b2 : book;
+  }
   // recent prints: from memory (the trades subscription); one REST read, cached 30 s, only for a market someone is watching
   async recentTrades(id) {
     const P = this.prints.get(id) || []; if (P.length >= 20 || !this.watched(id)) return P.slice(-50);
