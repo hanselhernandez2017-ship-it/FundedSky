@@ -5,6 +5,7 @@ import { esc, setText } from '../core/dom.js';
 import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
 import { paintRange, RANGE_HTML } from './spark.js';
 import { CATEGORY_WORD, STATUS_WORD, TIPS } from './shared.js';
+import { mountPositioning } from '../book/positioning.js';
 
 const UNDERLYING = { crypto: 'the price of ', stocks: 'the share price of ', indices: 'the level of the ', metals: 'the price of ', energy: 'the price of ' };
 
@@ -17,14 +18,17 @@ const fee = (f) => (f * 100).toFixed(3) + '%';
 export function mountInfo(el, ctx) {
   el.classList.add('mk-info');
   let unsub = () => {};
+  let undoPos = () => {};
   function build() {
     const m = ctx.market();
     unsub();
+    undoPos();
     const row = (label, value, note) => '<div><dt>' + label + (note ? '<small>' + note + '</small>' : '') + '</dt><dd>' + value + '</dd></div>';
     const live = (k) => '<span data-k="' + k + '"></span>';
     const group = (title, rows) => '<h4>' + title + '</h4><dl>' + rows.join('') + '</dl>';
     el.innerHTML = '<h3>' + esc(m.name) + ' <span class="pill">' + esc(CATEGORY_WORD[m.category] || m.category) + '</span><span class="pill wa" data-k="pill" hidden></span></h3>'
       + '<p class="mk-about mu">' + esc(about(m)) + '</p>'
+      + (ctx.engine.getPositioning ? '<section data-pos></section>' : '')
       + group('24h Stats', [
         '<div class="mk-rrow"><dt>24h Range</dt><dd><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></dd></div>',
         row('24h Change', live('chg')),
@@ -50,6 +54,8 @@ export function mountInfo(el, ctx) {
       ])
       + '<p class="mu" data-k="why" hidden></p>';
     const q = (k) => el.querySelector('[data-k="' + k + '"]');
+    const pos = el.querySelector('[data-pos]');
+    undoPos = pos ? mountPositioning(pos, ctx, { variant: 'inline' }) : () => {};
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
       setText(q('lo'), price(t.low24h, m));
       setText(q('hi'), price(t.high24h, m));
@@ -72,5 +78,5 @@ export function mountInfo(el, ctx) {
   }
   build();
   const off = ctx.store.watch(['market', 'feed'], build);
-  return () => { unsub(); off(); };
+  return () => { unsub(); undoPos(); off(); };
 }
