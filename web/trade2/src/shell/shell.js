@@ -53,7 +53,7 @@ function topRight(s) {
     return '<a class="btn sm t2-get" href="' + (co || '#') + '"' + (co ? '' : ' data-inert="1"') + '>Get An Account</a><button class="btn sm pri" data-act="signin">Sign In</button>' + themeBtn(s.theme) + more;
   }
   const app = siteBase('app');
-  return '<div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/?notifications=1' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + themeBtn(s.theme)
+  return '<div data-mount="copy-chip" hidden></div><div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/?notifications=1' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + themeBtn(s.theme)
     + more
     + '<span class="t2-av" aria-hidden="true">' + esc((s.session.user && s.session.user.initials) || '') + '</span>';
 }
@@ -112,6 +112,7 @@ function phoneScreen(s, has, disclosure) {
     + (inn ? chipHtml() : '<button class="btn sm pri t2-signin" data-act="signin">Sign In</button>')
     + '<button class="t2-ib t2-more" data-act="more" aria-label="More: market info, landscape chart, theme" title="More">' + ICON.dots + '</button>' + (has.rm && inn ? ruleMeter('phone') : '') + '</header>'
     + '<div class="t2-pscroll t2-trade">'
+    + '<div data-mount="copy-chip" data-variant="phone" hidden></div>'
     + '<div class="t2-inset" data-mount="rule-banner" data-variant="phone"></div>'
     + '<section class="t2-pprice" data-mount="market-price" aria-label="Price"></section>'
     + '<div class="t2-pbox"><div class="t2-ptabs"><div role="tablist" aria-label="Market views">' + PHONE_TABS.map(([k, l]) => '<button role="tab" data-tab="' + k + '" aria-selected="' + (k === tab) + '" tabindex="' + (k === tab ? 0 : -1) + '">' + l + '</button>').join('') + '<i class="t2-ink" aria-hidden="true"></i></div>'

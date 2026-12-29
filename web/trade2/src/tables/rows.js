@@ -2,6 +2,7 @@
    Both return HTML strings; the mount only writes a part into the DOM when its string changed, so buttons are never replaced
    under a pointer. perms = { canClose, canCancel } from the account status. */
 
+import { copyCell, hasCopyColumn } from '../copy/history.js';
 import { coinIcon } from '../core/coins.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
@@ -175,6 +176,8 @@ export function columns(ctx, tab, perms, narrow) {
   const pastPrice = col('price', 'Price', (r) => r.avgFillPrice || r.price || r.triggerPrice || 0, (r) => num(pastPx(r, M(r))));
   const status = col('status', 'Status', (r) => r.status, (r) => statusPill(r));
   const orderId = col('id', 'Order ID', null, (r) => '<button class="tb-id num" data-act="copy" title="Copy Order ID">' + esc(r.id) + '</button>');
+  /* Copy Trading: shown while the account is in a group */
+  const copyCol = hasCopyColumn(ctx) ? [col('copy', 'Copy', null, (r) => copyCell(ctx, r), { left: true })] : [];
   if (tab === 'history' && narrow) return [
     timeSplit('updatedAt'),
     marketSide,
@@ -182,6 +185,7 @@ export function columns(ctx, tab, perms, narrow) {
     pastPrice,
     col('size', 'Size / Filled', (r) => r.size, (r) => two(pastSize(r, M(r)), pastFilled(r, M(r)))),
     status,
+    ...copyCol,
     orderId
   ];
   if (tab === 'history') return [
@@ -193,6 +197,7 @@ export function columns(ctx, tab, perms, narrow) {
     col('size', 'Size', (r) => r.size, (r) => pastSize(r, M(r))),
     col('filled', 'Filled', (r) => r.filled, (r) => pastFilled(r, M(r))),
     status,
+    ...copyCol,
     orderId
   ];
   const direction = col('dir', 'Direction', (r) => dirText(r), (r) => span(esc(dirText(r)), sideCls(r.side)), { left: true });
@@ -278,8 +283,10 @@ export function cardParts(ctx, tab, r, perms, compact) {
   }
   const past = (pills, at, cells) => ({ parts: [['tb-hd', headRow(r.market, pills, when(at, true))], ['tb-grid', kv(cells)]], swipe: [] });
   if (tab === 'history') {
-    return past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + typeOf(r)) + statusPill(r), r.updatedAt,
+    const out = past(sidePill(isLongSide(r.side), sideWord(r.side) + ' ' + typeOf(r)) + statusPill(r), r.updatedAt,
       [['Price', num(pastPx(r, m))], ['Size', pastSize(r, m)], ['Filled', pastFilled(r, m)]]);
+    if (hasCopyColumn(ctx)) out.parts.push(['tb-copy', copyCell(ctx, r)]);
+    return out;
   }
   if (tab === 'fills') {
     return past(sidePill(isLongSide(r.side), dirText(r)) + (isClosing(r) ? shareTrade(r) : ''), r.time,

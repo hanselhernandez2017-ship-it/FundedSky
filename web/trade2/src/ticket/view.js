@@ -1,6 +1,7 @@
 /* The ticket's markup. It is written once per account and market; switching type, side or unit only shows, hides and relabels,
    so inputs keep what was typed and keep focus. Desktop and phone share the parts in a different order (spec §6.1, §10.4). */
 
+import { COPY_STRIP, COPY_WARN } from '../copy/ticket.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { RULE_SHARE } from '../core/risk.js';
@@ -100,7 +101,7 @@ export function ticketHtml(market, caps, phone) {
     + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
     + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + (caps.tpLevels ? levelsRow(id) : '') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
-  const go = '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
+  const go = COPY_WARN + '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
   const rows = preview('liq', phone ? 'Liq. Price' : 'Liquidation Price') + (phone ? preview('margin', 'Margin') + preview('value', 'Order Value') : preview('value', 'Order Value') + preview('margin', 'Margin Required'))
     + preview('fee', 'Fee') + (phone ? preview('slip', 'Slippage') + preview('max', 'Max Size') : '');
   const pv = '<div class="tk-pv' + (phone ? ' grid' : '') + '">' + rows
@@ -109,7 +110,7 @@ export function ticketHtml(market, caps, phone) {
   const bar = '<div class="tk-bar"><div class="tk-tpls" data-tpls role="group" aria-label="Order templates"></div><span class="tk-tpladd" data-tpladd></span>'
     + '<button type="button" class="tk-oc" role="switch" aria-checked="false" data-act="oc" title="One-Click Trading: orders send at once. Large orders, Reverse and Close All still ask."><i class="tk-octr" aria-hidden="true"></i>One-Click</button></div>';
   const body = phone
-    ? bar + banner + '<div class="tk-fields">' + side + types + info + fields + pv + '<p class="tk-rules" data-k="rules" hidden></p></div><div class="tk-foot">' + go + '</div>'
-    : bar + '<div class="tk-mode">' + chipsHtml(false) + '</div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
+    ? COPY_STRIP + bar + banner + '<div class="tk-fields">' + side + types + info + fields + pv + '<p class="tk-rules" data-k="rules" hidden></p></div><div class="tk-foot">' + go + '</div>'
+    : bar + COPY_STRIP + '<div class="tk-mode">' + chipsHtml(false) + '</div>' + side + types + banner + '<div class="tk-fields">' + info + fields + '</div>' + go + pv;
   return body + '<div class="tk-out" data-signedout hidden><a href="#" data-act="get">Get An Account</a></div>';
 }

@@ -5,6 +5,7 @@
    Easy-trading round: One-Click (confirm.js), size by risk (unit Risk $ / Risk %), Max Size Inside Limits (core/risk.js ruleSafeInfo),
    order templates (templates.js). */
 
+import { paintCopyTicket, copyTicketAct } from '../copy/ticket.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { num, price as fmtPrice, size as fmtSize, usd, pairName } from '../core/format.js';
@@ -493,6 +494,7 @@ function mountTicket(el, ctx, opts) {
     const r = reason(d);
     const m = d.m;
     publishSize(d);
+    paintCopyTicket(el, ctx, { market: m.id, side: st.side, size: d.qty, reduceOnly: !!d.ro, own: d.pos });
 
     /* mode chips, price in the sheet header */
     const mode = st.lev && st.lev.marginMode === 'isolated' ? 'Isolated' : 'Cross';
@@ -1065,6 +1067,8 @@ function mountTicket(el, ctx, opts) {
     }),
     on(el, 'click', '[data-act="bbo"]', () => { st.bbo = !st.bbo; follow(); paint(); }),
     on(el, 'click', '[data-act="go"]', () => submit(false)),
+    on(el, 'click', '[data-cpact]', (e, b) => copyTicketAct(ctx, b.dataset.cpact)),
+    ctx.store.watch(['accounts', 'copy'], () => paint()),
     on(el, 'click', '[data-act="oc"]', () => { closeChild = setOneClick(ctx, !oneClickOn(ctx)); }),
     on(el, 'click', '[data-act="addsl"], [data-do="addsl"]', addStop),
     on(el, 'click', '[data-do="fill"]', () => {

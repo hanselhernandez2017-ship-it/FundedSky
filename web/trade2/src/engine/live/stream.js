@@ -8,11 +8,11 @@
      setAccount(id)             whose `acct` events arrive (server id '123' or 'T123'; null: none)
      on(event, cb) -> off       hello, mids, q, book, trades, candle, status, acct, marks, signedout: cb(data, market, iv)
                                 (mids: the markets whose mid moved, 4 times a second, the whole list on connect; marks: the
-                                account's held markets whose mark moved, up to 10 times a second)
+                                account's held markets whose mark moved, up to 10 times a second), copy (Copy Trading results for a leader action)
                                 'conn': cb({ state, since, reason }) on every connection change
      conn() · focused() · account() (the server id the stream carries) */
 
-const EVENTS = ['hello', 'mids', 'q', 'book', 'trades', 'candle', 'status', 'acct', 'marks', 'signedout'];
+const EVENTS = ['hello', 'mids', 'q', 'book', 'trades', 'candle', 'status', 'acct', 'marks', 'copy', 'signedout'];
 const BACKOFF = [1000, 2000, 4000, 8000, 15000, 30000];
 /* mids arrive at least every second, so this long without any event means the connection is dead */
 const SILENT_MS = 20000;
