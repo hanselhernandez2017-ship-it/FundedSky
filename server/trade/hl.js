@@ -13,10 +13,11 @@
 //   {type:'recentTrades', coin}      -> [ {coin, side:'A'|'B', px, sz, time, hash, tid} ]
 // WS    wss://api.hyperliquid.xyz/ws
 //   send {method:'subscribe', subscription:{type:'allMids', dex?}} | {type:'l2Book', coin} | {type:'trades', coin}
-//        | {type:'candle', coin, interval} | {type:'activeAssetCtx', coin};  {method:'unsubscribe', subscription}
+//        | {type:'candle', coin, interval} | {type:'activeAssetCtx', coin} | {type:'bbo', coin};  {method:'unsubscribe', subscription}
 //   recv {channel:'subscriptionResponse', data:{method, subscription}}
 //        {channel:'allMids', data:{mids:{coin: px}}}
 //        {channel:'l2Book', data:{coin, time, levels}}
+//        {channel:'bbo', data:{coin, time, bbo:[{px, sz, n} | null, {px, sz, n} | null]}}   (best bid and offer, on blocks where it changes)
 //        {channel:'trades', data:[{coin, side, px, sz, time, hash, tid}]}
 //        {channel:'candle', data:{t, T, s, i, o, c, h, l, v, n}}
 //        {channel:'activeAssetCtx', data:{coin, ctx:{...as above}}}
@@ -60,6 +61,12 @@ function parseBook(d) {
   const bids = lv(d.levels[0]).sort((a, b) => b[0] - a[0]); const asks = lv(d.levels[1]).sort((a, b) => a[0] - b[0]);
   return { coin: d.coin, t: num(d.time) || Date.now(), bids, asks };
 }
+// bbo -> { coin, t, bid, ask } (null when either side is missing)
+function parseBbo(d) {
+  if (!d || typeof d.coin !== 'string' || !Array.isArray(d.bbo) || d.bbo.length !== 2) return null;
+  const bid = num(d.bbo[0] && d.bbo[0].px), ask = num(d.bbo[1] && d.bbo[1].px);
+  return bid > 0 && ask > 0 ? { coin: d.coin, t: num(d.time) || Date.now(), bid, ask } : null;
+}
 function parseTrades(arr) {
   return (Array.isArray(arr) ? arr : []).map((x) => (x && typeof x.coin === 'string' && num(x.px) > 0 && num(x.sz) > 0 ? { coin: x.coin, side: x.side === 'B' ? 'buy' : 'sell', px: num(x.px), sz: num(x.sz), t: num(x.time) || Date.now(), tid: x.tid != null ? String(x.tid) : '' } : null)).filter(Boolean);
 }
@@ -75,6 +82,7 @@ function parseMessage(raw) {
   switch (m.channel) {
     case 'allMids': return { kind: 'mids', dex: m.data && typeof m.data.dex === 'string' ? m.data.dex : null, mids: parseMids(m.data) };
     case 'l2Book': { const b = parseBook(m.data); return b ? { kind: 'book', book: b } : { kind: 'unknown' }; }
+    case 'bbo': { const b = parseBbo(m.data); return b ? { kind: 'bbo', bbo: b } : { kind: 'unknown' }; }
     case 'trades': return { kind: 'trades', trades: parseTrades(m.data) };
     case 'candle': { const c = parseCandle(m.data); return c ? { kind: 'candle', candle: c } : { kind: 'unknown' }; }
     case 'activeAssetCtx': return m.data && typeof m.data.coin === 'string' ? { kind: 'ctx', coin: m.data.coin, ctx: parseCtx(m.data.ctx) } : { kind: 'unknown' };
@@ -94,13 +102,15 @@ const subMsg = (sub, on = true) => JSON.stringify({ method: on ? 'subscribe' : '
 // prio (candles only): 'chart', the chart a viewer is waiting on, keeps the old candle ceiling (50%); 'bulk' (sparklines, 24 h high / low)
 // stops at 25%, so the chart always has 25% (about 7 reads a minute) that background reads cannot take, and books and mids lose nothing. Without it a market list's sparkline burst (one candleSnapshot per row) used the whole candle tier and the chart of the
 // market just picked was refused at once ("Chart Data Unavailable" after switching markets).
+// 'poll' (l2Book only): the REST fallback for a book a browser is viewing while the socket sends none (feed.js bookTick) stops at
+// 35%, so fills' own book reads (75%) and the mids always keep room.
 const weightOf = (b) => {
   const t = b && b.type; if (t === 'l2Book' || t === 'allMids') return 2;
   if (t === 'candleSnapshot') { const r = b.req || {}; const n = Math.max(0, ((+r.endTime || 0) - (+r.startTime || 0)) / (IV_MS[r.interval] || 60e3)); return 20 + Math.ceil(n / 60); }
   return 20;
 };
 const TIER = { metaAndAssetCtxs: 1, allMids: 1, l2Book: 0.75 };
-const PRIO = { chart: 0.5, bulk: 0.25 };
+const PRIO = { chart: 0.5, bulk: 0.25, poll: 0.35 };
 class Budget {
   constructor(o = {}) { this.perMin = o.perMin || 900; this.low = o.low == null ? 0.5 : o.low; this.now = o.now || Date.now; this.log = []; this.refused = 0; }
   used(t = this.now()) { while (this.log.length && t - this.log[0][0] >= 60000) this.log.shift(); return this.log.reduce((s, x) => s + x[1], 0); }
@@ -178,4 +188,4 @@ function live(opts = {}) {
   return { name: 'hyperliquid', info, socket, budget, backoff, limits: () => backoff.list() };
 }
 
-module.exports = { API, WS, INTERVALS, IV_MS, Budget, PRIO, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };
+module.exports = { API, WS, INTERVALS, IV_MS, Budget, PRIO, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseBbo, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };

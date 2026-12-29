@@ -40,6 +40,15 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   mids may use all of it, l2Book 85%, candles and recent trades 60%; over budget answers 503 at once. Candles are one cached
   500-bar series per market and interval (kept current by the candle subscription); 24h stats and recent trades come from
   memory and are fetched only for watched markets; the public book endpoint is memory-only.
+- **Live order books** (Dec 29 2026; `feed.js` header "books", tests `tools/qa/trade_book_live.test.js`): every socket `l2Book`
+  replaces the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
+  views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). A REST book
+  older than the one held is ignored. A book subscription silent for 15 s while the socket talks is sent again (once a minute at
+  most). A viewed market with no book for 1 s is read over REST at most every `TRADE_BOOK_POLL_MS` (1 s), 3 markets a pass, in
+  the budget's `poll` tier (35%). One log line a minute `[trade] order books, last 60 s ...` (per watched market: books/s from
+  ws and rest, viewers, book age) and Back Office › Platforms › Feed Health › Order Books. Engine (PTE) accounts: socket book
+  frames, else REST at most once a second per viewed book (4 markets a second); `[pte] order books ...` once a minute, and
+  `streamStats().books`.
 - **Market list** (`metaAndAssetCtxs`, main dex and xyz, weight 20 each): every 60 s while the socket is live (markets with an
   order, a position or a viewer get mark, oracle, funding and open interest over `activeAssetCtx` anyway), every 15 s while it is
   down or before the first list loads. Normal spend is about 40 weight a minute; with the socket down, 280 (REST mids included).
