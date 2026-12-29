@@ -4,7 +4,7 @@
 import { on, esc } from '../core/dom.js';
 import { coinIcon } from '../core/coins.js';
 import { openShare, shareButton } from '../share/index.js';
-import { usd, pct, num, tone, size, price, compactUsd, dateTimeUtc, timeUtc, pairName } from '../core/format.js';
+import { usd, pct, num, tone, size, price, compactUsd, dateTimeUtc, timeUtc, pairName, isHidden } from '../core/format.js';
 import { trades, summary, byDay, byMarket, dayOf } from './stats.js';
 
 const DAY = 86400000;
@@ -147,7 +147,7 @@ export function initCards(el, ctx) {
   return {
     set(h, accountId) {
       if (view.acc !== accountId) { view.acc = accountId; view.month = null; view.day = null; }
-      const k = [accountId, h.fills.length, h.fills.length ? h.fills[0].id : '', h.funding.length, h.funding.length ? h.funding[0].id : '', dayOf(ctx.now())].join(':');
+      const k = [accountId, h.fills.length, h.fills.length ? h.fills[0].id : '', h.funding.length, h.funding.length ? h.funding[0].id : '', dayOf(ctx.now()), isHidden()].join(':');
       data = h;
       if (k === key) return;
       key = k;

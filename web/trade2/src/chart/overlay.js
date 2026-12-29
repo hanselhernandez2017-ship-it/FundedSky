@@ -641,7 +641,7 @@ export function createOverlay(o) {
     let s = name + ' \u2192 ' + fp(px);
     if (bad) return s + ' \u00b7 ' + (d.kind === 'limit' ? 'Would Fill Now' : 'Would Trigger Now');
     if (d.pnlAt) s += ' \u00b7 ' + ctx.fmt.usd(d.pnlAt(px), { sign: true });
-    else if (d.order) s += ' \u00b7 ' + ctx.fmt.usd(px * (d.order.size - (d.order.filled || 0)));
+    else if (d.order) s += ' \u00b7 ' + ctx.fmt.orderUsd(px * (d.order.size - (d.order.filled || 0)));
     return s + (phone() ? '' : ' \u00b7 Release To Confirm');
   }
 
@@ -1040,7 +1040,7 @@ export function createOverlay(o) {
       + (sub ? '<em>' + esc(sub) + '</em>' : '')
       + '<span>' + (many ? 'Avg. Price' : 'Price') + '</span><i class="num">' + esc(fp(g.price)) + '</i>'
       + '<span>Time</span><i class="num">' + esc(ctx.fmt.dateTimeUtc(tA)) + (many && tB - tA >= 1000 ? ' \u2013 ' + esc(ctx.fmt.timeUtc(tB)) : '') + ' UTC</i>'
-      + '<span>Fee</span><i class="num">' + esc(ctx.fmt.usd(fee)) + '</i>'
+      + '<span>Fee</span><i class="num">' + esc(ctx.fmt.orderUsd(fee)) + '</i>'
       + (closing ? '<span>Realized PnL</span><i class="num ' + (pnl >= 0 ? 'up' : 'dn') + '">' + esc(ctx.fmt.usd(pnl, { sign: true })) + '</i>' : '');
   }
 

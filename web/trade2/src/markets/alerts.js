@@ -5,7 +5,7 @@
    array; the watcher follows the store, so their alerts are watched too. It never places, changes or closes an order. */
 
 import { notify } from '../core/notify.js';
-import { price, usd, pairName } from '../core/format.js';
+import { price, usd, orderUsd, pairName } from '../core/format.js';
 
 export const isPnl = (kind) => String(kind).indexOf('pnl-') === 0;
 export const isAbove = (kind) => /above$/.test(kind);
@@ -13,7 +13,7 @@ export const isHit = (kind, value, now) => Number.isFinite(now) && Number.isFini
 
 export const allAlerts = (ctx) => (Array.isArray(ctx.store.get().alerts) ? ctx.store.get().alerts.filter((a) => a && a.id && a.market) : []);
 
-export const alertValue = (a, m) => (isPnl(a.kind) ? usd(Number(a.value), { sign: true }) : price(Number(a.value), m));
+export const alertValue = (a, m) => (isPnl(a.kind) ? orderUsd(Number(a.value), { sign: true }) : price(Number(a.value), m));
 
 export const alertWhat = (a, m) => (isPnl(a.kind) ? 'PnL ' : '') + (isAbove(a.kind) ? 'Above ' : 'Below ') + alertValue(a, m);
 

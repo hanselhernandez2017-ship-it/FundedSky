@@ -564,11 +564,13 @@ function mountTables(el, ctx, opts) {
     if (!rows.length) return;
     const only = onlyThis() ? ctx.store.get().market : '';
     const n = rows.length;
+    const run = async () => { const r = await send(ctx, () => ctx.engine.cancelAll(only ? { accountId: id, market: only } : { accountId: id })); if (report(ctx, r)) ctx.toast({ title: n === 1 ? 'Order Cancelled' : 'Orders Cancelled', body: only || 'All markets' }); };
+    if (ctx.store.get().prefs.skipCancelConfirm) { run(); return; }
     ctx.confirm({
       title: 'Cancel ' + n + (only ? ' ' + only : '') + (n === 1 ? ' Order' : ' Orders') + '?',
       body: esc(only ? 'This cancels every open order on ' + only + ', including TP / SL.' : 'This cancels every open order on this account, including TP / SL.'),
       yes: 'Cancel All', no: 'Keep Orders', tone: 'no',
-      onYes: async () => { const r = await send(ctx, () => ctx.engine.cancelAll(only ? { accountId: id, market: only } : { accountId: id })); if (report(ctx, r)) ctx.toast({ title: n === 1 ? 'Order Cancelled' : 'Orders Cancelled', body: only || 'All markets' }); }
+      onYes: run
     });
   }
 

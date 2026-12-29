@@ -186,7 +186,7 @@ function mountChart(el, ctx, opts) {
     legendRows: () => legendRows(),
     volume: () => { const v = indicators.volume(); if (!v) return null; const c = candleColors(); return { ...v, color: v.up ? c.up : c.down, text: compactVol(v.value) }; },
     axisText: (v) => axisText(v),
-    show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false }), restoreHandles, glow: () => true,
+    show: () => ({ ...prefs.show, orders: (ctx.store.get().prefs || {}).orderLines !== false, trades: tradesOn() }), restoreHandles, glow: () => true,
     lastValue: () => { const b = bars[bars.length - 1]; return b ? b.close : null; },
     lastColor: () => { const b = bars[bars.length - 1]; if (!b || prefs.type === 'line' || prefs.type === 'area') return t.skytx; const hb = prefs.type === 'ha' ? ha[ha.length - 1] : b; const c = candleColors(); return hb && hb.close >= hb.open ? c.up : c.down; }
   });
@@ -957,7 +957,7 @@ function mountChart(el, ctx, opts) {
     const seg = (name, attr, cur, items) => '<div class="ch-seg2" role="group" aria-label="' + name + '"><span>' + name + '</span>' + items.map(([k, n]) => '<button data-' + attr + '="' + k + '" aria-pressed="' + (cur === k) + '">' + n + '</button>').join('') + '</div>';
     const lines = (ctx.store.get().prefs || {}).orderLines !== false;
     const ck = (k, on2, name) => '<label class="ch-ck"><input type="checkbox" data-set="' + k + '"' + (on2 ? ' checked' : '') + '><span>' + name + '</span></label>';
-    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('trades', s.trades !== false, 'Show My Trades') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + (cell ? '' : ck('qt', s.qt !== false, 'Show Buy / Sell Buttons'))
+    return '<div class="ch-sets">' + ck('orders', lines, 'Show Positions & Orders') + ck('trades', tradesOn(), 'Show My Trades') + ck('vol', vol, 'Show Volume') + ck('countdown', s.countdown, 'Show Countdown') + ck('mark', s.mark, 'Show Mark Price Line') + ck('watermark', s.watermark, 'Show Symbol Watermark') + (cell ? '' : ck('qt', s.qt !== false, 'Show Buy / Sell Buttons'))
       + ck('price', s.price !== false, 'Show Last Price Line') + ck('breaks', s.breaks, 'Show Session Breaks') + ck('gridv', prefs.grid.v, 'Show Vertical Grid') + ck('gridh', prefs.grid.h, 'Show Horizontal Grid')
       + seg('Scale', 'scale', prefs.scale, [['auto', 'Regular'], ['log', 'Log'], ['pct', 'Percent']])
       + seg('Crosshair', 'cross', prefs.crosshair, [['free', 'Free'], ['magnet', 'Magnet']])
@@ -982,6 +982,8 @@ function mountChart(el, ctx, opts) {
       if (b.closest('.ch-sets') && settingsClick(b)) redraw();
     });
   }
+  /* Buy / Sell markers (chart "Show My Trades" and Trading Settings); unset keeps what this chart had saved */
+  const tradesOn = () => { const v = (ctx.store.get().prefs || {}).tradeMarkers; return v == null ? prefs.show.trades !== false : v; };
   function settingsClick(b) {
     if (b.dataset.cross) { prefs.crosshair = b.dataset.cross; persist(); applyCursor(); return true; }
     if (b.dataset.scale) { setScale(b.dataset.scale); return true; }
@@ -992,9 +994,9 @@ function mountChart(el, ctx, opts) {
     if (k === 'colors') { prefs.colors = { up: '', down: '' }; persist(); repaintColors(); return true; }
     if (k === 'gridv' || k === 'gridh') { prefs.grid = { ...prefs.grid, [k === 'gridv' ? 'v' : 'h']: b.checked }; persist(); scaleMode(); return true; }
     if (k === 'orders') { ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), orderLines: b.checked } }); return true; }
+    if (k === 'trades') { ctx.store.set({ prefs: { ...(ctx.store.get().prefs || {}), tradeMarkers: b.checked } }); return true; }
     prefs.show = { ...prefs.show, [k]: b.checked };
     persist();
-    if (k === 'trades') { overlay.hideTip(); overlay.buildMarkers(); }
     if (k === 'mark') paintMark();
     if (k === 'watermark') makeWatermark();
     if (k === 'price') main.applyOptions({ priceLineVisible: b.checked });
@@ -1471,7 +1473,10 @@ function mountChart(el, ctx, opts) {
       renderBar();
     }),
     ctx.store.watch('conn', () => paintConn()),
-    ctx.store.watch('prefs', () => overlay.sync()),
+    ctx.store.watch('prefs', (s, was) => {
+      if ((s.prefs || {}).tradeMarkers !== (was.prefs || {}).tradeMarkers) { overlay.hideTip(); overlay.buildMarkers(); }
+      overlay.sync();
+    }),
     ctx.store.watch('alerts', () => overlay.sync()),
     ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
     ctx.store.watch(['theme', 'themeRev'], () => {

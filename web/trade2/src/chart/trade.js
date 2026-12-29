@@ -44,12 +44,12 @@ async function chartConfirm(ctx, req, { m, account, pos, ref }) {
   const rows = [];
   if (req.triggerPrice != null) rows.push(['Trigger (Mark ' + (long ? '\u2265' : '\u2264') + ')', esc(ctx.fmt.price(req.triggerPrice, m))]);
   rows.push(['Price', req.price != null ? esc(ctx.fmt.price(req.price, m)) : 'Market \u2248 ' + esc(ctx.fmt.price(ref, m))]);
-  rows.push(['Size', esc(ctx.fmt.size(req.size, m)) + ' ' + esc(m.base) + ' \u00b7 ' + esc(ctx.fmt.usd(req.size * ref))]);
-  rows.push(['Margin', esc(ctx.fmt.usd(req.reduceOnly ? 0 : increase * ref / lev))]);
+  rows.push(['Size', esc(ctx.fmt.size(req.size, m)) + ' ' + esc(m.base) + ' \u00b7 ' + esc(ctx.fmt.orderUsd(req.size * ref))]);
+  rows.push(['Margin', esc(ctx.fmt.orderUsd(req.reduceOnly ? 0 : increase * ref / lev))]);
   if (!req.reduceOnly) rows.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null || req.trail || req.tps ? '<span class="up">' + (req.tp != null ? esc(ctx.fmt.price(req.tp, m)) : req.tps ? esc(req.tps.map((x, i) => 'TP' + (i + 1) + ' ' + ctx.fmt.price(x.price, m)).join(', ')) : DASH) + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? esc(ctx.fmt.price(req.sl, m)) : DASH) + '</span>' : 'None']);
   const liq = req.reduceOnly ? null : shownLiq(estLiq({ market: m, account, pos, side: req.side, qty: req.size, fill: ref, lev, mode, feeRate }), ref);
   rows.push(['Est. Liquidation', liq ? '<span class="wa">' + esc(ctx.fmt.price(liq, m)) + '</span>' : DASH]);
-  rows.push(['Fee (' + (maker ? 'Maker' : 'Taker') + ')', esc(ctx.fmt.usd(req.size * ref * feeRate))]);
+  rows.push(['Fee (' + (maker ? 'Maker' : 'Taker') + ')', esc(ctx.fmt.orderUsd(req.size * ref * feeRate))]);
   const name = sideName(req, pos);
   const tags = [mode === 'isolated' ? 'Isolated' : 'Cross', ctx.fmt.TYPE_LABEL[req.type] + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'From Chart'];
   return { title: 'Confirm ' + name, pill: (long ? 'Long ' : 'Short ') + (req.reduceOnly ? '' : lev + '\u00d7'), tags, rows, yes: 'Confirm ' + name };

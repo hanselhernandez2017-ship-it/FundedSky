@@ -21,6 +21,17 @@ function savedTheme() {
   return t === 'light' || t === 'dark' ? t : null;
 }
 
+/* System theme (prefs.themeSystem): follows the device's light / dark setting while it is on. */
+const lightQuery = () => window.matchMedia('(prefers-color-scheme: light)');
+export const systemTheme = () => (lightQuery().matches ? 'light' : 'dark');
+
+/* The trader picked 'light', 'dark' or 'system'. */
+export function chooseTheme(store, v) {
+  const prefs = { ...(store.get().prefs || {}), themeSystem: v === 'system' };
+  store.set({ prefs });
+  store.set({ theme: v === 'system' ? systemTheme() : v });
+}
+
 export function initialTheme(query) {
   if (query === 'light' || query === 'dark') return query;
   return savedTheme() || 'dark';
@@ -48,21 +59,27 @@ function saveCookie(t) {
 }
 
 export function bindTheme(store, query) {
-  const t = initialTheme(query);
+  const follows = () => !!(store.get().prefs || {}).themeSystem;
+  const forcedByQuery = query === 'light' || query === 'dark';
+  const t = follows() && !forcedByQuery ? systemTheme() : initialTheme(query);
   applyTheme(t, false);
   store.set({ theme: t });
   /* a ?theme= screenshot override holds until the theme is switched on the page */
   let forced = query === 'light' || query === 'dark';
   store.watch('theme', (s) => { forced = false; applyTheme(s.theme); });
-  followSaved(store, () => forced);
+  followSaved(store, () => forced, follows);
+  const mq = lightQuery();
+  const changed = () => { if (follows()) store.set({ theme: systemTheme() }); };
+  if (mq.addEventListener) mq.addEventListener('change', changed);
+  else mq.addListener(changed);
 }
 
 /* The theme can change while this page is not looking: on the dashboard (another subdomain, so no storage event), in another
    tab, or between leaving and returning with Back (the browser restores the old page as it was). Read the saved choice again
    each time the page is shown or focused; after a back/forward cache restore also repaint everything drawn on a canvas. */
-function followSaved(store, isForced) {
+function followSaved(store, isForced, follows) {
   const sync = () => {
-    const t = isForced() ? null : savedTheme();
+    const t = isForced() ? null : follows() ? systemTheme() : savedTheme();
     if (t) store.set({ theme: t });
   };
   window.addEventListener('pageshow', (e) => {

@@ -4,7 +4,7 @@
    layout. Pressing a level sets store.ticketPrice. */
 
 import { on, rafThrottle, setText, esc } from '../core/dom.js';
-import { price, size, num, usd } from '../core/format.js';
+import { price, size, num, orderUsd as usd } from '../core/format.js';
 import { menuHtml, bindMenus } from './menu.js';
 import { tokens } from '../core/theme.js';
 import { roundTo } from '../engine/adapter.js';
