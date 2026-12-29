@@ -790,7 +790,7 @@ function create(o) {
     const c = await config(); const ins = INS.ID_RE.test(String(marketId || '')) ? inst(marketId) : null; if (!ins) bad('That market is not available.', 404);
     const a = acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null; const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
     const out = { market: ins.id, maxLev: capOf(a || { kind: 'practice' }, ins), marketMaxLev: marketMaxLev(ins), thin: th, thinMaxLev: th ? thinLev() : null, thinOiPct: th && PROP(a) ? c.thinOiPct : null,
-      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, oiPct: null, oiCap: null, oiCapUsd: null };
+      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, maxNotional: c.maxPositionNotional, oiPct: null, oiCap: null, oiCapUsd: null };
     if (PROP(a)) {
       const frac = POL.oiFrac(a.rules, ins.id, (await controls()).markets, thinOiOf(ins));
       if (frac) { out.oiPct = r6(frac * 100); if (+q.oi > 0) { out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px); } }
