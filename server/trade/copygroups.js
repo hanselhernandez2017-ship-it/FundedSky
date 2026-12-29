@@ -20,6 +20,12 @@
 //   memberOff(acctId, reason, opt)   -> switch a follower off (breached / passed / closed follower; staff). Idempotent.
 //   leaderDown(acctId, reason, opt)  -> pause the group an account leads (leader breached, liquidated, flattened). Idempotent.
 //   end(null, groupId, { by: 'staff', actor, reason }) and setOn(null, ...) for staff, who are not the owner.
+// Stopping (owner, Dec 29 2026): end and removeMember take positions 'keep' (default: "Keep Copied Positions Open") or 'close'
+// ("Close Copied Positions At Market": only positions opened by copying, on every follower that left / that follower). The choice is
+// stored on each leaving member row (copy_members.close_copied); the fan-out does the closes:
+//   onStop(fn)                       -> fn({ action: 'end' | 'remove', group, accts, closeCopied, members: [copy_members.id] }) after the commit
+//   pendingCloses()                  -> [{ member, group, acct, leftAt }] asked for and not done (also after a restart)
+//   closeDone(memberId)              -> marks one done (close_done_at); true the first time only
 'use strict';
 
 const EventEmitter = require('events');
@@ -33,6 +39,16 @@ const NO_GROUP = 'That Copy Trading group was not found.';
 const NOT_MEMBER = 'That account is not in this Copy Trading group.';
 const bus = new EventEmitter();
 bus.setMaxListeners(50);
+// 'keep' | 'close' from the stop dialog (missing: keep)
+function positionsIn(v) {
+  if (v == null || v === '' || v === 'keep') return false;
+  if (v === 'close') return true;
+  bad("Choose what happens to copied positions: 'keep' or 'close'.");
+  return false;
+}
+const STOP = [];
+const onStop = (fn) => { if (typeof fn === 'function') STOP.push(fn); };
+const stopped = (ev) => setImmediate(() => { for (const fn of STOP) { Promise.resolve().then(() => fn(ev)).catch((e) => console.error('[copy] stop hook', e && e.message)); } });
 
 // acct ids as the trade API takes them (123, '123', 'T123'); null when missing, false when malformed
 const parseId = (v) => require('./api').parseAcct(v);
@@ -100,7 +116,8 @@ async function notInAGroup(t, accts) {
 // ---------- views ----------
 const iso = (d) => (d ? new Date(d).toISOString() : null);
 const memberView = (m) => ({ acct: +m.acct_id, name: nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), kind: m.kind, accountStatus: m.status, start: +m.start_balance,
-  role: m.role, on: !!m.is_on, scale: +m.scale, offReason: m.is_on ? null : m.off_reason || null, joinedAt: iso(m.joined_at), leftAt: iso(m.left_at) });
+  role: m.role, on: !!m.is_on, scale: +m.scale, offReason: m.is_on ? null : m.off_reason || null, joinedAt: iso(m.joined_at), leftAt: iso(m.left_at),
+  ...(m.left_at ? { positions: m.close_copied ? 'close' : 'keep', closeDone: m.close_copied ? !!m.close_done_at : null } : {}) });
 // groups with their members: live members, or for an ended group the ones still in it when it ended
 async function views(q, G) {
   if (!G.length) return [];
@@ -192,42 +209,51 @@ async function setOn(userId, groupId, acct, on, opt) {
 // a follower leaves the group (its positions, TP/SL and orders stay; the fan-out cancels copied resting entries on 'change' remove).
 // Removing the last follower ends the group.
 async function removeMember(userId, groupId, acct, opt) {
-  const o = opt || {};
+  const o = opt || {}; const close = positionsIn(o.positions);
   const out = await txn(async (t) => {
     const g = await lockGroup(t, userId, groupId); live(g);
     const id = parseId(acct); if (!id) bad(NOT_MEMBER, 404);
     const m = await t.one('SELECT m.*, a.kind, a.fs_account FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id WHERE m.group_id=$1 AND m.acct_id=$2 AND m.left_at IS NULL FOR UPDATE OF m', [g.id, id]);
     if (!m) bad(NOT_MEMBER, 404);
     if (m.role === 'leader') bad('The leader cannot be removed. End the group instead.', 409);
-    await t.q('UPDATE copy_members SET left_at=now(), updated_at=now() WHERE id=$1', [m.id]);
+    await t.q('UPDATE copy_members SET left_at=now(), close_copied=$2, updated_at=now() WHERE id=$1', [m.id, close]);
     const nm = nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account });
-    await audit(t, o.actor || userId, 'remove', g, [m.acct_id], { by: o.by || 'trader', acct: +m.acct_id, name: nm });
+    await audit(t, o.actor || userId, 'remove', g, [m.acct_id], { by: o.by || 'trader', acct: +m.acct_id, name: nm, positions: close ? 'close' : 'keep' });
     const left = await t.one("SELECT count(*)::int AS n FROM copy_members WHERE group_id=$1 AND role='follower' AND left_at IS NULL", [g.id]);
     let ended = false;
-    if (!left.n) { await endIn(t, g, 'Its last follower was removed.', o.actor || userId, o.by || 'trader'); ended = true; }
+    if (!left.n) { await endIn(t, g, 'Its last follower was removed.', o.actor || userId, o.by || 'trader', false); ended = true; }
     else await t.q('UPDATE copy_groups SET updated_at=now() WHERE id=$1', [g.id]);
-    return { g, accts: [+m.acct_id], ended, view: await viewOf(t, g.id) };
+    return { g, accts: [+m.acct_id], member: +m.id, ended, view: await viewOf(t, g.id) };
   });
-  emit('remove', out.g, out.accts, o.by || 'trader'); if (out.ended) emit('end', out.g, [], o.by || 'trader'); return out.view;
+  emit('remove', out.g, out.accts, o.by || 'trader'); if (out.ended) emit('end', out.g, [], o.by || 'trader');
+  stopped({ action: 'remove', group: +out.g.id, accts: out.accts, closeCopied: close, members: [out.member] }); return out.view;
 }
 
-async function endIn(t, g, reason, actor, by) {
-  const M = await t.all('SELECT acct_id FROM copy_members WHERE group_id=$1 AND left_at IS NULL', [g.id]);
+// close: the trader chose "Close Copied Positions At Market" (recorded on the followers' rows; the leader has nothing copied)
+async function endIn(t, g, reason, actor, by, close) {
+  const M = await t.all('SELECT id, acct_id, role FROM copy_members WHERE group_id=$1 AND left_at IS NULL', [g.id]);
   await t.q("UPDATE copy_groups SET status='ended', ended_at=now(), ended_reason=$2, paused_reason=NULL, updated_at=now() WHERE id=$1", [g.id, reason]);
-  await t.q('UPDATE copy_members SET left_at=(SELECT ended_at FROM copy_groups WHERE id=$1), updated_at=now() WHERE group_id=$1 AND left_at IS NULL', [g.id]);
-  await audit(t, actor, 'end', g, M.map((m) => m.acct_id), { by, reason });
-  return M.map((m) => +m.acct_id);
+  await t.q("UPDATE copy_members SET left_at=(SELECT ended_at FROM copy_groups WHERE id=$1), close_copied=($2 AND role='follower'), updated_at=now() WHERE group_id=$1 AND left_at IS NULL", [g.id, !!close]);
+  await audit(t, actor, 'end', g, M.map((m) => m.acct_id), { by, reason, positions: close ? 'close' : 'keep' });
+  return { accts: M.map((m) => +m.acct_id), members: M.filter((m) => m.role === 'follower').map((m) => +m.id) };
 }
 // end a group for good (every account keeps its positions and orders). reason defaults to "Ended by you." (staff: "Ended by FundedSky.")
 async function end(userId, groupId, opt) {
-  const o = opt || {};
+  const o = opt || {}; const close = positionsIn(o.positions);
   const out = await txn(async (t) => {
     const g = await lockGroup(t, userId, groupId); if (g.status === 'ended') bad('This Copy Trading group has already ended.', 409);
-    const accts = await endIn(t, g, clean(o.reason || (o.by === 'staff' ? 'Ended by FundedSky.' : 'Ended by you.'), 300), o.actor || userId, o.by || 'trader');
-    return { g, accts, view: await viewOf(t, g.id) };
+    const e = await endIn(t, g, clean(o.reason || (o.by === 'staff' ? 'Ended by FundedSky.' : 'Ended by you.'), 300), o.actor || userId, o.by || 'trader', close);
+    return { g, accts: e.accts, members: e.members, view: await viewOf(t, g.id) };
   });
-  emit('end', out.g, out.accts, o.by || 'trader'); return out.view;
+  emit('end', out.g, out.accts, o.by || 'trader');
+  stopped({ action: 'end', group: +out.g.id, accts: out.accts, closeCopied: close, members: out.members }); return out.view;
 }
+// close requests not done yet, oldest first (the fan-out's sweeper, so a crash between the commit and the closes loses none)
+async function pendingCloses(q) {
+  const R = await (q || db()).all('SELECT id, group_id, acct_id, left_at FROM copy_members WHERE close_copied AND close_done_at IS NULL ORDER BY id LIMIT 500');
+  return R.map((r) => ({ member: +r.id, group: +r.group_id, acct: +r.acct_id, leftAt: iso(r.left_at) }));
+}
+const closeDone = async (memberId, q) => !!(await (q || db()).one('UPDATE copy_members SET close_done_at=now(), updated_at=now() WHERE id=$1 AND close_copied AND close_done_at IS NULL RETURNING id', [memberId]));
 
 // pause (copies nothing until resumed) or resume. A group whose leader cannot trade stays paused.
 async function pause(userId, groupId, opt) {
@@ -330,4 +356,4 @@ async function activity(userId, groupId, before) {
   return out;
 }
 
-module.exports = { MAX, KINDS, bus, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };
+module.exports = { MAX, KINDS, bus, onStop, pendingCloses, closeDone, positionsIn, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };
