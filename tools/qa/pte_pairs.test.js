@@ -26,6 +26,9 @@ test('offered: the market table until an engine list arrives; old ids resolve; a
   assert.ok(!OFF.has('KPEPE-PERP') && !OFF.has('XYZ-NFLX-PERP') && !OFF.has('XYZ-SPX-PERP') && !OFF.has('DYDX-PERP'));
   assert.ok(OFF.has('AAPL-PERP'), 'an old engine id is the same market'); assert.ok(OFF.has('WTIOIL-PERP'));
   assert.equal(OFF.has(''), false); assert.equal(OFF.has(null), false);
+  // our engine checks the id itself: main-dex coins named like engine stock bases are not offered there
+  assert.ok(OFF.exact('XYZ-NET-PERP') && OFF.exact('SPX-PERP')); assert.ok(!OFF.exact('NET-PERP') && !OFF.exact('GOLD-PERP') && !OFF.exact('AAPL-PERP') && !OFF.exact(null));
+  assert.ok(OFF.has('NET-PERP'), 'has() still reads an old engine id');
   OFF._reset(['BTC-PERP', 'ETH-PERP']); assert.equal(OFF.status().source, 'engine'); assert.ok(!OFF.has('SOL-PERP'));
   assert.equal(OFF.fromEngine([]), false, 'an empty list is ignored'); assert.ok(OFF.has('BTC-PERP'));
   // a list under half the size waits SHRINK_MS of the same answer; a normal change is taken at once

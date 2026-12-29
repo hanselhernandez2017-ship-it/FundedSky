@@ -274,6 +274,14 @@ test('engine account: the list is the engine\'s 131; an engine pair we do not pr
   assert.equal(big.status, 400, JSON.stringify(big.json)); assert.match(big.json.error, /at most \$10,000 of value on this account \(the limit for this market\)/);
   const ok = await post('/api/trade/order?acct=' + A, U.tok, { cid: cid(), market: 'XYZ-CRWD-PERP', side: 'buy', type: 'market', sz: 15 });
   assert.equal(ok.status, 200, JSON.stringify(ok.json)); assert.equal(ok.json.order.market, 'XYZ-CRWD-PERP');
+  // resting buys count toward the cap (the engine fills them without asking us): 15 held + 5 resting = ~$9,600 fits; another 5
+  // (each alone would fit) makes ~$12,000 and is refused. Reduce-only orders are never refused by the cap.
+  const lim = (b) => post('/api/trade/order?acct=' + A, U.tok, Object.assign({ cid: cid(), market: 'XYZ-CRWD-PERP', type: 'limit' }, b));
+  const r1 = await lim({ side: 'buy', px: 400, sz: 5 }); assert.equal(r1.status, 200, JSON.stringify(r1.json));
+  const r2 = await lim({ side: 'buy', px: 400, sz: 5 }); assert.equal(r2.status, 400, JSON.stringify(r2.json)); assert.match(r2.json.error, /at most \$10,000 of value on this account \(the limit for this market\)/);
+  const ro = await lim({ side: 'sell', px: 600, sz: 10, reduceOnly: true }); assert.equal(ro.status, 200, 'a resting reduce-only order: ' + JSON.stringify(ro.json));
+  const rm = await post('/api/trade/order?acct=' + A, U.tok, { cid: cid(), market: 'XYZ-CRWD-PERP', side: 'sell', type: 'market', sz: 5, reduceOnly: true }); assert.equal(rm.status, 200, 'a reduce-only market order: ' + JSON.stringify(rm.json));
+  assert.equal((await post('/api/trade/cancel-all?acct=' + A, U.tok, {})).status, 200);
   const close = await post('/api/trade/close?acct=' + A, U.tok, { market: 'XYZ-CRWD-PERP', cid: cid() });
   assert.equal(close.status, 200, JSON.stringify(close.json));
 });

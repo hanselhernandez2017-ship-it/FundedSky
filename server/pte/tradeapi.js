@@ -388,9 +388,10 @@ function create(deps) {
         .reduce((t, x) => t + Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)), 0);
       const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(psz + dirn * (sz + waiting));
       if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
-      // open-interest cap (oiOf): our Hyperliquid feed's figure, else the engine's own, else a fixed USD cap; never none
+      // open-interest cap (oiOf): our Hyperliquid feed's figure, else the engine's own, else a fixed USD cap; never none. Sized like
+      // the leverage check: this order plus the same-side opening orders already resting (the engine fills those without asking us)
       const fi = feedIns(ins.id); const markets = (await e.controls()).markets; const src = oiOf(ins, fi, q, markets);
-      POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: psz, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
+      POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: psz, sz: sz + waiting, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
     }
     return { sz, psz, dirn, refPx, q };
   }

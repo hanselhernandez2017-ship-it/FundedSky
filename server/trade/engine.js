@@ -244,7 +244,7 @@ function create(o) {
   const haltedIn = (P) => { const p = P.find((x) => statusNow(x.market) === 'halted'); return p ? p.market : null; };
   // a market SkyX no longer offers (not on the trading engine's list, server/trade/offered.js): nothing that adds exposure; closing,
   // reducing and cancelling still work, and its prices, triggers, liquidation and rule checks carry on (it stays in our feed)
-  const offeredGate = (id, posSz, dirn, sz) => { if (!OFF.has(id) && POL.grows(posSz, dirn, sz)) bad(OFF.MSG, 409); };
+  const offeredGate = (id, posSz, dirn, sz) => { if (!OFF.exact(id) && POL.grows(posSz, dirn, sz)) bad(OFF.MSG, 409); };
   // highest leverage for this account on a market: the market's own, and for prop accounts the rules' class cap (0: not tradable)
   // a thin market (see the header): why ('list' | 'dex' | 'volume') or null. 24h volume counts only once the feed has one.
   const thinOf = (ins) => {
@@ -1226,7 +1226,7 @@ function create(o) {
           // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
           if (statusNow(r.market) === 'close_only') { await t.q("UPDATE trade_orders SET status='cancelled', reason='The market is in close-only mode', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           // a market SkyX no longer offers (server/trade/offered.js): cancelled like a close-only market
-          if (!OFF.has(r.market)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='This market is no longer offered', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
+          if (!OFF.exact(r.market)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='This market is no longer offered', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           if (PROP(a) && waitingOn(P)) return null;
           // the trader's own lock (personal risk controls): cancelled, like a close-only market
           if (await PSN.blocks(t, a)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: new trades are locked by your risk settings', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }

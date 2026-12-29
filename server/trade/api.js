@@ -225,7 +225,7 @@ function mount(app, { h, limit }) {
   // status: the board's 'open' | 'close_only' | 'halted'; halted: a stale feed or a board halt (no orders, fills or triggers).
   // A market SkyX no longer offers (server/trade/offered.js) reads as close_only when the board has it open: both pages then show
   // their close-only state for a position still held in it (the engine refuses new exposure with offered.MSG either way)
-  const mstat = (id) => { const s = ENG().statusNow(id); return s === 'open' && !OFF().has(id) ? 'close_only' : s; };
+  const mstat = (id) => { const s = ENG().statusNow(id); return s === 'open' && !OFF().exact(id) ? 'close_only' : s; };
   // A market row. c: the engine's trade.cfg (fees, minimum order); s24: { high, low } over 24 h when known (else null).
   // pxDec / tick: Hyperliquid's price rule at the current mark (5 significant figures, at most 6 - szDec decimals), so they change
   // as the price crosses a power of ten; sizeStep 10^-szDec. takerFee / makerFee are fractions of notional (4.5 bps -> 0.00045), the pair for the market's class (engine.feesFor).
@@ -253,7 +253,7 @@ function mount(app, { h, limit }) {
   // picker; it still answers ticker, book, candles and the stream so a position in it can be watched and closed. The engine's pairs
   // we do not price are shown to engine accounts only (their list is the engine's, PTE().markets()).
   app.get('/api/trade/markets', h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().markets(); } pub(res, 2); const F = FEED(); const E = ENG(); await Promise.all([E.controls(), OFF().ensure()]); const [c, hl] = await Promise.all([E.config(), highLow()]);
-    const L = F.list().filter((i) => OFF().has(i.id)); const top = new Set(L.map((i) => i.id));
+    const L = F.list().filter((i) => OFF().exact(i.id)); const top = new Set(L.map((i) => i.id));
     return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: L.map((i) => marketRow(i, c, hl.get(i.id))), trending: F.trending(F.list().length).filter((id) => top.has(id)).slice(0, 12), feed: F.name, haltAll: E.marketStatus().all }; }));
   // GET /api/trade/logo/:id: the market's logo from the engine's instrument list, read and checked by our server (server/pte/logos.js:
   // https to public hosts only, size and type limits, SVG without script, cached a day). Public; 404 when there is none. The
@@ -403,7 +403,7 @@ function mount(app, { h, limit }) {
   }
   function openStream(req, res, acctId) {
     // a market asked for is that market or nothing (never another market's prices under its name); the top trending one only when none was asked
-    const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(F.list().length).find((id) => OFF().has(id)) || 'BTC-PERP');
+    const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(F.list().length).find((id) => OFF().exact(id)) || 'BTC-PERP');
     const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : '15m';
     const ip = String(req.ip || ''); const n = PER_IP.get(ip) || 0;
     // a market not (or no longer) listed: the stream still opens with hello { market: null, unavailable } and carries mids and the

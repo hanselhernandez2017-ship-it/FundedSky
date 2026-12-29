@@ -149,7 +149,7 @@ function mount(app, deps = {}) {
       const midAt = q && q.midAt ? q.midAt : null;
       return { id: ins.id, label: ins.label, name: ins.name, cat: ins.cat, gone: !!ins.gone, levClass: lc, levCap: RU.levCap(null, ins),
         status: STATUSES.includes(m.status) ? m.status : 'open', effective: statusOf(ctrl, ins.id), reason: m.reason || '', by: m.by || null, at: m.at || null,
-        oiPct: Number.isFinite(+m.oiPct) && +m.oiPct > 0 ? +m.oiPct : null, offered: OFF.has(ins.id), engineOnly: !!ins.engineOnly,
+        oiPct: Number.isFinite(+m.oiPct) && +m.oiPct > 0 ? +m.oiPct : null, offered: OFF.exact(ins.id), engineOnly: !!ins.engineOnly,
         oiUsd: Number.isFinite(+m.oiUsd) && +m.oiUsd > 0 ? +m.oiUsd : null, oiUsdDefault: require('./policy').FIXED_OI_USD,
         mark: q ? q.mark : null, oi: q ? q.oi : null, midAt, ageMs: midAt ? now - midAt : null,
         stale: !!F && !ins.gone && !ins.engineOnly && (!q || q.halted || (staleMs != null && midAt != null && now - midAt > staleMs)), feedHalt: q && q.halted ? q.haltWhy || 'halted' : '' };

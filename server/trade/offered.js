@@ -7,6 +7,7 @@
 //            'table'   the reviewed market table (server/pte/classes.js) when no engine list was ever saved
 //            Never our own feed's full list: a market the engine does not list is not offered, whatever Hyperliquid lists.
 //   ids() · has(id)        sync; has() also takes an old id of a market (AAPL-PERP for XYZ-AAPL-PERP, instruments.canon)
+//   exact(id)              sync; the id itself only. Every check on our own engine and feed uses this (main-dex NET-PERP is not XYZ-NET-PERP)
 //   await ensure()         loads the saved list once and starts a background refresh when the list is old (never waits on the engine)
 //   status()               { source, at, count } for Back Office
 // What it means on our engine (server/trade/api.js, engine.js): a market of ours that is not offered is left out of the market list,
@@ -29,6 +30,9 @@ const table = () => ({ set: new Set(require('../pte/classes').ids()), at: 0, sou
 const now = () => cur || table();
 function ids() { return now().set; }
 function has(id) { if (typeof id !== 'string' || !id) return false; const s = ids(); if (s.has(id)) return true; const c = PI().canon(id); return c !== id && s.has(c); }
+// exact: only the id itself (our engine's checks: a Hyperliquid main-dex coin named like an engine stock base, NET-PERP or GOLD-PERP,
+// is not the engine's XYZ-NET-PERP and must not count as offered)
+function exact(id) { return typeof id === 'string' && !!id && ids().has(id); }
 function status() { const c = now(); return { source: c.source, at: c.at || null, count: c.set.size }; }
 
 function db() { return require('../db'); }
@@ -78,4 +82,4 @@ async function ensure() {
 // tests
 function _reset(c) { noSave = true; shrink = null; cur = c ? { set: new Set(c), at: Date.now(), source: 'engine' } : null; loaded = c ? Promise.resolve() : null; tried = c ? Date.now() : 0; }
 
-module.exports = { MSG, KEY, SHRINK_MS, ids, has, status, fromEngine, ensure, refresh, _reset };
+module.exports = { MSG, KEY, SHRINK_MS, ids, has, exact, status, fromEngine, ensure, refresh, _reset };
