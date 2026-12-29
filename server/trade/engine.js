@@ -1288,6 +1288,11 @@ function create(o) {
       ticks.price = new Date();
     } finally { busy.delete(m); }
   }
+  // a waiting order refused when it would fill (a cap or margin it no longer fits): cancelled with the reason, with its waiting TP / SL
+  async function cancelAtFill(t, id, why) {
+    await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [id, clean('Cancelled when it would fill: ' + why, 300)]);
+    await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [id]);
+  }
   async function execResting(orderId, acctId) {
     const r0 = await db.one("SELECT o.market, o.type, o.side, o.px, o.sz, o.filled_sz, a.user_id FROM trade_orders o JOIN trade_accounts a ON a.id=o.acct_id WHERE o.id=$1 AND o.status='open'", [orderId]); if (!r0) return null;
     // every waiting order fills against the book (a limit: the size shown at or through its price; a trigger: the walk)
@@ -1307,7 +1312,7 @@ function create(o) {
       // a prop account whose UTC day is over rolls before the fill, so the fill is booked on the new day
       if (PROP(a) && dayDue(a)) await rollIn(t, a, P, O);
       if (r.type === 'limit') {
-        const pos = P.find((p) => p.market === r.market); let sz = r10(+r.sz - +r.filled_sz);
+        const pos = P.find((p) => p.market === r.market); let sz = r10(+r.sz - +r.filled_sz); let opening = null;
         if (r.reduce_only) { const ps = pos ? +pos.sz : 0; if (!ps || (ps > 0) === (r.side === 'buy')) { await t.q("UPDATE trade_orders SET status='cancelled', reason='No position to reduce', updated_at=now() WHERE id=$1", [r.id]); return null; } sz = Math.min(sz, Math.abs(ps)); }
         else if (POL.grows(pos ? +pos.sz : 0, r.side === 'buy' ? 1 : -1, sz)) {
           // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
@@ -1323,11 +1328,27 @@ function create(o) {
           const dirn = r.side === 'buy' ? 1 : -1; const psz = pos ? +pos.sz : 0; const ins = inst(r.market); let over = null;
           try { POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: false, markets: ctrlNow().markets, thinOi: thinOiOf(ins) }); } catch (e) { if (e.status === 409) return null; over = e.message; }
           const cap = (await config()).maxPositionNotional;
-          if (!over && (!psz || sgn(psz) === dirn) && (Math.abs(psz) + sz) * +r.px > cap) over = `A position can be at most $${cap.toLocaleString('en-US')} of value.`;
-          if (over) { await t.q("UPDATE trade_orders SET status='cancelled', reason=$2, updated_at=now() WHERE id=$1", [r.id, clean('Cancelled when it would fill: ' + over, 300)]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
+          // the position after this fill, also when it flips to the other side (several opposite limits that each only closed the
+          // position when placed would otherwise flip it past the cap one after another)
+          if (!over && Math.abs(psz + dirn * sz) * +r.px > cap) over = `A position can be at most $${cap.toLocaleString('en-US')} of value.`;
+          if (over) { await cancelAtFill(t, r.id, over); return null; }
+          opening = { psz, dirn, ins };
         }
         // only the size shown at or through the limit price, after what this trader took in the last depthWindowMs
         const w = take(a, r.market, r.side, lv, sz, +r.px); if (!(w.filled > 0)) return null;
+        // margin again at the fill for the part that opens or flips: a limit that only closed the position when it was placed was
+        // never margin-checked (it needed none then), so opposite limits stacked against a position could fill into a position the
+        // account's margin (and so its leverage cap) never allowed. Free margin without this order's own reserve, plus what closing
+        // the current position first gives back.
+        if (opening) {
+          const { psz, dirn, ins } = opening; const inc = !psz || sgn(psz) === dirn ? w.filled : Math.max(0, w.filled - Math.abs(psz));
+          if (inc > 0) {
+            const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const sp = psz && sgn(psz) !== dirn ? s.positions.find((p) => p.market === r.market) : null;
+            const frees = sp ? sp.margin + Math.abs(psz) * (+r.px - sp.mark) * sgn(psz) : 0; const lev = r.lev || levOf(a, r.market);
+            const need = inc * +r.px / lev + w.filled * +r.px * feesFor(await config(), ins).maker / 1e4;
+            if (s.free + frees < need - 1e-9) { w.release(); await cancelAtFill(t, r.id, `Not enough margin. This order needed $${need.toFixed(2)} and the account had $${Math.max(0, s.free + frees).toFixed(2)} available.`); return null; }
+          }
+        }
         try {
           const f = await fill(t, a, P, O, { orderId: r.id, market: r.market, side: r.side, sz: w.filled, px: +r.px, liquidity: 'maker', kind: r.reduce_only ? 'close' : 'trade', bookPx: r.side === 'buy' ? q.ask : q.bid });
           if (r10(sz - w.filled) <= 0) await t.q("UPDATE trade_orders SET status='filled', updated_at=now() WHERE id=$1", [r.id]);

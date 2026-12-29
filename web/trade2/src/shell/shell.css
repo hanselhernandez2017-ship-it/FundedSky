@@ -94,6 +94,8 @@ html[data-theme=light] .t2-side{background:var(--bg)}
 html.t2-live .t2[data-layout=desktop]{grid-template-rows:var(--top-h) minmax(0,1fr) auto}
 html.t2-live .t2-foot{min-height:28px;padding-top:4px;padding-bottom:4px;white-space:normal;line-height:1.35}
 html.t2-live .t2-foot>span:not([class]){flex:1 1 320px;min-width:0}
+/* the disclosure line: our engine's fill model, or the trading engine's own line for an account on it (boot.js sets html.t2-pte) */
+html:not(.t2-pte) .t2-disc-pte,html.t2-pte .t2-disc-fs{display:none}
 html.t2-live .t2-foot>.t2-conn,html.t2-live .t2-footr{white-space:nowrap}
 html.t2-live .t2-foot a,html.t2-live .t2-pnote a{color:inherit;text-decoration:underline}
 

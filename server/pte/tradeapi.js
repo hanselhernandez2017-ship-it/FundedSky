@@ -7,6 +7,7 @@
 //
 // Shapes: the same as server/trade/engine.js gives today (state {acct, sum, orders, ...}, order rows {id, cid, market, side, type,
 // px, trig, sz, filled, ...}, history rows, equity points), so Trade 2 (web/trade2/src/engine/live/*) works unchanged. Extras:
+//   Market rows (markets, ticker) carry this account's leverage: min(the row's maxLev, its class cap) (levRow).
 //   acct.caps / list row caps = CAPS (what this account can do; Trade 2 lane 16 reads state.acct.caps first). Old-engine accounts
 //   send no caps. Order rows carry tif. Order ids are the engine clientOrderId (Trade 2 treats ids as opaque strings).
 //   Position TP/SL is an engine OCO whose clientOrderId starts with POS ('fspos-...'): its legs are rows with sz null, which
@@ -17,9 +18,12 @@
 // Our gates, checked before anything is sent (the engine's own refusals are mapped to the same sentences):
 //   account   pay lock (trade_accounts.pay_lock or engine PAYOUT_REVIEW), risk pause (our row 'paused' or engine CLOSE_ONLY /
 //             FLATTEN / HALT), breached / passed / closed (our row or the engine) -> api.js gate() and reasonOf()
-//   market    the control board (engine.statusNow: close_only / halted) and the engine's price (server/pte/market.js quote)
+//   market    the control board (engine.statusNow: close_only / halted), the engine's own restriction on that market or on all
+//             (server/pte/restrict.js; refused per market: "ETH-USD is close-only right now") and the engine's price (market.js quote)
 //   orders    at most trade.cfg maxOpenOrders (50) open orders; at least trade.cfg minNotional ($10) of value (not reduce-only)
-//   size      prop class cap as notional: |position after, with this market's waiting orders on the same side| x price <= equity x
+//   size      worst case: every opening order already waiting in this market on the order's side is taken as filled first (the
+//             engine fills them without asking us), so opposite limits stacked against a position cannot flip it past the caps.
+//             prop class cap as notional: |position after, with this market's waiting orders on the same side| x price <= equity x
 //             leverage cap for that market's class (rules.levCap: stocks and indices equity, commodities metals_energy, never
 //             above the engine instrument's maxLeverage or our thin-market ceiling); open-interest cap (policy.preOrder, oiOf): our
 //             Hyperliquid feed's open interest, else the engine's, else a fixed USD cap (kv trade.markets oiUsd, default $10,000)
@@ -97,6 +101,8 @@ function defaults() {
     eng: () => require('../trade/engine').get(),
     db: () => require('../db'),
     api: () => require('../trade/api'),
+    // the engine's own per-market restrictions (close-only / halt on one market or on all; server/pte/restrict.js)
+    restrict: () => require('./restrict'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
     syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000, log: (m) => console.error(m),
@@ -113,7 +119,7 @@ function create(deps) {
   const touch = (id) => { try { bus.emit('touch', id); } catch (e) { /* a listener failed */ } };
   // a route that can change orders or positions: its streams are told afterwards, also when it was refused or uncertain
   const touching = (fn) => async (a, ...rest) => { try { return await fn(a, ...rest); } finally { if (a && a.id) touch(a.id); } };
-  const C = () => o.client(); const M = () => o.market(); const E = () => o.eng(); const DB = () => o.db(); const A = () => o.api();
+  const C = () => o.client(); const M = () => o.market(); const E = () => o.eng(); const DB = () => o.db(); const A = () => o.api(); const RS = () => o.restrict();
 
   const handles = (a) => !!a && a.engine === 'pte';
   const asOf = (a) => ({ role: 'trader', subject: ids.trader(a.user_id) });
@@ -157,6 +163,8 @@ function create(deps) {
       DEPTH_EXCEEDED: [`Not enough liquidity for ${label} right now.`, 409],
       CANCEL_PENDING: ['A cancel is already in progress for this order.', 409]
     };
+    // a restriction the engine has on this market (or on every market), not on the account: said per market
+    if ((e.code === 'CLOSE_ONLY_MODE' || e.code === 'TRADING_HALTED') && c.pteId) { const m = engineMsg(c.pteId, label); if (m && (e.code === 'TRADING_HALTED') === m.halted) bad(m.text, 409); }
     const hit = M2[e.code];
     if (hit && hit[0] === DOWN) logDown(e, c.where);
     if (hit) bad(hit[0], hit[1]);
@@ -164,6 +172,27 @@ function create(deps) {
     bad(e.message || 'The trading engine refused the request.', e.status === 400 || e.status === 422 ? 400 : 409);
   }
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (e) { return refusal(e); } };
+  // The engine's own restriction on a market as our refusal: { halted, text } or null (none, or the market is open)
+  function engineMsg(pteId, label) {
+    let x = null; try { x = RS().info(pteId); } catch (e) { x = null; }
+    const st = x ? RS().statusOfMode(x.mode) : 'open'; if (st === 'open') return null;
+    const all = x.scope === 'all'; const who = all ? 'Every market' : label;
+    if (st === 'halted') return { halted: true, text: `${who} is halted by the trading engine right now. You can cancel orders, but no orders can be placed, closed or filled until ${all ? 'trading' : 'it'} reopens.` };
+    return { halted: false, text: `${who} is close-only right now (set by the trading engine). You can close or reduce ${all ? 'positions' : 'your position'} and cancel orders, but not open or add to ${all ? 'them' : 'one'}.` };
+  }
+  // the order gate for a market: our control board (POL.marketGate), then the engine's own restriction on it; ctx { posSz, sz, dirn }
+  function mkGate(ins, status, ctx) {
+    POL.marketGate(status, ctx);
+    const m = engineMsg(ins.pteId, ins.label); if (!m) return;
+    const c = ctx || {};
+    if (m.halted || !c.dirn || POL.grows(c.posSz, c.dirn, c.sz)) bad(m.text, 409);
+  }
+  // a market's status for the screen: the stricter of our board and the engine's restriction ('open' | 'close_only' | 'halted')
+  function mstatus(id) {
+    const b = E().statusNow(id); let ins = null; try { ins = M().instrument(id); } catch (e) { ins = null; }
+    let x = 'open'; try { x = ins ? RS().statusOf(ins.pteId) : 'open'; } catch (e) { x = 'open'; }
+    const R0 = { open: 0, close_only: 1, halted: 2 }; return (R0[x] || 0) > (R0[b] || 0) ? x : b;
+  }
 
   // ---------- markets ----------
   // raw: an engine failure is thrown as it is (the chart maps it itself), else it is a refusal
@@ -246,7 +275,10 @@ function create(deps) {
     const tpsl = leg.leg !== 'entry' && !!x.reduceOnly;
     const type = tpsl ? leg.leg : ORDER_TYPE[x.type] || String(x.type || '').toLowerCase();
     const trig = tpsl ? (num(x.stopPrice) != null ? num(x.stopPrice) : num(x.limitPrice)) : num(x.stopPrice);
-    return { id: cid, cid, market, side: String(x.side).toUpperCase() === 'BUY' ? 'buy' : 'sell', type, px: tpsl ? null : num(x.limitPrice), trig, sz: tpsl && isPosLeg(x, openIds) ? null : num(x.qty),
+    // a TP / SL leg's size: open, the position's own legs have none (they close the whole position); in history (no openIds) a leg
+    // shows the size it covered, and none when it never had one (a bracket leg cancelled with its unfilled entry)
+    const q0 = num(x.qty); const sz = !tpsl ? q0 : openIds ? (isPosLeg(x, openIds) ? null : q0) : q0 > 0 ? q0 : null;
+    return { id: cid, cid, market, side: String(x.side).toUpperCase() === 'BUY' ? 'buy' : 'sell', type, px: tpsl ? null : num(x.limitPrice), trig, sz,
       filled: num(x.filledQty) || 0, avg: num(x.avgPrice), reduceOnly: !!x.reduceOnly, parent: null, status: STATUS_OUT[x.status] || String(x.status || '').toLowerCase(), reason: reasonOut(x.reason),
       lev: ins ? capOf(a, ins) || null : null, tif: TIF_OUT[x.tif] || 'gtc', at: iso(x.createdTsUs), upd: iso(x.updatedTsUs) };
   }
@@ -326,7 +358,7 @@ function create(deps) {
 
   // GET /api/trade/account (and boot, the stream's acct event): engine.js state() shape
   async function state(row) {
-    const e = E(); await e.controls(); const c = await e.config(); const st = (id) => e.statusNow(id);
+    const e = E(); await e.controls(); const c = await e.config(); const st = (id) => mstatus(id);
     try { await M().ready(); } catch (err) { /* positions keep the engine's ids until the instrument list loads */ }
     let L = null; let down = null;
     if (row.ext_id) { try { L = await live(row); } catch (err) { if (err instanceof C().HttpError && (err.status === 404 || err.code === 'NOT_FOUND')) down = SETUP; else if (err instanceof C().HttpError) down = DOWN; else throw err; } } else down = SETUP;
@@ -366,34 +398,48 @@ function create(deps) {
   // countNew } -> the size actually used (a reduce-only order is capped at the position)
   async function checks(ctx) {
     const { a, acc, ins } = ctx; const e = E(); const c = await cfg(); const label = ins.label;
+    // an engine restriction we hold for this market may already be lifted: read the engine again first when our copy is over 2 s old
+    if (engineMsg(ins.pteId, label)) await RS().refresh(2000).catch(() => {});
     const status = e.statusNow(ins.id); let q = M().quote(ins.id);
     // a quote nobody is watching may be old: read the engine's ticker once before judging the price
     if (!q || q.halted || !(Date.now() - (q.midAt || 0) < 2000)) { await M().ticker(ins.id, 'account').catch(() => null); q = M().quote(ins.id); }
     if (status === 'halted') POL.marketGate('halted');
+    // the engine halted this market (its quote reads halted too): said as such, not as a price feed problem
+    { const m = engineMsg(ins.pteId, label); if (m && m.halted) bad(m.text, 409); }
     if (!q || q.halted || !(num(q.mark) > 0 || num(q.mid) > 0)) bad(`Trading in ${label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + clean(q.haltWhy, 60) + ')' : ''}. Try again in a moment.`, 409);
     const held = (Array.isArray(acc.positions) ? acc.positions : []).find((p) => p.instrumentId === ins.pteId);
     const psz = held ? num(held.qty) || 0 : 0; const dirn = ctx.side === 'buy' ? 1 : -1; let sz = ctx.sz;
     if (ctx.countNew && ctx.open.length >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
     if (ctx.reduceOnly) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); sz = Math.min(sz, Math.abs(psz)); }
-    POL.marketGate(status, { posSz: psz, sz, dirn });
+    // Worst case: the engine fills resting orders without asking us, so every opening order already waiting in this market on this
+    // order's side is taken as filled first (p0), and this order is judged from there. Without it, sell limits that each were no
+    // bigger than a long position skipped every size gate and, filled together, flipped it to a short many times the cap
+    // (QA Dec 28). Reduce-only orders never count and are never refused here. ctx.exclude: the order being modified.
+    const waiting = ctx.reduceOnly ? 0 : (ctx.open || []).filter((x) => x && x.instrumentId === ins.pteId && !x.reduceOnly && String(x.clientOrderId) !== String(ctx.exclude || '') && (String(x.side).toUpperCase() === 'BUY' ? 1 : -1) === dirn)
+      .reduce((t, x) => t + Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)), 0);
+    const p0 = ctx.reduceOnly ? psz : psz + dirn * waiting;
+    // only because of the waiting orders (alone this order would just reduce the position): the refusal says what to do
+    const byWaiting = !ctx.reduceOnly && waiting > 0 && !POL.grows(psz, dirn, sz);
+    const hint = async (fn) => { try { return await fn(); } catch (err) { if (byWaiting && err instanceof HttpError) err.message += ` Your waiting ${dirn > 0 ? 'buy' : 'sell'} orders in ${label} count as filled: cancel some of them, or send this order as Reduce Only.`; throw err; } };
+    await hint(() => mkGate(ins, status, { posSz: p0, sz, dirn }));
     const refPx = ctx.px || num(q.mark) || num(q.mid);
     if (!ctx.reduceOnly && sz * refPx < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
-    if (POL.grows(psz, dirn, sz)) {
-      const cap = capOf(a, ins);
+    if (!ctx.reduceOnly && POL.grows(p0, dirn, sz)) {
       if (!a.rules || a.rules.mode !== 'perps') bad('This account has no trading rules yet. Contact support.', 403);
-      if (!(cap > 0)) bad(`${label} cannot be traded on this account.`, 403);
-      // waiting orders in this market on the same side count too (two resting buys each at the cap must not fill to twice the cap;
-      // the engine's own check is one account-wide maxLeverage, the highest class's). ctx.exclude: the order being modified.
-      const waiting = (ctx.open || []).filter((x) => x && x.instrumentId === ins.pteId && !x.reduceOnly && String(x.clientOrderId) !== String(ctx.exclude || '') && (String(x.side).toUpperCase() === 'BUY' ? 1 : -1) === dirn)
-        .reduce((t, x) => t + Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)), 0);
-      const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(psz + dirn * (sz + waiting));
-      if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
-      // open-interest cap (oiOf): our Hyperliquid feed's figure, else the engine's own, else a fixed USD cap; never none. Sized like
-      // the leverage check: this order plus the same-side opening orders already resting (the engine fills those without asking us)
-      const fi = feedIns(ins.id); const markets = (await e.controls()).markets; const src = oiOf(ins, fi, q, markets);
-      POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: psz, sz: sz + waiting, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
+      if (!(capOf(a, ins) > 0)) bad(`${label} cannot be traded on this account.`, 403);
+      await hint(() => capGate(a, acc, ins, q, p0, dirn, sz, refPx, c));
     }
     return { sz, psz, dirn, refPx, q };
+  }
+  // The size caps on the position p0 (signed) after sz more in direction dirn, valued at refPx; throws the refusal. The class leverage
+  // cap (equity x capOf; the engine's own check is one account-wide maxLeverage, the highest class's), then the open-interest cap
+  // (oiOf: our Hyperliquid feed's figure, else the engine's own, else a fixed USD cap; never none).
+  async function capGate(a, acc, ins, q, p0, dirn, sz, refPx, c) {
+    const cap = capOf(a, ins); const label = ins.label;
+    const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(p0 + dirn * sz);
+    if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
+    const fi = feedIns(ins.id); const markets = (await E().controls()).markets; const src = oiOf(ins, fi, q, markets);
+    POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: p0, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
   }
   const priceIn = (v, name) => { if (v == null || v === '') return null; const n = typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN; if (!(n > 0) || !Number.isFinite(n)) bad(`Enter a valid ${name}.`); return n; };
   function tpslSides(isLong, ref, tp, sl) {
@@ -476,7 +522,8 @@ function create(deps) {
         }
         if (e.uncertain) return uncertain(a, 'order', cid);
       }
-      return refusal(e, { label: ins.label });
+      if (e instanceof C().HttpError && (e.code === 'CLOSE_ONLY_MODE' || e.code === 'TRADING_HALTED')) await RS().refresh(true).catch(() => {});
+      return refusal(e, { label: ins.label, pteId: ins.pteId });
     }
     if (r && r.pending) {
       const x = { clientOrderId: cid, instrumentId: ins.pteId, side: body.side, type: body.type, qty, filledQty: '0', limitPrice: body.limitPrice, stopPrice: body.stopPrice, reduceOnly, status: 'OPEN', reason: 'Waiting for the trading engine', tif: body.tif || null };
@@ -489,6 +536,9 @@ function create(deps) {
     if (tif !== 'gtc' && out.status === 'cancelled') out.reason = NOT_FILLED[tif][out.filled > 0 ? 1 : 0];
     // a fill changed the position: its TP / SL is resized to the whole position (a resting order that fills later: ingest)
     if (out.filled > 0) await syncTpSl(a, ins.pteId, 'order');
+    // a fill that made the position smaller (a close, a reduce-only order): waiting opening orders that no longer fit are cancelled
+    // (not awaited: the answer does not wait for it; the per-market lock keeps it in order with the next change)
+    if (out.filled > 0 && (reduceOnly || !POL.grows(k.psz, k.dirn, out.filled))) trimOpen(a, ins.pteId, 'order').then((t) => { if (t.cancelled.length) touch(a.id); });
     return { order: out, fills: sx.fills };
   }
 
@@ -513,7 +563,7 @@ function create(deps) {
     if (waitingLeg(L.open, id)) bad(WAITING_MSG, 409);
     const x = L.open.find((r) => r.clientOrderId === id); if (!x) bad(ORDER_NF, 404);
     try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); } catch (e) { return refusal(e, { order: true }); }
-    return { order: Object.assign(orderOut(a, x), { status: 'cancelled', reason: 'Cancelled by you' }) };
+    return { order: Object.assign(orderOut(a, x, openIdsOf(L.open)), { status: 'cancelled', reason: 'Cancelled by you' }) };
   }
   // POST /api/trade/cancel-all { market? }: per market under the TP / SL lock (a resize running at the same time cannot put a fresh
   // OCO back after the list was read); each market's open orders are read inside its lock. A failure stops at once when nothing was
@@ -591,7 +641,11 @@ function create(deps) {
         await checks({ a, acc: others, open: L.open, ins, side: r0.side, sz: +(body.qty || x.qty) - (num(x.filledQty) || 0), px: num(body.limitPrice) || num(body.stopPrice) || num(x.limitPrice) || num(x.stopPrice), reduceOnly: false, countNew: false, exclude: id });
       }
     }
-    try { await send(a, 'PATCH', '/orders/' + encodeURIComponent(id), body); } catch (e) { if (e instanceof C().HttpError && e.uncertain) return uncertain(a, 'modify', id); return refusal(e, { label: ins.label, order: true }); }
+    try { await send(a, 'PATCH', '/orders/' + encodeURIComponent(id), body); } catch (e) {
+      if (e instanceof C().HttpError && e.uncertain) return uncertain(a, 'modify', id);
+      if (e instanceof C().HttpError && (e.code === 'CLOSE_ONLY_MODE' || e.code === 'TRADING_HALTED')) await RS().refresh(true).catch(() => {});
+      return refusal(e, { label: ins.label, pteId: ins.pteId, order: true });
+    }
     const y = await findOrder(a, id).catch(() => null);
     return { order: orderOut(a, y || Object.assign({}, x, body), openIdsOf(L.open)) };
   }
@@ -731,9 +785,62 @@ function create(deps) {
   async function afterFills(row, pteIds) {
     if (!handles(row)) return [];
     const out = [];
-    for (const id of new Set(pteIds || [])) out.push(await syncTpSl(row, String(id), 'fill'));
-    if (out.some((r) => r && r.changed)) touch(row.id);
+    for (const id of new Set(pteIds || [])) {
+      const r = await syncTpSl(row, String(id), 'fill');
+      const t = await trimOpen(row, String(id), 'fill');
+      out.push(Object.assign({}, r, t.cancelled && t.cancelled.length ? { trimmed: t.cancelled.length } : {}));
+    }
+    if (out.some((r) => r && (r.changed || r.trimmed))) touch(row.id);
     return out;
+  }
+
+  // Waiting opening orders that no longer fit once the position got smaller. Each was accepted with the position as it was (an
+  // opposite limit that only closed the position counted as no exposure), so after a close, a reduce-only fill or a TP / SL the
+  // same orders, all filled, could take the position past the caps (the engine fills them without asking us). Per side: while all
+  // of that side's opening orders together would pass a cap (capGate, valued at their own prices), the newest is cancelled.
+  // Bell + audit 'trade.pte.trim'. Never throws. -> { cancelled: [clientOrderId], failed? }
+  function trimOpen(a, pteId, why) {
+    return serial(a.id + ':' + pteId, async () => {
+      const cancelled = [];
+      try {
+        if (!handles(a) || !a.ext_id || !ids.valid(a.ext_id) || !a.rules || a.rules.mode !== 'perps') return { cancelled };
+        try { await M().ready(); } catch (e) { /* the instrument may still be known */ }
+        const market = oursOf(pteId); const ins = M().has(market) ? M().instrument(market) : null; if (!ins) return { cancelled };
+        const L = await live(a); const eff = effective(a, L.acc);
+        if (eff.halt || ['breached', 'passed', 'closed'].includes(eff.status)) return { cancelled };
+        const held = (Array.isArray(L.acc.positions) ? L.acc.positions : []).find((p) => p.instrumentId === pteId);
+        const psz = held ? num(held.qty) || 0 : 0; const c = await cfg(); const q = M().quote(ins.id) || {}; const mk = num(q.mark) || num(q.mid);
+        const left = []; const rem = (x) => Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0));
+        for (const dirn of [1, -1]) {
+          const keep = L.open.filter((x) => x && x.instrumentId === pteId && !x.reduceOnly && (String(x.side).toUpperCase() === 'BUY' ? 1 : -1) === dirn && rem(x) > 0)
+            .sort((x, y) => (num(x.createdTsUs) || 0) - (num(y.createdTsUs) || 0));
+          while (keep.length) {
+            const w = keep.reduce((t, x) => t + rem(x), 0); if (!POL.grows(psz, dirn, w)) break;
+            const px = keep.reduce((t, x) => t + rem(x) * (num(x.limitPrice) || num(x.stopPrice) || mk || 0), 0) / w;
+            let over = null;
+            // only a cap that is passed (400) cancels anything; a figure missing for a moment (open interest, 409) changes nothing
+            try { await capGate(a, L.acc, ins, q, psz, dirn, w, px, c); } catch (e) { if (!(e instanceof HttpError)) throw e; if (e.status === 400) over = e.message; }
+            if (!over) break;
+            const x = keep.pop(); const id = String(x.clientOrderId);
+            try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); cancelled.push({ id, side: dirn > 0 ? 'buy' : 'sell', qty: rem(x), px: num(x.limitPrice) || num(x.stopPrice), over }); } catch (e) {
+              if (e instanceof C().HttpError && ['UNKNOWN_ORDER', 'CANCEL_PENDING'].includes(e.code)) continue;
+              left.push({ id, code: (e && e.code) || 'ERROR' });
+            }
+          }
+        }
+        if (cancelled.length || left.length) {
+          await o.audit(null, 'trade.pte.trim', 'T' + a.id, { market: ins.id, ext: a.ext_id, why, pos: psz, cancelled, left: left.length ? left : undefined });
+          if (cancelled.length) {
+            const sides = [...new Set(cancelled.map((x) => x.side))].join(' and ');
+            await o.notify(a.user_id, 'Waiting Orders Cancelled', `We cancelled ${cancelled.length === 1 ? 'a waiting ' + sides + ' order' : cancelled.length + ' waiting ' + sides + ' orders'} in ${ins.label}. Your position there changed, and filling all of your waiting orders would have taken it past the size this account allows in that market.`);
+          }
+        }
+        return Object.assign({ cancelled: cancelled.map((x) => x.id) }, left.length ? { failed: 'CANCEL' } : {});
+      } catch (e) {
+        console.error('[pte] trim', a && a.id, pteId, e && e.message);
+        return { cancelled: cancelled.map((x) => x.id), failed: (e && e.code) || 'ERROR' };
+      }
+    });
   }
 
   // POST /api/trade/tpsl { market, tp?, sl? }: the position's own TP / SL (missing keeps, null removes). One engine OCO covers the
@@ -848,8 +955,15 @@ function create(deps) {
   }
 
   // ---------- market data for a PTE account (server/pte/market.js) ----------
-  const markets = guard(async () => M().markets());
-  const ticker = guard(async (id) => { await insOf(id); return M().ticker(id); });
+  // The leverage an engine account can use on each market (QA Dec 28 2026): the market row's maxLev (the engine instrument's maximum,
+  // our thin-market ceiling) capped at this account's class cap (capOf: BTC 10x, stocks 4x...), so the picker, the header's "Up To"
+  // and the ticket show what the account really gets. A market the account cannot trade (cap 0) keeps the row's figure (orders say why).
+  function levRow(a, row) {
+    if (!a || !row) return row; let ins = null; try { ins = M().instrument(row.id); } catch (e) { ins = null; }
+    const cap = ins ? capOf(a, ins) : 0; return cap > 0 && cap < row.maxLev ? Object.assign({}, row, { maxLev: cap }) : row;
+  }
+  const markets = guard(async (a) => { const L = await M().markets(); return a ? Object.assign({}, L, { markets: L.markets.map((r) => levRow(a, r)) }) : L; });
+  const ticker = guard(async (id, a) => { await insOf(id); const T = await M().ticker(id); return a ? Object.assign({}, T, { market: levRow(a, T.market) }) : T; });
   const book = guard(async (id) => { await insOf(id); return M().book(id); });
   const trades = guard(async (id) => { await insOf(id); return M().trades(id); });
   // a chart read never answers "trading on this account is not available": an engine failure (also the instrument list, in
@@ -925,7 +1039,7 @@ function create(deps) {
 
   return {
     CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
-    limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, remark, events: bus, _cancellingSize: () => cancelling.size,
+    limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, trimOpen, remark, events: bus, _cancellingSize: () => cancelling.size,
     markets, ticker, book, trades, candles, sparkBars, stream, effective
   };
 }

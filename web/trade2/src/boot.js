@@ -165,6 +165,8 @@ async function start(setup) {
     ...extra
   };
   window.__T2 = ctx;
+  /* html.t2-pte while the selected account is on the trading engine (the footer's disclosure line follows it) */
+  store.watch(['accountId', 'accounts'], (s) => { const a = (s.accounts || []).find((x) => x.id === s.accountId); document.documentElement.classList.toggle('t2-pte', !!a && a.engine === 'pte'); }, true);
   /* price alerts are watched from the start, whichever screen is open */
   if (marketsArea.startAlerts) marketsArea.startAlerts(ctx);
 

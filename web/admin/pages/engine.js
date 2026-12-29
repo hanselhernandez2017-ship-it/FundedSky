@@ -275,6 +275,9 @@ function startBoard(root) {
     }
     d.settled = true; redraw(d);
   }
+  // an account action that cannot apply to this account (the server refuses it too): an ended account keeps only Close Account,
+  // a closed one nothing
+  const blockedWhy = (d) => { const b = d && d.acct && !d.sent ? d.before : null; if (!b || !b.ended) return ''; if (d.want !== 'CLOSED') return b.ended + ' Its trading mode cannot be changed.'; return b.ended === 'This account is closed.' ? 'This account is already closed.' : ''; };
   const acctRows = (d) => {
     const now = d.sent ? d.after : d.before; const err = d.sent ? d.afterErr : d.beforeErr;
     const val = (f) => (now ? f(now) : err ? '—' : 'Loading…');
@@ -301,7 +304,7 @@ function startBoard(root) {
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
       case 'doAsk': submit(); return 0;
       default: return 0; } },
-    drawer: (d) => (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }) };
+    drawer: (d) => { const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);

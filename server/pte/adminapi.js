@@ -86,11 +86,16 @@ const engineMeta = (e) => ({ code: e && e.code, status: e && e.status, uncertain
 
 // The account's status and trading mode from our mirror (ingest keeps it current; no engine call). Engine-wide restrictions are on
 // the Status page, not here.
+// why an account cannot trade any more (it ended), or '' (Back Office Account Controls)
+function endedWhy(ta) {
+  const st = ta.ext_status === 'CLOSED' ? 'closed' : ta.ext_status === 'FAILED' ? 'breached' : ta.ext_status === 'PASSED' ? 'passed' : ta.status;
+  return { breached: 'This account broke a rule and can no longer trade.', liquidated: 'This account was liquidated and can no longer trade.', passed: 'This evaluation has passed, so the account can no longer trade.', closed: 'This account is closed.' }[st] || '';
+}
 function accountState(ta) {
   const ended = ['closed', 'breached', 'liquidated', 'passed'].includes(ta.status) || ['CLOSED', 'FAILED', 'PASSED'].includes(ta.ext_status);
   const payout = !ended && (!!ta.pay_lock || (ta.status === 'active' && /^payout\b/i.test(ta.closed_reason || '')));
   const mode = ended ? 'CLOSED' : ta.status === 'provisioning' ? 'NOT_OPEN_YET' : ta.status === 'paused' || payout ? 'CLOSE_ONLY' : 'OPEN';
-  return { account: ta.fs_account, ext: ta.ext_id, status: ta.status, mode, payoutWaiting: payout };
+  return { account: ta.fs_account, ext: ta.ext_id, status: ta.status, mode, payoutWaiting: payout, ended: endedWhy(ta) || null };
 }
 
 // The FundedSky account id, or the engine's id for it (fs-...), -> its PTE trade account (404 when it is not on the engine)
@@ -298,6 +303,8 @@ module.exports = function mount(r, h, deps = {}) {
     need(req.user); const b = req.body || {}; confirmed(b);
     const mode = String(b.mode || '').toUpperCase(); if (!TRADING.includes(mode)) bad('Pick Open, Close Only or Flatten.');
     const reason = reasonOf(b); const ta = await pteAccount(req.params.id);
+    // an account that has ended (breached, passed, closed) cannot trade whatever its mode: changing the mode would only look like it did
+    { const why = endedWhy(ta); if (why) bad(why + ' Its trading mode cannot be changed.', 409); }
     if (mode === 'OPEN' && ta.pay_lock) bad('A payout on this account is waiting to be paid, so it stays Close Only until the payout is paid, denied or cancelled.', 409);
     const meta = { mode, reason, public: PUBLIC[mode], ext: ta.ext_id, user: ta.user_id, status: ta.status };
     try {

@@ -13,7 +13,9 @@
 //                                     usable logo (server/pte/logos.js, which this file fills on every list read)
 //   await markets()                   { cats, markets: [marketRow], trending, feed: 'pte', haltAll }        (GET /api/trade/markets)
 //   await ticker(id, prio)            { market: marketRow, q, high, low, nextFunding }                     (GET /api/trade/ticker)
-//   quote(id)                         sync quote ({ mid, mark, oracle, funding, bid, ask, halted, haltWhy, status, ... }) or null
+//   quote(id)                         sync quote ({ mid, mark, oracle, funding, bid, ask, halted, haltWhy, status, ... }) or null;
+//                                     status is the stricter of our control board and the engine's own restriction on the market
+//                                     (server/pte/restrict.js: close-only -> close_only, halt -> halted with haltWhy 'halted by the trading engine')
 //   mids()                            sync { id: mid } for the stream's 'mids' event
 //   await book(id)                    { market, book: { bids, asks, t } | null }; synced=false gives EMPTY sides (hide the levels)
 //   await trades(id)                  { market, trades: [{ coin, side, px, sz, t, tid }] } oldest first
@@ -55,6 +57,9 @@ function defaults() {
     controls: () => engine().controls(),
     statusOf: (id) => engine().statusNow(id),
     marketStatus: () => engine().marketStatus(),
+    // the engine's own restriction on a market ('open' | 'close_only' | 'halted'; server/pte/restrict.js); null in tests: none
+    engineStatus: (pteId) => require('./restrict').statusOf(pteId),
+    restrictEvents: () => require('./restrict').events,
     config: () => engine().config(),
     // our own lower ceiling for a market we also price ourselves (thin markets), shown next to the engine's own maximum
     ours: (id) => { const F = require('../trade/feed').get(); const i = F.instrument(id); return i ? { maxLev: engine().marketMaxLev(i), thin: !!engine().thinOf(i) } : null; },
@@ -78,6 +83,9 @@ function create(deps) {
   const candleSubs = new Map(); // id|iv -> { n, off, linger }
 
   const as = () => ({ role: 'platform', subject: ids.PLATFORM });
+  // an engine restriction set or lifted: watchers of each market hear its new status (check() sends only a real change)
+  let rsEv = null; const onRestrict = () => { for (const id of M.keys()) check(id); };
+  try { rsEv = o.restrictEvents ? o.restrictEvents() : null; if (rsEv) rsEv.on('change', onRestrict); } catch (e) { rsEv = null; }
   // prio: the client's request-rate priority ('market' for what a viewer waits on, 'bulk' for background reads)
   const get = async (path, query, prio) => (await o.client.call('GET', path, { as: as(), query, prio: prio || 'market' })).data;
   const ipath = (ins, what) => '/v1/instruments/' + encodeURIComponent(ins.pteId) + '/' + what;
@@ -214,12 +222,15 @@ function create(deps) {
   }
   function quote(id0) {
     const ins = instrument(id0); if (!ins) return null; const id = ins.id;
-    const d = data(id); const t = d.tk || {}; const w = why(ins, d); const st = o.statusOf(id); const mid = midOf(t); const mark = num(t.mark) || mid;
-    const vol = num(t.volume24h); const board = st === 'halted' && !w;
+    const d = data(id); const t = d.tk || {}; const w = why(ins, d); const bst = o.statusOf(id); const mid = midOf(t); const mark = num(t.mark) || mid;
+    // the stricter of our control board and the engine's own restriction on this market (server/pte/restrict.js)
+    let est = 'open'; try { est = o.engineStatus ? o.engineStatus(ins.pteId) : 'open'; } catch (e) { est = 'open'; }
+    const SR = { open: 0, close_only: 1, halted: 2 }; const st = (SR[est] || 0) > (SR[bst] || 0) ? est : bst;
+    const vol = num(t.volume24h); const board = st === 'halted' && !w; const byEngine = board && bst !== 'halted';
     // oi: the engine's open interest in contracts when its ticker carries one (the spec has none today; read tolerantly), else null
     const oi = num(t.openInterest) || num(t.oi) || null;
     return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, oi: oi > 0 ? oi : null,
-      bid: num(t.bid) || mid, ask: num(t.ask) || mid, halted: !!w || st === 'halted', haltWhy: w || (board ? 'halted by FundedSky' : ''), midAt: d.tkAt, status: st };
+      bid: num(t.bid) || mid, ask: num(t.ask) || mid, halted: !!w || st === 'halted', haltWhy: w || (byEngine ? 'halted by the trading engine' : board ? 'halted by FundedSky' : ''), midAt: d.tkAt, status: st };
   }
   function mids() { const out = {}; for (const [id, d] of M) { if (!list.has(id) || !d.tk) continue; const m = midOf(d.tk); if (m != null) out[id] = m; } return out; }
   // tells watchers when the halted state or the board status of a market changed
@@ -497,6 +508,7 @@ function create(deps) {
 
   function stop() {
     generation++;
+    if (rsEv) { rsEv.removeListener('change', onRestrict); rsEv = null; }
     clearInterval(timer); timer = null;
     closeStream();
     for (const d of M.values()) d.watchers.clear();
