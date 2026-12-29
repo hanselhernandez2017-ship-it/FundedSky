@@ -195,11 +195,13 @@ function mount(app, { h, limit }) {
     const prac = await ENG().ensurePractice(userId);
     const A = await db().all('SELECT * FROM trade_accounts WHERE user_id=$1', [userId]); const ids = A.map((a) => a.id);
     const fsIds = [...new Set(A.map((a) => a.fs_account).filter(Boolean))];
-    const [P, O, FS, cat] = await Promise.all([
+    // CP: each account's live Copy Trading role (one indexed read; a failure only leaves copy out, never the list)
+    const [P, O, FS, cat, CP] = await Promise.all([
       db().all('SELECT * FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [ids]),
       db().all("SELECT * FROM trade_orders WHERE acct_id = ANY($1::bigint[]) AND status IN ('open','waiting')", [ids]),
       fsIds.length ? db().all('SELECT id, plan, size, kind, phase, stage FROM accounts WHERE id = ANY($1::text[]) AND user_id=$2', [fsIds, userId]) : [],
-      fsIds.length ? require('../core').catalog().catch(() => null) : null]);
+      fsIds.length ? require('../core').catalog().catch(() => null) : null,
+      require('./copygroups').rolesFor(ids).catch((e) => { console.error('[trade] copy roles', e && e.message); return null; })]);
     const F = FEED(); const q = (id) => F.quote(id); const ins = (id) => F.instrument(id); const { summary } = require('./engine'); const E = ENG(); await E.controls();
     const rows = await Promise.all(A.map(async (a) => {
       const p = P.filter((x) => x.acct_id === a.id); const o = O.filter((x) => x.acct_id === a.id); const s = summary(a, p, o, q, ins);
@@ -210,6 +212,8 @@ function mount(app, { h, limit }) {
       const row = { id: a.id, label: labelOf(a, f, cat), kind: a.kind, status: a.status, canTrade: a.status === 'active' && !a.pay_lock, reason: reasonOf(a), payLock: a.pay_lock || null, fsAccount,
         start: +a.start_balance, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: p.length, orders: o.length, rules: rulesOf(a, s, p.length > 0), createdAt: a.created_at,
         markets, checksWait: p.some((x) => E.statusNow(x.market) === 'halted') };
+      // copy: { group, role 'leader' | 'follower', on, scale, leaderId, offReason, status (the group's) } or null (in no group)
+      if (CP) row.copy = CP.get(a.id) || null;
       return isPte(a) ? PTE().listRow(a, row) : row;
     }));
     const rank = (r) => (r.kind === 'practice' ? 0 : r.status === 'active' ? 1 : 2);
@@ -398,6 +402,8 @@ function mount(app, { h, limit }) {
 
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
   require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf });
+  // Copy Trading between the trader's own accounts (server/trade/copyapi.js, copygroups.js)
+  require('./copyapi').mount(app, { h, limit: U, signedIn, bodyOf });
 
   // ---------- the stream ----------
   // ?acct= is checked before the stream opens (404 for a bad, unknown or other trader's id); signed out (or not allowed to trade)

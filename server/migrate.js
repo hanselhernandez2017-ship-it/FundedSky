@@ -7,6 +7,7 @@ async function migrate() {
   await db.q(fs.readFileSync(path.join(__dirname, 'wa_schema.sql'), 'utf8')); // Web analytics tables (additive, idempotent)
   await tradeSchema(); // SkyX: simulated perps (additive, idempotent)
   await pteSchema();
+  await copySchema(); // SkyX copy trading: copy groups, members, the fan-out's outbox and results (server/trade/copy.sql)
   await qtyNumeric();
   const c = await db.one('SELECT id FROM catalog WHERE id=1');
   if (!c) await db.q('INSERT INTO catalog(id,data) VALUES(1,$1)', [DEFAULT_CATALOG]);
@@ -103,6 +104,19 @@ async function tradeSchema() {
     }
   }
 }
+// server/trade/copy.sql the same way: its first run creates tables with foreign keys to trade_accounts (a SHARE ROW EXCLUSIVE lock on
+// it) under lock_timeout 5 s; a busy table (55P03) is tried again, then the boot fails and Railway keeps the old instance. Once applied
+// it takes no lock (indexes are made only when missing).
+async function copySchema() {
+  const sql = fs.readFileSync(path.join(__dirname, 'trade', 'copy.sql'), 'utf8');
+  for (let i = 1; ; i++) {
+    try { await db.q(sql); return; } catch (e) {
+      if (!e || e.code !== '55P03' || i >= PTE_SCHEMA.tries) throw e;
+      console.log(`[migrate] copy trading schema: trade_accounts is busy (no lock in 5 s), try ${i} of ${PTE_SCHEMA.tries}`);
+      await new Promise((r) => setTimeout(r, PTE_SCHEMA.gapMs));
+    }
+  }
+}
 async function pteSchema() {
   const sql = fs.readFileSync(path.join(__dirname, 'pte', 'schema.sql'), 'utf8');
   for (let i = 1; ; i++) {
@@ -171,5 +185,5 @@ async function auditIndexes() {
     } catch (e) { console.error('audit index', name, e.message); }
   }
 }
-module.exports = { migrate, auditIndexes, qtyNumeric, stopQty, QTY, pteSchema, PTE_SCHEMA };
+module.exports = { migrate, auditIndexes, qtyNumeric, stopQty, QTY, pteSchema, copySchema, PTE_SCHEMA };
 if (require.main === module) db.job(() => migrate()).then(() => { console.log('migrated'); process.exit(0); }).catch((e) => { console.error(e); process.exit(1); });
