@@ -758,7 +758,9 @@ function create(o) {
         const refPx = o.type === 'market' ? w.avg : w && w.filled > 0 ? Math.max(px, (w.avg * w.filled + px * (sz - w.filled)) / sz) : px;
         const ntl = sz * refPx; if (!o.reduceOnly && ntl < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
         const inc = !psz || sgn(psz) === dirn ? sz : Math.max(0, sz - Math.abs(psz));
-        if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
+        // the position cap on the position after this order, also when it flips to the other side (a market flip, or a limit that
+        // would otherwise rest and then be cancelled whole when it fills, dropping its closing part too)
+        if (POL.grows(psz, dirn, sz) && Math.abs(psz + dirn * sz) * refPx > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         const s = summary(a, P, O, quote, inst);
         const need = inc * refPx / lev + ntl * feesFor(c, ins).taker / 1e4;
         // an order that closes the opposite position and opens the other way (Reverse, a flip): the part that fills now closes the
@@ -1201,7 +1203,8 @@ function create(o) {
         POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz: rest, dirn, reduceOnly: r.reduce_only, markets: mk, thinOi: thinOiOf(ins) });
         if (!r.reduce_only && rest * px < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
         const inc = !psz || sgn(psz) === dirn ? rest : Math.max(0, rest - Math.abs(psz));
-        if (inc > 0 && (!psz || sgn(psz) === dirn) && (Math.abs(psz) + inc) * px > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
+        // the position cap on the position after this order, also when it flips to the other side
+        if (POL.grows(psz, dirn, rest) && Math.abs(psz + dirn * rest) * px > c.maxPositionNotional) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         // margin: only when the order reserves more than before, on the account without this order's current reserve
         const lev = r.lev || levOf(a, r.market); const oldRes = r.reduce_only ? 0 : (+r.sz - filled) * +r.px / lev; const newRes = r.reduce_only ? 0 : rest * px / lev;
         if (newRes > oldRes + 1e-9 && inc > 0) {

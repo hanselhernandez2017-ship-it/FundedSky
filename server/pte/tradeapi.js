@@ -637,8 +637,18 @@ function create(deps) {
       if (sz !== undefined) { body.qty = onGrid(sz, ins.step, 'down'); if (!(+body.qty > 0)) bad(`The smallest size for ${ins.label} is ${ins.minQty || ins.step}.`); }
       // a bigger or moved order that can add exposure passes the same gates as a new one (its own size counted once)
       if (!reduce) {
-        const others = Object.assign({}, L.acc);
-        await checks({ a, acc: others, open: L.open, ins, side: r0.side, sz: +(body.qty || x.qty) - (num(x.filledQty) || 0), px: num(body.limitPrice) || num(body.stopPrice) || num(x.limitPrice) || num(x.stopPrice), reduceOnly: false, countNew: false, exclude: id });
+        const filled = num(x.filledQty) || 0; const rest = +(body.qty || x.qty) - filled; const mpx = num(body.limitPrice) || num(body.stopPrice) || num(x.limitPrice) || num(x.stopPrice);
+        // a change that raises neither what is left to fill nor its value (size x price) adds no exposure, so it skips the size and cap
+        // gates (an account already over a cap can still shrink its order); it still meets the market's close-only rule on the position
+        // as it is, as on our engine, and the smallest order size. A smaller order moved to a price that makes it worth more (a sell
+        // limit moved up, a buy stop moved up) can fill past a cap, so it gets the full checks
+        if (!(rest > 1e-12)) bad(`The size must be more than the ${filled} already filled.`);
+        const opx = num(x.limitPrice) || num(x.stopPrice); const oldRest = (num(x.qty) || 0) - filled;
+        if (rest <= oldRest + 1e-12 && opx > 0 && mpx > 0 && rest * mpx <= oldRest * opx + 1e-6) {
+          const held = (Array.isArray(L.acc.positions) ? L.acc.positions : []).find((p) => p.instrumentId === ins.pteId);
+          mkGate(ins, E().statusNow(ins.id), { posSz: held ? num(held.qty) || 0 : 0, sz: rest, dirn: r0.side === 'buy' ? 1 : -1 });
+          const c = await cfg(); if (rest * mpx < c.minNotional) bad(`The smallest order is $${c.minNotional} of value.`);
+        } else await checks({ a, acc: Object.assign({}, L.acc), open: L.open, ins, side: r0.side, sz: rest, px: mpx, reduceOnly: false, countNew: false, exclude: id });
       }
     }
     try { await send(a, 'PATCH', '/orders/' + encodeURIComponent(id), body); } catch (e) {

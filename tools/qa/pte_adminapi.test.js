@@ -95,7 +95,9 @@ test('diagnostics: admins only; the list, mapping, reasons and probes; never a k
   assert.equal(d.connected, true); assert.equal(d.error, null); assert.ok(d.engineCount >= 3 && d.mappedCount >= 3);
   assert.ok(d.mapped.some((m) => m.id === 'BTC-PERP' && m.pteId === 'BTCUSDT-PERP'));
   assert.ok(d.kinds.PERPETUAL_LINEAR >= 3 && Array.isArray(d.unmapped) && d.sample.length === 3);
-  assert.equal(d.probes[0].id, 'BTC-PERP'); assert.equal(d.probes.length, 3);
+  // BTC first, then up to three other mapped markets (server/pte/adminapi.js): at most 4 probes
+  assert.equal(d.probes[0].id, 'BTC-PERP'); assert.ok(d.probes.length <= 4, 'at most 4 probes: ' + d.probes.length);
+  assert.equal(d.probes.length, 1 + Math.min(3, d.mapped.filter((x) => x.id !== 'BTC-PERP').length));
   for (const p of d.probes) for (const k of ['ticker', 'book', 'trades', 'candles']) assert.ok(p[k].ok, p.id + ' ' + k + ' ' + JSON.stringify(p[k]));
   assert.deepEqual(d.probes[0].candles.query, { source: 'last', interval: '1h', limit: 500 });
   const txt = JSON.stringify(d); assert.ok(!/pte_test_key|pte_test_secret|Bearer|authorization/i.test(txt), 'no credential in the answer');

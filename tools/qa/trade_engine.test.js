@@ -393,16 +393,24 @@ T2('stacked opposite limits: each fill that opens or flips is checked against ma
   assert.ok(st.sum.lev <= 10 + 1e-6, 'account leverage within the 10x the margin allows: ' + st.sum.lev);
   const rows = await db.all("SELECT status, reason FROM trade_orders WHERE acct_id=$1 AND type='limit' ORDER BY id", [A]);
   assert.ok(rows.filter((r) => r.status === 'cancelled' && /^Cancelled when it would fill: Not enough margin\./.test(r.reason)).length >= 3, JSON.stringify(rows));
-  // the position cap on a flip: long $40,000, one sell limit that would flip to short $61,200 past a $50,000 cap is cancelled when it fills
+  // the position cap on a flip: long $40,000, a sell limit that would flip to short $61,200 past a $50,000 cap is refused when placed
+  // (it used to rest and then be cancelled whole when it filled, its closing part too); a market flip past the cap is refused the same way
   const E2 = ENG.create({ db, feed: F, cfg: Object.assign({}, CFG, { maxPositionNotional: 50000 }), scope: MINE, audit: async () => {} });
   freshPrices(); const B = await user(); await E2.setLeverage(B, 'BTC-PERP', 20);
   F.setBook('BTC-PERP', ladder(99.9, 0.1, 1000, 30, -1), ladder(100.1, 0.1, 1000, 30, 1)); F.set('BTC-PERP', { mid: 100, mark: 100 });
   await E2.placeOrder(B, market({ market: 'BTC-PERP', side: 'buy', sz: 400 }));
-  const fl = await E2.placeOrder(B, { cid: 'flip-' + B, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 1000, px: 102 }); assert.equal(fl.order.status, 'open');
+  await assert.rejects(E2.placeOrder(B, { cid: 'flip-' + B, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 1000, px: 102 }), /A position can be at most \$50,000 of value\./);
+  await assert.rejects(E2.placeOrder(B, market({ market: 'BTC-PERP', side: 'sell', sz: 1000 })), /A position can be at most \$50,000 of value\./);
+  // still checked when it fills: two sell limits that each fit when placed (one flips to short $45,900, one only closes the long)
+  // would together leave a short of 850 x 102 = $86,700, so the one that fills second is cancelled at its fill
+  const f1 = await E2.placeOrder(B, { cid: 'flipa-' + B, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 850, px: 102 }); assert.equal(f1.order.status, 'open');
+  const f2 = await E2.placeOrder(B, { cid: 'flipb-' + B, market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 400, px: 102 }); assert.equal(f2.order.status, 'open');
   F.set('BTC-PERP', { mid: 102.5, mark: 102.5 }); F.setBook('BTC-PERP', ladder(102.4, 0.1, 100000, 30, -1), ladder(102.6, 0.1, 100000, 30, 1));
-  await E2.processMarket('BTC-PERP');
-  const o2 = await db.one('SELECT status, reason FROM trade_orders WHERE id=$1', [fl.order.id]);
-  assert.equal(o2.status, 'cancelled'); assert.match(o2.reason, /^Cancelled when it would fill: A position can be at most \$50,000 of value\./);
-  assert.equal((await E2.state(B)).sum.positions[0].sz, 400, 'the long is untouched');
+  for (let i = 0; i < 3; i++) await E2.processMarket('BTC-PERP');
+  const os = await db.all('SELECT status, reason FROM trade_orders WHERE id = ANY($1) ORDER BY id', [[f1.order.id, f2.order.id]]);
+  assert.equal(os.filter((x) => x.status === 'filled').length, 1, JSON.stringify(os));
+  assert.ok(os.some((x) => x.status === 'cancelled' && /^Cancelled when it would fill: A position can be at most \$50,000 of value\./.test(x.reason)), JSON.stringify(os));
+  const pB = (await E2.state(B)).sum.positions.find((x) => x.market === 'BTC-PERP');
+  assert.ok(!pB || Math.abs(pB.sz) * 102 <= 50000, 'the position stays within the cap: ' + (pB && pB.sz));
   freshPrices();
 });
