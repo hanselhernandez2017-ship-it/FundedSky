@@ -47,9 +47,9 @@ const CTL = () => require('./control');
 const RECON = () => require('./reconcile');
 const OPEN = () => require('./opening');
 // Run Check Now. Lane B (engine-reconcile-plus) adds reconcile.runNow(), which takes the reconcile lease itself: when it is merged,
-// switch this one line to  const runCheck = () => RECON().runNow();
-const runCheck = () => RECON().nightly();
-const RUN_LEASE = 'pte.reconcile.run';
+// the staff run (reconcile.runNow takes its own lease 'pte.reconcile.run'; a nightly run holding it answers busy)
+const runCheck = (by) => RECON().runNow({ by });
+const RUN_LEASE = 'pte.reconcile.request';
 const RUN_STALE_SEC = 120;
 // How much a nightly difference matters, for the Reconciliation table. A severity the report already carries wins (lane B may add it).
 // high: money, status or an account that exists on one side only; medium: counts and records that should follow; low: the rest.
@@ -273,7 +273,7 @@ module.exports = function mount(r, h, deps = {}) {
     const L = await require('../lease').acquire(RUN_LEASE, { staleSec: RUN_STALE_SEC, maxSec: 900 });
     if (!L) bad('A check is already running. Its report shows here when it finishes.', 409);
     await core.audit(req.user.id, 'pte.reconcile.run', 'pte', { by: req.user.id });
-    const go = () => runCheck();
+    const go = async () => { const out = await runCheck(req.user.id); if (out && out.busy) await core.audit(req.user.id, 'pte.reconcile.run.busy', 'pte', {}).catch(() => {}); };
     Promise.resolve().then(() => (db.job ? db.job(go) : go()))
       .catch(async (e) => { console.error('[pte] reconcile run', e && e.message); await core.audit(req.user.id, 'pte.reconcile.run.failed', 'pte', { error: String((e && e.message) || e).slice(0, 200) }).catch(() => {}); })
       .finally(() => L.release());
