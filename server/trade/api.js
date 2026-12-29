@@ -146,7 +146,8 @@ const bodyOf = (req) => (req.body && typeof req.body === 'object' && !Array.isAr
 function pxIn(b, k, name) {
   if (!Object.prototype.hasOwnProperty.call(b, k) || b[k] === undefined) return undefined;
   const v = b[k]; if (v === null || v === '') return null;
-  const n = typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN;
+  // number text is plain decimals with an optional exponent ("0x10" is not read as 16)
+  const n = typeof v === 'number' || (typeof v === 'string' && /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i.test(v)) ? +v : NaN;
   if (!(n > 0) || !Number.isFinite(n)) bad(`Enter a valid ${name}.`); return n;
 }
 // a time in the query string: epoch milliseconds (digits only), or undefined when missing
@@ -222,7 +223,12 @@ function mount(app, { h, limit }) {
   });
   // switched off (production default until TRADE_ON=1): every trade API answers 503 and nothing creates the feed
   app.use('/api/trade', (req, res, next) => (require('./feed').enabled() ? next() : res.status(503).set('Cache-Control', 'no-store').json({ error: 'SkyX is coming soon.' })));
-  const P = limit(120, 60000, 'trade-pub');
+  // Trade rate limits. Signed in, a trader is counted by user id (an office or a mobile carrier puts many traders behind one
+  // address), then by address against a looser cap (ipN) as a second guard; a request the user's own limit refuses is not counted
+  // against the address, so one trader's spam never uses up the others' room. Signed out, by address (n).
+  const byUser = (req) => (req.user && req.user.id ? 'u:' + req.user.id + ':' : null);
+  const U = (n, ms, name, ipN) => { const mine = limit(n, ms, name, byUser); const ip = limit(ipN || n * 10, ms, name + '-ip'); return (req, res, next) => (byUser(req) ? mine(req, res, () => ip(req, res, next)) : mine(req, res, next)); };
+  const P = U(120, 60000, 'trade-pub', 600);
   const mkt = (v) => { const id = clean(v, 60); const ins = INS.ID_RE.test(id) ? FEED().instrument(id) : null; if (!ins) bad('That market is not available.', 404); return ins; };
   const pub = (res, s) => res.set('Cache-Control', `public, max-age=${s}`);
   const signedIn = (req) => { if (!req.user) bad('Sign in to trade.', 401); if (req.user.status !== 'active') bad('Your account cannot trade right now. Contact support.', 403); };
@@ -280,7 +286,7 @@ function mount(app, { h, limit }) {
   // book and trades from memory only (the stream keeps them current for a watched market); never a Hyperliquid read per request
   app.get('/api/trade/book', P, h(async (req, res) => { if (await pteOf(req)) { priv(res, 1); return PTE().book(clean(req.query.m, 60)); } const ins = mkt(req.query.m); pub(res, 1); const b = FEED().book(ins.id); return { market: ins.id, book: b && Date.now() - b.t < 10000 ? { bids: b.bids.slice(0, 20), asks: b.asks.slice(0, 20), t: b.t } : null }; }));
   app.get('/api/trade/trades', P, h(async (req, res) => { if (await pteOf(req)) { priv(res, 1); return PTE().trades(clean(req.query.m, 60)); } const ins = mkt(req.query.m); pub(res, 1); return { market: ins.id, trades: await FEED().recentTrades(ins.id) }; }));
-  app.get('/api/trade/candles', limit(120, 60000, 'trade-candles'), h(async (req, res) => { const pa = await pteOf(req); const ins = pa ? null : mkt(req.query.m); const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : bad('Choose a timeframe.');
+  app.get('/api/trade/candles', U(120, 60000, 'trade-candles', 600), h(async (req, res) => { const pa = await pteOf(req); const ins = pa ? null : mkt(req.query.m); const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : bad('Choose a timeframe.');
     const n = Math.max(50, Math.min(500, parseInt(req.query.n, 10) || 500)); const before = msIn(req.query, 'before');
     if (pa) { priv(res, iv === '1m' ? 5 : 15); return PTE().candles(clean(req.query.m, 60), iv, n, before); }
     pub(res, iv === '1m' ? 5 : 15);
@@ -291,7 +297,7 @@ function mount(app, { h, limit }) {
 
   // sparklines for many markets in one answer (server/trade/sparks.js): ?m=A,B,C (at most 60) and ?acct= for an engine account.
   // Its own limit, so a long market list never uses up the chart's candle requests; pending ids are asked for again shortly.
-  app.get('/api/trade/sparks', limit(60, 60000, 'trade-sparks'), h(async (req, res) => { const pa = await pteOf(req);
+  app.get('/api/trade/sparks', U(60, 60000, 'trade-sparks', 300), h(async (req, res) => { const pa = await pteOf(req);
     const ids = [...new Set(String(req.query.m || '').split(',').map((x) => clean(x, 60)).filter((x) => INS.ID_RE.test(x)))].slice(0, 60);
     if (!ids.length) bad('Choose the markets.');
     priv(res, 15);
@@ -322,16 +328,18 @@ function mount(app, { h, limit }) {
     const qs = (x) => (typeof req.query[x] === 'string' && req.query[x] !== '' ? req.query[x] : undefined);
     if (isPte(a)) return { kind: k, rows: await PTE().history(a, k, { limit: qs('limit'), before: qs('before'), after: qs('after') }) };
     return { kind: k, rows: await ENG().history(a.id, k, { limit: qs('limit'), before: qs('before'), after: qs('after') }) }; }));
-  const W = (n, name) => limit(n, 10000, name);
+  // trade writes: n per 10 s per trader (see U above). Each action has its own count, so a burst of one (orders, single cancels)
+  // never refuses another; closing and Cancel All, the ways out, have their own generous ones.
+  const W = (n, name) => U(n, 10000, name);
   // the limits the order ticket shows for one market: signed out the market's own (thin markets lower), signed in this account's
   // (prop accounts: the class cap and the open-interest cap); another trader's account id is a 404 like everywhere else
   app.get('/api/trade/limits', P, h(async (req, res) => { res.set('Cache-Control', 'no-store');
     const a = req.user && req.user.status === 'active' ? await pick(req.user.id, acctParam(req)) : null; if (isPte(a)) return PTE().limits(a, clean(req.query.m, 60));
     const ins = mkt(req.query.m); await ENG().controls(); return ENG().limits(a ? a.id : null, ins.id); }));
-  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) { noTrail(bodyOf(req)); return PTE().placeOrder(a, bodyOf(req)); } gate(a, b.reduceOnly === true ? 'reduce' : 'open'); return ENG().placeOrder(a.id, b); }));
+  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) { noTrail(bodyOf(req)); return PTE().placeOrder(a, bodyOf(req)); } gate(a, b.reduceOnly === true || b.reduceOnly === 'true' ? 'reduce' : 'open'); return ENG().placeOrder(a.id, b); }));
   app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) return PTE().cancel(a, bodyOf(req).id); return ENG().cancel(a.id, (req.body || {}).id); }));
-  app.post('/api/trade/cancel-all', W(20, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; if (isPte(a)) return PTE().cancelAll(a, m ? clean(m, 60) : null); return ENG().cancelAll(a.id, m ? mkt(m).id : null); }));
-  app.post('/api/trade/close', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().closePosition(a, bodyOf(req)); gate(a, 'reduce'); return ENG().closePosition(a.id, mkt(b.market).id, b.cid); }));
+  app.post('/api/trade/cancel-all', W(20, 'trade-cancel-all'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; if (isPte(a)) return PTE().cancelAll(a, m ? clean(m, 60) : null); return ENG().cancelAll(a.id, m ? mkt(m).id : null); }));
+  app.post('/api/trade/close', W(120, 'trade-close'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().closePosition(a, bodyOf(req)); gate(a, 'reduce'); return ENG().closePosition(a.id, mkt(b.market).id, b.cid); }));
   app.post('/api/trade/leverage', W(30, 'trade-lev'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().setLeverage(a, bodyOf(req)); gate(a, 'open'); return ENG().setLeverage(a.id, mkt(b.market).id, b.lev); }));
   // Trade 2 routes. The engine functions (setPositionTpSl, modifyOrder, equityHistory) come with the engine lane; until then each
   // route answers 501 not_supported after the sign-in and account checks.
@@ -347,7 +355,7 @@ function mount(app, { h, limit }) {
   // TP/SL on a whole position: { acct|acctId, market, tp?, sl? }; a missing field keeps it, null (or '') removes it. Reduces risk
   // only, so paused and payout-locked accounts can set it too (gate 'reduce'); removing works on a halted market, setting does not.
   // trail: { by: 'px' | 'pct', value, activation? } sets a trailing stop as the position's stop loss (our engine only; engine.trailIn checks it)
-  app.post('/api/trade/tpsl', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { noTrail(bodyOf(req)); return PTE().setPositionTpSl(a, bodyOf(req)); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
+  app.post('/api/trade/tpsl', W(60, 'trade-tpsl'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { noTrail(bodyOf(req)); return PTE().setPositionTpSl(a, bodyOf(req)); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
     const tp = pxIn(b, 'tp', 'take profit price'); const sl = pxIn(b, 'sl', 'stop loss price'); const trail = b.trail != null && b.trail !== '' && b.trail !== false ? b.trail : undefined;
     if (tp === undefined && sl === undefined && trail === undefined) bad('Enter a take profit or a stop loss price.');
     gate(a, 'reduce'); if (tp != null || sl != null || trail !== undefined) await notHalted(ins.id);
@@ -364,7 +372,7 @@ function mount(app, { h, limit }) {
     const o = {}; if (px !== undefined) o.px = px; if (sz !== undefined) o.sz = sz; if (trigger !== undefined) o.trigger = trigger; return ENG().modifyOrder(a.id, String(id), o); }));
   // Equity over time for the Portfolio chart: ?acct=&from=&to=&step= (epoch ms; all optional, the engine picks the defaults and
   // the limits). Read only, this account's current epoch only (engine.equityHistory).
-  app.get('/api/trade/equity', limit(60, 60000, 'trade-equity'), h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req);
+  app.get('/api/trade/equity', U(60, 60000, 'trade-equity'), h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req);
     const from = msIn(req.query, 'from'); const to = msIn(req.query, 'to'); const step = msIn(req.query, 'step'); if (from != null && to != null && from > to) bad('The start must be before the end.');
     if (isPte(a)) return PTE().equity(a, { from, to }); needs('equityHistory');
     const o = {}; if (from !== undefined) o.from = from; if (to !== undefined) o.to = to; if (step !== undefined) o.step = step;
@@ -378,10 +386,10 @@ function mount(app, { h, limit }) {
   app.get('/api/trade/hotkeys', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'t2Keys' AS k FROM users WHERE id=$1", [req.user.id]); return { keys: keysIn(u && u.k) || {} }; }));
   app.post('/api/trade/hotkeys', W(30, 'trade-keys'), h(async (req) => { signedIn(req); const k = keysIn((req.body || {}).keys); if (!k) bad('Those shortcuts could not be saved.');
     await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ t2Keys: k })]); return { ok: true, keys: k }; }));
-  app.post('/api/trade/reset', limit(10, 3600e3, 'trade-reset'), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
+  app.post('/api/trade/reset', U(10, 3600e3, 'trade-reset', 100), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
-  require('./personalapi').mount(app, { h, limit, acctOf, ENG, isPte, bodyOf });
+  require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf });
 
   // ---------- the stream ----------
   // ?acct= is checked before the stream opens (404 for a bad, unknown or other trader's id); signed out (or not allowed to trade)

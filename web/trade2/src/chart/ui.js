@@ -8,6 +8,7 @@
    clears the indicator list once for anyone who saved the old defaults (Volume, MA 20, MA 50). */
 
 import { esc } from '../core/dom.js';
+import { TOKENS } from '../core/theme.js';
 
 function sv(inner, size = 16, sw = 1.5) {
   return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + inner + '</svg>';
@@ -79,6 +80,12 @@ export const DEFAULT_PREFS = {
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+/* A candle colour equal to either theme's own is no choice: kept, it would follow the trader into the other theme. */
+export function ownColor(k, v) {
+  const key = k === 'up' ? 'ok' : 'no';
+  return v && Object.values(TOKENS).some((x) => x[key].toLowerCase() === String(v).toLowerCase()) ? '' : v || '';
+}
+
 /* Storage is per trader when the session names one (user.tid or user.id), else per browser. The first time a trader is
    seen, what the browser already had moves to them. `cell` keeps each extra chart of a multi-chart layout apart. */
 let owner = '';
@@ -108,7 +115,7 @@ export function loadPrefs(cell = '') {
     savePrefs({ ...clone(DEFAULT_PREFS), ...p }, cell);
   }
   const d = clone(DEFAULT_PREFS);
-  return { ...d, ...p, show: { ...d.show, ...(p.show || {}) }, colors: { ...d.colors, ...(p.colors || {}) }, grid: { ...d.grid, ...(p.grid || {}) }, own: p.own && typeof p.own === 'object' ? p.own : {}, ind: Array.isArray(p.ind) ? p.ind.filter((x) => x && x.type) : d.ind };
+  return { ...d, ...p, show: { ...d.show, ...(p.show || {}) }, colors: { up: ownColor('up', p.colors && p.colors.up), down: ownColor('down', p.colors && p.colors.down) }, grid: { ...d.grid, ...(p.grid || {}) }, own: p.own && typeof p.own === 'object' ? p.own : {}, ind: Array.isArray(p.ind) ? p.ind.filter((x) => x && x.type) : d.ind };
 }
 
 export function savePrefs(p, cell = '') {

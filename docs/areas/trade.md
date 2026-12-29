@@ -49,6 +49,13 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   Market data older than 5 min raises one `risk` alert (and one when fresh again); Back Office › Platforms › Feed Health shows
   its age and any hold (`/api/admin/trade/control` `feed.ctxAgeMs`, `ctxStale`, `limited`). Tests `tools/qa/trade_feed429.test.js`.
 - **Streams:** at most 500 at once (8 per address); the market-list mids are built once a second and shared.
+- **Our rate limits** (`api.js` `U` / `W`, `index.js limit(n, ms, name, by)`): signed in, counted per trader (user id), then per
+  address against a looser cap (10× for writes, 5× for reads; a request the trader's own limit refuses does not count against the
+  address); signed out, per address. Per 10 s per trader: order and modify 40, close 120, tpsl 60, cancel 60, Cancel All 20 (its
+  own count), leverage 30; reads (ticker, book, trades, limits) and candles 120/min, equity 60/min, reset 10/hour.
+  Order input is strict: `reduceOnly` true/false (or "true"/"false"), `market` and `cid` text, number text plain decimals only,
+  leverage a whole number. A cid from before a Practice reset is refused (409); a retried Close with the same cid answers
+  `dup: true`. Tests `tools/qa/trade_api_limits.test.js`.
 - **Guard:** `TRADE_JUMP_PCT` (0.08), `TRADE_CONFIRM_N` (3 prints over 2 s accept a real gap), `TRADE_STALE_MS` (20000: halt).
   Halted markets refuse orders, do not fill or trigger, and postpone liquidation.
 - **Engine settings:** kv `trade.cfg` (`startBalance`, `takerBps`, `makerBps`, `maxSlipPct`, `minNotional`, `maxOpenOrders`,

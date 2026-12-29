@@ -149,7 +149,9 @@ const hits = new Map();
 // name: one shared count for a route whose path carries an id (/cert/:id), so walking through ids does not get a fresh limit each time
 // Only requests let through are counted: a refused one does not push the window on, so a client that keeps asking gets in again
 // once its oldest counted request is older than ms (Retry-After says when).
-const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = req.ip + (name || String((req.route && req.route.path) || req.path).toLowerCase().replace(/\/+$/, '')); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); hits.set(k, h); if (h.length >= n) { if (name && name.startsWith('trade-')) require('./trade/refusals').hit(name); return res.status(429).set('Retry-After', String(Math.max(1, Math.ceil((h[0] + ms - now) / 1000)))).json({ error: 'Too many tries. Wait a minute and try again.' }); } h.push(now); next(); };
+// by (optional): (req) -> the key to count under instead of the address (the trade API counts a signed-in trader by user id); a falsy
+// answer falls back to the address
+const limit = (n, ms, name, by) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = ((by && by(req)) || req.ip) + (name || String((req.route && req.route.path) || req.path).toLowerCase().replace(/\/+$/, '')); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); hits.set(k, h); if (h.length >= n) { if (name && name.startsWith('trade-')) require('./trade/refusals').hit(name); return res.status(429).set('Retry-After', String(Math.max(1, Math.ceil((h[0] + ms - now) / 1000)))).json({ error: 'Too many tries. Wait a minute and try again.' }); } h.push(now); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
 // Newsletter sign-up from the home page form

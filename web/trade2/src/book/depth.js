@@ -154,7 +154,7 @@ export function mountDepth(el, ctx, m, bookTick) {
   const stale = el.querySelector('.bk-stale');
   const offs = [
     on(el, 'click', '[data-zoom]', (e, b) => { zoom = Number(b.dataset.zoom); setBookPrefs({ zoom }); sub(); }),
-    ctx.store.watch(['theme', 'themeRev'], () => requestAnimationFrame(draw)),
+    ctx.store.watch(['theme', 'themeRev'], draw),
     watchStale(ctx, m.id, (text) => { stale.hidden = !text; setText(stale, text); })
   ];
   started = true;
