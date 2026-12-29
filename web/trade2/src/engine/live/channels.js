@@ -132,6 +132,8 @@ export function createMarketData(stream) {
         setLogo(row.id, next.logo);
         const p = { prev: row.prev, vol: row.vol, funding: row.funding, halted: row.halted, status: row.status };
         if (row.mid != null) p.mid = row.mid;
+        /* open interest for every listed market (the market list's column), not only those opened this visit */
+        if (row.oi != null) p.oi = row.oi;
         patch(row.id, p);
       }
       pushStatus();
