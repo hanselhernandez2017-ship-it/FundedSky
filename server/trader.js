@@ -96,7 +96,7 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
   const prow = ta.status === 'active' && (C.plocks || {})[ta.id];
   if (prow) {
     const PS = require('./trade/personal'); const now = new Date(); const L = PS.lockOf(PS.effective(prow, now), now);
-    if (L) x.perps.lock = { title: L.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + (PS.TITLE[L.why] || 'Your Risk Settings'), until: L.until.toISOString().slice(11, 16) };
+    if (L) x.perps.lock = { title: L.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + (PS.TITLE[L.why] || 'Your Risk Settings'), until: PS.whenText(L.until, now) };
   }
   const url = (() => { try { return require('./trade/bridge').tradeUrl(); } catch (e) { return 'https://trade.fundedsky.com'; } })();
   x.perps.url = ta.status === 'active' || ta.status === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;

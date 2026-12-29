@@ -320,8 +320,9 @@ app.all(require('./finconn').ACT_PATH + '/:name', (req, res) => require('./finco
 const T = express.Router(); T.use((req, res, next) => (req.path.startsWith('/admin/') ? next('router') : auth.needUser(req, res, next)));
 // A suspended trader can sign in, read their dashboard and talk to support, but cannot buy, get paid or redeem
 T.use((req, res, next) => { if (req.method !== 'POST' || !req.user || req.user.status !== 'suspended') return next(); if (/^\/(tickets|privacy-request|privacy\/export|articles|notifications|settings|password|profile|kyc|tax|sessions|journal|courses)/.test(req.path)) return next(); return res.status(403).json({ error: 'Your account is suspended. Contact support for details.' }); });
-T.get('/trader/live', h(async (req, res) => { res.set('Cache-Control', 'no-store'); return trader.live(req.user); }));
-T.get('/trader/boot', h(async (req) => { const host = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/^https?:\/\//, ''); return trader.boot(req.user, req.sess, host); }));
+const traderByUser = (req) => (req.user && req.user.id ? 'u:' + req.user.id + ':' : null);
+T.get('/trader/live', limit(120, 60000, 'trader-live', traderByUser), h(async (req, res) => { res.set('Cache-Control', 'no-store'); return trader.live(req.user); }));
+T.get('/trader/boot', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const host = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/^https?:\/\//, ''); return trader.boot(req.user, req.sess, host); }));
 const maintOn = async () => { const r = await db.one("SELECT v FROM kv WHERE k='settings.maint'"); return r && r.v.on ? r.v.msg : ''; };
 // Settings > Maintenance Mode says staff can still use the site: a staff session that passed two-step login skips the purchase stop
 // (so they can test checkout; payments.maintGuard logs it). Traders get the maintenance message.

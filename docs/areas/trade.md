@@ -48,7 +48,7 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   the feed keeps its last good data. One log line when a hold starts and one when that type answers again.
   Market data older than 5 min raises one `risk` alert (and one when fresh again); Back Office › Platforms › Feed Health shows
   its age and any hold (`/api/admin/trade/control` `feed.ctxAgeMs`, `ctxStale`, `limited`). Tests `tools/qa/trade_feed429.test.js`.
-- **Streams:** at most 500 at once (8 per address); the market-list mids are built once a second and shared.
+- **Streams:** at most 500 at once (8 per address); mids are sent every 250 ms as changes only (the full list on connect and after a quiet second); held markets also get `marks` within ~50 ms of a tick.
 - **Our rate limits** (`api.js` `U` / `W`, `index.js limit(n, ms, name, by)`): signed in, counted per trader (user id), then per
   address against a looser cap (10× for writes, 5× for reads; a request the trader's own limit refuses does not count against the
   address); signed out, per address. Per 10 s per trader: order and modify 40, close 120, tpsl 60, cancel 60, Cancel All 20 (its
