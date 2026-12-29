@@ -716,6 +716,55 @@ T2('follower bells on the external engine say nothing about positions they can\'
   assert.equal(body(2), `${Fs[2].fs_account} was liquidated, so it no longer copies trades.`);
 });
 
+// The engine cancels a leader's resting order by itself at fill time (here: not enough margin): its copies must not fill without it.
+// Found from the followers' open copies (sysCancels; the 'acct' event and the sweeper call it), once per leader order.
+T2('engine cancels the leader\'s resting order at fill time: the copies are cancelled too, once; a trader\'s cancel is not doubled', async () => {
+  prices(); const uid = await user();
+  const L = await db.one("INSERT INTO trade_accounts(user_id,kind,status,start_balance,balance,engine) VALUES($1,'practice','active',50000,50000,'fs') RETURNING *", [uid]);
+  const f1 = await acct(uid, 100000); const f2 = await acct(uid, 50000);
+  const g = await CG.create(uid, { leader: L.id, followers: [f1.id, f2.id], consent: true }); await fan.loadLeaders(); NOTES.length = 0;
+  const b = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 90 }; const r = await lead('order', L, b, () => E.placeOrder(L.id, b));
+  const lo = String(r.order.id); assert.equal(await copiedOpen(f1.id), 1); assert.equal(await copiedOpen(f2.id), 1);
+  // the leader can no longer afford it; the book comes down through 90: only the leader's order is tried, and the engine cancels it
+  await db.q('UPDATE trade_accounts SET balance=5 WHERE id=$1', [L.id]);
+  F.set('BTC-PERP', { mid: 89.85, mark: 89.85, oracle: 89.85 }); F.setBook('BTC-PERP', ladder(89.7, 0.1, 50, 30, -1), ladder(89.8, 0.1, 50, 30, 1));
+  await E.execResting(lo, L.id);
+  const lr = await db.one('SELECT status, reason FROM trade_orders WHERE id=$1', [lo]); assert.equal(lr.status, 'cancelled'); assert.match(lr.reason, /^Cancelled when it would fill: Not enough margin/);
+  prices();
+  // the leader's 'acct' event (what start() wires): the scan for that leader runs at once
+  fan.personalCheck(L.id); for (let i = 0; i < 50 && !(await db.one("SELECT 1 FROM copy_actions WHERE leader_acct=$1 AND leader_cid=$2", [L.id, 'sys-' + lo])); i++) await sleep(20);
+  await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f1.id), 0, 'the copy is cancelled'); assert.equal(await copiedOpen(f2.id), 0);
+  const a = await db.one("SELECT * FROM copy_actions WHERE leader_acct=$1 AND leader_cid=$2", [L.id, 'sys-' + lo]); assert.equal(a.kind, 'cancel'); assert.equal(a.payload.sys, true); assert.match(a.payload.why, /Not enough margin/);
+  const rs = await results(a.id); assert.equal(rs.length, 2); for (const x of rs) { assert.equal(x.status, 'done'); assert.equal(x.reason, "The leader's order was cancelled, so its copy was cancelled too."); }
+  const bell = NOTES.find((n) => n.title === 'Copy Trading: Copies Cancelled'); assert.ok(bell); assert.equal(bell.body, "The leader's BTC-USD order on Practice was cancelled, so its copies were cancelled too.");
+  // once per order: the sweeper's scan finds nothing more
+  assert.equal(await fan.sysCancels(null).then(() => db.one("SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1 AND kind='cancel'", [L.id])).then((x) => x.n), 1);
+  // the trader's own cancel is copied as it happens; the scan never adds a second one
+  await db.q('UPDATE trade_accounts SET balance=50000 WHERE id=$1', [L.id]);
+  const b2 = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 89 }; const r2 = await lead('order', L, b2, () => E.placeOrder(L.id, b2));
+  assert.equal(await copiedOpen(f1.id), 1);
+  const id2 = String(r2.order.id); const since = await maxAct(); await fan.wrap('cancel', await rowOf(L.id), { id: id2 }, () => E.cancel(L.id, id2));
+  await fan.sysCancels(L.id); await settle(L, since);
+  assert.equal(await copiedOpen(f1.id), 0); assert.ok(!(await db.one("SELECT 1 FROM copy_actions WHERE leader_cid=$1", ['sys-' + id2])), 'no system cancel for the trader\'s own');
+  await CG.end(uid, g.id); await sleep(30); await fan.drain();
+});
+
+// System switch-off on the external engine: the switch-off stop job runs (our code relies on that engine to cancel on a breach, and a
+// switched-off follower no longer gets the leader's cancels); on our engine it doesn't (the engine cancels everything itself)
+T2('system switch-off: the stop job is queued on the external engine only', async () => {
+  const uid = await user(); const ext = () => 'qa-ext-' + crypto.randomBytes(4).toString('hex');
+  const L = await acct(uid, 50000, { engine: 'pte', ext: ext() }); const f = await acct(uid, 50000, { engine: 'pte', ext: ext() });
+  const g = await CG.create(uid, { leader: L.id, followers: [f.id], consent: true });
+  await CG.memberOff(f.id, 'Switched off: this account breached a rule.');
+  const q = await db.all("SELECT * FROM copy_actions WHERE group_id=$1 AND kind='stop' AND leader_cid LIKE 'off-%'", [g.id]); assert.equal(q.length, 1);
+  assert.equal(q[0].payload.stop.system, true); assert.equal(q[0].payload.stop.off, true); assert.equal(q[0].payload.stop.close, false);
+  const L2 = await acct(uid, 50000); const f2 = await acct(uid, 50000); const g2 = await CG.create(uid, { leader: L2.id, followers: [f2.id], consent: true });
+  await CG.memberOff(f2.id, 'Switched off: this account breached a rule.');
+  assert.equal((await db.all("SELECT 1 FROM copy_actions WHERE group_id=$1 AND kind='stop'", [g2.id])).length, 0, 'our engine: none');
+  await db.q("UPDATE copy_actions SET state='done' WHERE group_id=$1", [g.id]);
+});
+
 // crash recovery of an intent on our engine: a resting order that reduces (nothing filled) is sized from the leader's position at that time
 T2('resolveIntent: an unfilled resting reducing order is copied as a close, not as an opening order', async () => {
   prices(); const S = await setup(50000, [100000]); const f = S.F[0];

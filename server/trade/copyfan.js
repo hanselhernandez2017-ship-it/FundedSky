@@ -633,11 +633,45 @@ function create(deps) {
     }, 'No copied order to change on this account.');
   }
   async function cancels(ctx, F, put) {
+    const sys = !!ctx.p.sys; let n = 0;
     await legCopies(ctx, F, put, async (f, A, x) => {
       if (x.tpsl) { await A.run(() => A.tpsl(f.row, x.market, { [x.leg]: null })); return { status: 'done', code: 'done', reason: `Removed the ${x.leg === 'tp' ? 'take profit' : 'stop loss'}.` }; }
-      await A.run(() => A.cancel(f.row, x.id)); return { status: 'done', code: 'done', reason: 'Cancelled the copied order.', orderId: x.id };
+      if (sys && !(await groupCopies(ctx.act.group_id, f.acct))(x.copy && x.copy.cid)) return { status: 'noop', code: 'noop', reason: 'No copied order to cancel on this account.' };
+      await A.run(() => A.cancel(f.row, x.id)); n++;
+      return { status: 'done', code: 'done', reason: sys ? "The leader's order was cancelled, so its copy was cancelled too." : 'Cancelled the copied order.', orderId: x.id };
     }, 'No copied order to cancel on this account.');
+    if (sys && n && ctx.live) {
+      const L = await D().one('SELECT id, kind, fs_account FROM trade_accounts WHERE id=$1', [ctx.act.leader_acct]);
+      sendBell(ctx.live.group.userId, 'Copy Trading: Copies Cancelled', `The leader's ${ctx.market ? labelOf(ctx.market) + ' ' : ''}order on ${L ? CG().nameOf(L) : 'the leader'} was cancelled, so its copies were cancelled too.`);
+    }
   }
+  // The engine cancelled one of a leader's resting orders by itself (at fill time: margin, a position or open-interest cap, the leader's
+  // own rules or risk settings, a close-only or delisted market; or a reset, a closed position): the copies on the followers would fill
+  // without it. Found from the followers' side: a copied order still open (this group, the follower's current stay) whose leader order
+  // is cancelled, not by the trader (their cancel is copied as it happens). One 'cancel' action per leader order (leader_cid
+  // 'sys-<order id>', so once and restart-safe: the sweeper looks every few seconds, an 'acct' event of the leader at once). Our engine only.
+  const SYS_SCAN = `SELECT DISTINCT x.group_id, x.leader_acct, x.leader_order_id, x.market, o.reason
+    FROM trade_orders fo
+    JOIN copy_results r ON r.follower_acct = fo.acct_id AND r.follower_order_id = fo.id::text
+    JOIN copy_actions x ON x.id = r.action_id AND x.kind = 'order'
+    JOIN copy_groups g ON g.id = x.group_id AND g.status <> 'ended' AND g.engine = 'fs' AND g.leader_acct = x.leader_acct
+    JOIN copy_members m ON m.group_id = g.id AND m.acct_id = fo.acct_id AND m.left_at IS NULL AND r.created_at >= m.joined_at
+    JOIN trade_orders o ON o.acct_id = x.leader_acct AND o.id = CASE WHEN x.leader_order_id ~ '^[0-9]{1,18}$' THEN x.leader_order_id::bigint END
+    WHERE fo.status IN ('open','waiting') AND fo.cid LIKE 'cp\\_%' AND o.status = 'cancelled' AND COALESCE(o.reason, '') <> 'Cancelled by you'
+      AND ($1::bigint IS NULL OR x.leader_acct = $1)
+      AND NOT EXISTS (SELECT 1 FROM copy_actions c WHERE c.leader_acct = x.leader_acct AND c.kind = 'cancel' AND c.leader_cid = 'sys-' || x.leader_order_id)
+    LIMIT 200`;
+  async function sysCancels(leaderAcct) {
+    const R = await D().all(SYS_SCAN, [leaderAcct || null]);
+    for (const x of R) {
+      const r = await D().q(`INSERT INTO copy_actions(group_id,leader_acct,kind,market,leader_cid,leader_order_id,payload,state,ready_at) VALUES($1,$2,'cancel',$3,$4,$5,$6,'ready',now())
+        ON CONFLICT (leader_acct, kind, leader_cid) WHERE leader_cid IS NOT NULL DO NOTHING`, [x.group_id, x.leader_acct, x.market, 'sys-' + x.leader_order_id, x.leader_order_id, JSON.stringify({ id: String(x.leader_order_id), sys: true, why: clean(x.reason, 200) || null, res: {} })]);
+      if (r.rowCount) kick(x.group_id);
+    }
+    return R.length;
+  }
+  const sysTimers = new Map();
+  const onLeaderAcct = (k) => { if (sysTimers.has(k)) return; const t = setTimeout(() => { sysTimers.delete(k); sysCancels(k).catch((e) => warn('system cancel', e)); }, 150); if (t.unref) t.unref(); sysTimers.set(k, t); };
   // Cancel All on the leader cancels the follower's copied orders only (its own orders stay); a TP / SL the copy set on a whole
   // position is not one of them, so a position keeps its stop
   // entriesOnly (the leader stopped trading, accountDown): the copied pending entries go, the TP / SL protecting positions stay
@@ -779,7 +813,8 @@ function create(deps) {
       // the base cid on every stop result with 'close' (a close that filled only in part too): its fills are copied fills for Risk
       await record(act, f, { status: st, code, reason, size: closed.length ? r9(closedSz) : null, filled: closed.length ? r9(closedSz) : null, cid: s.close ? cidFor(act.leader_acct, act.id, row.id, row.epoch, '') : null });
       audit('trade.copy.stop', 'T' + row.id, { group: +act.group_id, member: +s.member, ...(s.off ? { off: true } : {}), positions: result.positions, cancelled, closed, notClosed });
-      if (notClosed.length) { const g = await D().one('SELECT user_id FROM copy_groups WHERE id=$1', [act.group_id]); if (g) { const b = stopFailBell(f.name, notClosed); sendBell(g.user_id, b.title, b.body); } }
+      // no bell for a system switch-off (the follower can't trade any more, and its bell just said so); the result row keeps it
+      if (notClosed.length && !s.system) { const g = await D().one('SELECT user_id FROM copy_groups WHERE id=$1', [act.group_id]); if (g) { const b = stopFailBell(f.name, notClosed); sendBell(g.user_id, b.title, b.body); } }
       const text = [s.close ? (closed.length ? `Closed ${nPos(closed.length)}` : 'Nothing to close') : 'Positions kept open', cancelled ? `Cancelled ${cancelled} pending order${cancelled === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       try { bus.emit('copy', { acct: +act.leader_acct, group: +act.group_id, action: +act.id, kind: 'stop', market: null, stop: result, copied: 0, skipped: 0, failed: st === 'failed' ? 1 : 0, total: 1, text, results: [{ acct: f.acct, name: f.name, status: st, code, reason }] }); } catch (e) { warn('toast', e); }
     }
@@ -870,7 +905,7 @@ function create(deps) {
   // pending entries are cancelled, once per lock (keyed by when it fired, so a restart never repeats one)
   const seenHit = new Map(); const lastLook = new Map();
   const onAcct = (id) => {
-    const k = +id; if (!leaders || !leaders.has(k)) return; const now = Date.now(); if (now - (lastLook.get(k) || 0) < 1000) return; lastLook.set(k, now);
+    const k = +id; if (!leaders || !leaders.has(k)) return; onLeaderAcct(k); const now = Date.now(); if (now - (lastLook.get(k) || 0) < 1000) return; lastLook.set(k, now);
     D().one('SELECT hit, lock_until, out_until FROM trade_personal WHERE acct_id=$1 AND (lock_until > now() OR out_until > now())', [k]).then(async (r) => {
       if (!r) return;
       const h = (r.lock_until && new Date(r.lock_until).getTime() > now && r.hit) || {};
@@ -903,8 +938,9 @@ function create(deps) {
     await loadLeaders();
     const G = await D().all("SELECT DISTINCT group_id FROM copy_actions WHERE state <> 'done' AND created_at < now() - make_interval(secs => $1)", [o.orphanMs / 1000]);
     for (const g of G) if (!runs.has(+g.group_id)) kick(g.group_id);
-    // leaders with a payout request (and groups whose payout is over)
+    // leaders with a payout request (and groups whose payout is over); leader orders the engine cancelled by itself
     await payLocks().catch((e) => warn('payout lock', e));
+    await sysCancels(null).catch((e) => warn('system cancel', e));
     // stops not done: 'close' members (pendingCloses) and 'keep' members (pendingCancels: their copied pending orders)
     const P = (await CG().pendingCloses()).concat(await CG().pendingCancels());
     if (P.length) {
@@ -935,12 +971,13 @@ function create(deps) {
     try { o.bridge().events.removeListener('pay_lock', onPayLock); } catch (x) { /* none */ }
     try { CG().bus.removeListener('change', onChange); } catch (x) { /* none */ }
     for (const b of bells.values()) if (b.timer) clearTimeout(b.timer);
+    for (const t of sysTimers.values()) clearTimeout(t); sysTimers.clear();
     const lc = lockConn; lockConn = null; held.clear(); if (lc) lc.then((c) => c.end()).catch(() => {});
   }
   // wait until a group's (or every group's) queue is empty (tests, a clean shutdown)
   async function drain(gid) { for (let i = 0; i < 200; i++) { const L = gid != null ? [runs.get(+gid)].filter(Boolean) : [...runs.values()]; if (!L.length) return; await Promise.all(L.map((r) => r.p)); } }
 
-  return { wrap, kick, drain, sweep, start, stop, bus, loadLeaders, accountDown, payLocks, personalCheck: onAcct, stopQueue, groupChanged: onChange, started: () => started };
+  return { wrap, kick, drain, sweep, start, stop, bus, loadLeaders, accountDown, payLocks, sysCancels, personalCheck: onAcct, stopQueue, groupChanged: onChange, started: () => started };
 }
 
 // copygroups.onStop keeps every hook it is given: one dispatcher, registered once, hands each stop to the running fan-outs

@@ -237,8 +237,10 @@ async function setOn(userId, groupId, acct, on, opt) {
     await audit(t, o.actor || (o.by === 'system' ? null : userId), on ? 'on' : 'off', g, [a.id], Object.assign({ by: o.by || 'trader', acct: +a.id, name: nameOf(a) }, on ? {} : { reason: why }));
     // switched off by the trader or staff (owner, Dec 29 2026): its copied pending orders from this stay are cancelled, as when it is
     // removed; positions and TP / SL stay. The stop job is queued here, in the same transaction, so a crash right after the commit
-    // loses none (the fan-out's sweeper picks up actions left behind). A system switch-off (the follower can't trade) has none.
-    if (!on && o.by !== 'system') await queueOffStop(t, g, m);
+    // loses none (the fan-out's sweeper picks up actions left behind). A system switch-off (the follower can't trade) has none on our
+    // engine, which cancels every order itself on a breach, pass, close or liquidation; on the external engine ('pte') our code relies on
+    // that engine to do it, and a switched-off follower no longer gets the leader's cancels, so the job runs there too (stop.system).
+    if (!on && (o.by !== 'system' || g.engine === 'pte')) await queueOffStop(t, g, m, o.by === 'system');
     if (o.after) await o.after(t, g);
     return { g, accts: [a.id], view: await viewOf(t, g.id) };
   });
@@ -248,8 +250,8 @@ async function setOn(userId, groupId, acct, on, opt) {
 // the fan-out's stop job for a follower switched off (copyfan.js stopAction with stop.off): it cancels the copied pending entries of
 // this stay only (copy ids of this membership) and never closes. One per switch-off (leader_cid 'off-<member>-<random>'); it marks
 // nothing on the member row (closeDone / cancelDone are for leaving), so a later removal still runs its own stop.
-const queueOffStop = (t, g, m) => t.q(`INSERT INTO copy_actions(group_id,leader_acct,kind,leader_cid,payload,state,ready_at) VALUES($1,$2,'stop',$3,$4,'ready',now())`,
-  [g.id, g.leader_acct, 'off-' + m.id + '-' + require('crypto').randomBytes(5).toString('hex'), JSON.stringify({ stop: { member: +m.id, acct: +m.acct_id, close: false, off: true } })]);
+const queueOffStop = (t, g, m, system) => t.q(`INSERT INTO copy_actions(group_id,leader_acct,kind,leader_cid,payload,state,ready_at) VALUES($1,$2,'stop',$3,$4,'ready',now())`,
+  [g.id, g.leader_acct, 'off-' + m.id + '-' + require('crypto').randomBytes(5).toString('hex'), JSON.stringify({ stop: Object.assign({ member: +m.id, acct: +m.acct_id, close: false, off: true }, system ? { system: true } : {}) })]);
 
 // a follower leaves the group (its positions and TP/SL stay unless positions is 'close'; the fan-out cancels its copied resting orders, onStop).
 // Removing the last follower ends the group.
