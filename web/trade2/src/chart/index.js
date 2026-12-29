@@ -36,7 +36,7 @@ import { createDrawings, TOOLS } from './drawings.js';
 import { createOverlay } from './overlay.js';
 import { createScale } from './scale.js';
 import { createQuick } from './quick.js';
-import { RANGES, footHtml, clockText, crossTime, tickLabel, gotoHtml, dateSec, tfFor, zoneName } from './foot.js';
+import { RANGES, footHtml, clockText, crossTime, tickLabel, daily, gotoHtml, dateSec, tfFor, zoneName } from './foot.js';
 
 const TYPES = [['candles', 'Candles', CI.candles], ['bars', 'Bars', CI.bars], ['line', 'Line', CI.line], ['area', 'Area', CI.area], ['ha', 'Heikin Ashi', CI.ha]];
 const pad = (n) => String(n).padStart(2, '0');
@@ -1053,7 +1053,7 @@ function mountChart(el, ctx, opts) {
 
   /* ---------- bottom bar: ranges, clock, scale toggles (foot.js) ---------- */
   function applyTime() { chart.applyOptions(timeOptions(tf, prefs.tz, fmtPrice)); paintClock(); }
-  function paintClock() { setText(clockEl, clockText(ctx.now(), prefs.tz)); clockEl.setAttribute('aria-label', 'Time Zone: ' + zoneName(ctx.now(), prefs.tz)); }
+  function paintClock() { setText(clockEl.firstChild, clockText(ctx.now(), prefs.tz)); setText(clockEl.lastChild, zoneName(ctx.now(), prefs.tz)); clockEl.setAttribute('aria-label', 'Time Zone: ' + zoneName(ctx.now(), prefs.tz)); }
   let autoOn = null;
   function paintFoot() {
     autoOn = !!chart.priceScale('right').options().autoScale;
@@ -1121,13 +1121,16 @@ function mountChart(el, ctx, opts) {
   function gotoPop(anchor) {
     if (!bars.length) return;
     const r = chart.timeScale().getVisibleLogicalRange();
-    const at = (i) => bars[Math.max(0, Math.min(bars.length - 1, Math.round(i)))].time;
-    const p = openPop(el, anchor, gotoHtml(at(r ? r.from : 0), at(r ? r.to : bars.length - 1), prefs.tz), { label: 'Go To Date Range', cls: 'set goto' });
+    /* the first and last candle on screen: a range that was asked for ends half a bar past its last one, so rounding would add a
+       day to "To" every time the form is opened. Daily and longer bars are UTC days */
+    const at = (i) => bars[Math.max(0, Math.min(bars.length - 1, i))].time;
+    const p = openPop(el, anchor, gotoHtml(at(r ? Math.ceil(r.from) : 0), at(r ? Math.floor(r.to - 0.25) : bars.length - 1), daily(tf) ? 'utc' : prefs.tz), { label: 'Go To Date Range', cls: 'set goto' });
     const form = p.el.querySelector('form');
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const from = dateSec(form.elements.from.value, prefs.tz, false);
-      const to = dateSec(form.elements.to.value, prefs.tz, true);
+      const read = (zone) => [dateSec(form.elements.from.value, zone, false), dateSec(form.elements.to.value, zone, true)];
+      let [from, to] = read(prefs.tz);
+      if (from != null && to != null && daily(tfFor(Math.max(0, to - from)))) [from, to] = read('utc');
       const err = form.querySelector('.ch-goerr');
       const now = ctx.now() / 1000;
       if (from == null || to == null || from > to || from > now) {

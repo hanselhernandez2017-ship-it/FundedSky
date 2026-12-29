@@ -33,7 +33,7 @@ export function zoneName(ms, zone) {
   return 'UTC' + (off > 0 ? '+' : '-') + Math.floor(a / 60) + (a % 60 ? ':' + pad(a % 60) : '');
 }
 
-const daily = (tf) => tf === '1d' || tf === '3d' || tf === '1w' || tf === '1M';
+export const daily = (tf) => tf === '1d' || tf === '3d' || tf === '1w' || tf === '1M';
 
 /* Crosshair label on the time axis. */
 export function crossTime(t, tf, zone) {
@@ -48,8 +48,10 @@ export function tickLabel(t, type, tf, zone) {
     const p = parts(t, true);
     return type === 0 ? String(p.y) : type === 1 ? MON[p.mo] : String(p.d);
   }
+  /* the library says what each tick is: a date (year, month, day: types 0 to 2) or a time of day. A date tick sits at UTC
+     midnight, so it is read in the trader's zone, never guessed from the hour */
   const p = parts(t, zone === 'utc');
-  if (p.h || p.mi) return pad(p.h) + ':' + pad(p.mi);
+  if (type > 2) return pad(p.h) + ':' + pad(p.mi);
   if (p.d > 1) return String(p.d);
   return p.mo ? MON[p.mo] : String(p.y);
 }
@@ -58,13 +60,13 @@ export function footHtml() {
   const sc = (k, text, name) => '<button class="ch-fb" data-sc="' + k + '" aria-pressed="false" aria-label="' + name + '" title="' + name + '">' + text + '</button>';
   return '<div class="ch-ranges" role="group" aria-label="Date Range">' + RANGES.map(([k, , , word]) => '<button class="ch-fb" data-range="' + k + '" aria-label="Show ' + word + '" title="Show ' + word + '">' + k + '</button>').join('') + '</div>'
     + '<span class="ch-div"></span><button class="ch-fb ch-goto" data-act="goto" aria-haspopup="dialog" aria-label="Go To Date Range" title="Go To Date Range">' + CI.calendar + '</button>'
-    + '<span class="ch-sp"></span><button class="ch-fb ch-clock" data-act="tz" aria-haspopup="menu" title="Time Zone"></button><span class="ch-div"></span>'
+    + '<span class="ch-sp"></span><button class="ch-fb ch-clock" data-act="tz" aria-haspopup="menu" title="Time Zone"><span class="ch-ct"></span><span class="ch-cz"></span></button><span class="ch-div"></span>'
     + sc('pct', '%', 'Percent Scale') + sc('log', 'log', 'Log Scale') + sc('auto', 'auto', 'Auto Fit Price Scale');
 }
 
 export function clockText(ms, zone) {
   const p = parts(Math.floor(ms / 1000), zone === 'utc');
-  return pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s) + ' ' + zoneName(ms, zone);
+  return pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s);
 }
 
 /* The Go To form: two dates, filled with the dates on screen now. */

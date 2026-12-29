@@ -22,8 +22,9 @@ const kindWord = (a) => (a.kind === 'practice' ? 'Practice' : a.kind === 'funded
 /* the end of the account number: FS-5K-2353 reads #2353 */
 const shortId = (a) => '#' + String(acctNo(a)).replace(/^T(?=\d)/, '').split('-').pop();
 
-/* the account's analytics page on the dashboard, by its FundedSky number or else its SkyX id (T26915); off a FundedSky host
-   (the single-file preview) the Portfolio */
+/* only a FundedSky account (evaluation, funded, competition) has an analytics page: Practice has none. Off a FundedSky host
+   (the single-file preview) Stats goes to the Portfolio */
+const hasStats = (a) => !siteBase('app') || (a.kind !== 'practice' && !!(a.fsAccount && a.fsAccount.id));
 function statsHref(a) {
   const app = siteBase('app');
   return app ? app + '/accounts/' + encodeURIComponent(acctNo(a)) + '/analytics' : '#/portfolio';
@@ -73,7 +74,7 @@ export function mountRulesBar(el, ctx, opts) {
     const meters = phone ? found.slice().reverse() : found;
     const mine = final ? [] : pkeys(a);
     const gear = !phone && !final && hasRisk(ctx, a);
-    const next = [a.id, a.status, meters.join(), mine.join(), gear, !!a.rules, a.label].join('|');
+    const next = [a.id, a.status, meters.join(), mine.join(), gear, !!a.rules, a.label, hasStats(a)].join('|');
     if (next !== key) {
       key = next;
       const badge = '<span class="ac-rbb" title="' + esc(a.label + ' \u00b7 ' + acctNo(a)) + '"><b>' + kindWord(a) + (sizeText(a.startBalance) ? ' ' + sizeText(a.startBalance) : '') + '</b><span class="mu num">' + esc(shortId(a)) + '</span></span>';
@@ -82,10 +83,11 @@ export function mountRulesBar(el, ctx, opts) {
       const none = !a.rules && !mine.length ? '<span class="ac-rbn mu">No Rules</span>' : '';
       /* a phone shows the limits first: the account bar above already names the account */
       const body = final ? badge + item('balance', LABEL.balance) + finalHtml(a, false) : phone ? badge + rules + none + money : badge + money + rules + none;
-      el.innerHTML = '<div class="ac-rbs" role="group" aria-label="Account rules">' + body + (phone ? '<a class="ac-rbst" data-stats>Stats ' + ICON.chevr + '</a>' : '') + '</div>'
-        + (phone ? '' : '<div class="ac-rbx">' + (gear ? '<button type="button" class="ac-rmrs" data-risk title="Risk Settings">' + ICON.lock + '<span>Risk Settings</span></button>' : '') + '<a class="ac-rbst" data-stats title="Account Stats">Stats</a></div>');
+      el.innerHTML = '<div class="ac-rbs" role="group" aria-label="Account rules">' + body + (phone && hasStats(a) ? '<a class="ac-rbst" data-stats>Stats ' + ICON.chevr + '</a>' : '') + '</div>'
+        + (phone ? '' : '<div class="ac-rbx">' + (gear ? '<button type="button" class="ac-rmrs" data-risk title="Risk Settings">' + ICON.lock + '<span>Risk Settings</span></button>' : '') + (hasStats(a) ? '<a class="ac-rbst" data-stats title="Account Stats">Stats</a>' : '') + '</div>');
     }
-    el.querySelector('[data-stats]').setAttribute('href', statsHref(a));
+    const stats = el.querySelector('[data-stats]');
+    if (stats) stats.setAttribute('href', statsHref(a));
     const rows = ruleRows(a);
     for (const node of el.querySelectorAll('.ac-rbi')) {
       const k = node.dataset.r;

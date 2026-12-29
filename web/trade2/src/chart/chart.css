@@ -103,8 +103,12 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-fb:focus-visible{outline-offset:-2px}
 .ch-fb[aria-pressed=true],.ch-fb[aria-expanded=true]{color:var(--skytx);background:var(--skyt)}
 .ch-goto svg{width:18px;height:18px}
-@container (max-width:560px){.ch-clock{display:none}.ch-clock+.ch-div{display:none}}
-@container (max-width:400px){.ch-foot .ch-goto,.ch-ranges+.ch-div{display:none}.ch-fb{min-width:24px;padding:0 3px}}
+/* narrower charts: the clock keeps its zone (the Local / UTC menu) and drops the time, and the buttons tighten */
+.ch-clock{gap:4px}
+@container (max-width:560px){.ch-ct{display:none}.ch-foot .ch-fb{min-width:26px;padding:0 4px}.ch-foot .ch-div{margin:0 3px}}
+@container (max-width:400px){.ch-foot .ch-fb{min-width:22px;padding:0 2px;font-size:12px}.ch-foot .ch-ranges{gap:0}}
+@container (max-width:360px){.ch-foot .ch-goto,.ch-ranges+.ch-div{display:none}}
+@container (max-width:300px){.ch-foot .ch-clock,.ch-clock+.ch-div{display:none}}
 .t2[data-layout=phone] .ch-foot,.ch-land .ch-foot{display:none}
 .ch-goform .btn{margin-top:var(--sp-8)}
 .ch-goform .ch-f{grid-template-columns:48px 1fr}
