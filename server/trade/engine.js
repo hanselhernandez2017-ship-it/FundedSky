@@ -67,6 +67,9 @@
 //             at most that old, before each order and each price-loop pass. 'controls' is emitted after a change.
 //             close_only: only orders that make a position smaller (reduce-only, close, TP/SL) and cancels; a resting order that
 //               would add exposure is cancelled when it would fill (policy.marketGate).
+//             not offered (not on the trading engine's list, server/trade/offered.js; Dec 28 2026): the same as close_only, with
+//               offered.MSG ("This market is no longer offered. You can still close your position."). Prices, TP/SL, funding,
+//               liquidation and rule checks carry on: the market stays in our feed while it is priced.
 //             halted (or Halt All): cancels only. The market reads as halted in quote() (like a stale feed), so nothing is placed
 //               or filled, TP/SL do not trigger, and rule checks, liquidation and the day roll of every account holding it wait
 //               (nothing is decided or closed at a halted price). Funding for that market is skipped while it is halted.
@@ -107,6 +110,7 @@
 const EventEmitter = require('events');
 const INS = require('./instruments');
 const POL = require('./policy');
+const OFF = require('./offered');
 const R = require('../rules');
 const { bad, clean } = require('../util');
 const PROP = (a) => !!a && a.kind !== 'practice';
@@ -238,6 +242,9 @@ function create(o) {
   const labelOf = (id) => { const i = inst(id); return (i && i.label) || id; };
   // a market held in P that the board halted (or null)
   const haltedIn = (P) => { const p = P.find((x) => statusNow(x.market) === 'halted'); return p ? p.market : null; };
+  // a market SkyX no longer offers (not on the trading engine's list, server/trade/offered.js): nothing that adds exposure; closing,
+  // reducing and cancelling still work, and its prices, triggers, liquidation and rule checks carry on (it stays in our feed)
+  const offeredGate = (id, posSz, dirn, sz) => { if (!OFF.exact(id) && POL.grows(posSz, dirn, sz)) bad(OFF.MSG, 409); };
   // highest leverage for this account on a market: the market's own, and for prop accounts the rules' class cap (0: not tradable)
   // a thin market (see the header): why ('list' | 'dex' | 'volume') or null. 24h volume counts only once the feed has one.
   const thinOf = (ins) => {
@@ -638,7 +645,7 @@ function create(o) {
     const c = await config(); const o = parse(input); const { ins } = o;
     // an order already made with this cid is returned as it is, before any price checks
     const dup = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [acctId, o.cid]); if (dup) return { order: orderOut(dup), dup: true };
-    await controls(); halted(ins);
+    await controls(); await OFF.ensure(); halted(ins);
     const t0 = clock.now(); const crossing = (b) => !!b && o.type === 'limit' && (o.side === 'buy' ? o.px >= b.asks[0][0] : o.px <= b.bids[0][0]);
     let book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
     if (o.type === 'market' && !book) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
@@ -663,7 +670,7 @@ function create(o) {
       // the trader's own lock (personal risk controls): nothing that adds or flips exposure
       if (!o.reduceOnly && POL.grows(psz, dirn, sz)) await PSN.gate(t, a);
       // the market's status (close-only: nothing that adds exposure), then a prop account whose rule checks are waiting
-      POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn });
+      POL.marketGate(statusNow(o.market), { posSz: psz, sz, dirn }); offeredGate(o.market, psz, dirn, sz);
       if (PROP(a) && POL.grows(psz, dirn, sz)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
       POL.forAccount(a).preOrder(a, o, { ins, quote: q, posSz: psz, sz, dirn, reduceOnly: o.reduceOnly, markets: mk, thinOi: thinOiOf(ins) });
       // the walk this order fills with (market, or a limit crossing the book), after the depth this trader took in the last
@@ -1020,7 +1027,7 @@ function create(o) {
     const b = { price: pick('px', 'price'), size: pick('sz', 'size'), trigger: pick('trigger', 'triggerPrice', 'trig') }; const has = (k) => b[k] !== undefined;
     const r0 = await db.one('SELECT market FROM trade_orders WHERE id=$1 AND acct_id=$2', [orderId, acctId]); if (!r0) bad('That order was not found.', 404);
     const ins = inst(r0.market); if (!ins) bad('That market is not available.');
-    const c = await config(); await controls(); const mk = await marketsCfg(); const book = await feed.bookFor(r0.market, c.bookMaxAge);
+    const c = await config(); await controls(); await OFF.ensure(); const mk = await marketsCfg(); const book = await feed.bookFor(r0.market, c.bookMaxAge);
     await rollFirst(acctId);
     return locked(acctId, async (t, a, P, O) => {
       const r = await t.one('SELECT * FROM trade_orders WHERE id=$1 AND acct_id=$2', [orderId, a.id]); if (!r) bad('That order was not found.', 404);
@@ -1063,7 +1070,7 @@ function create(o) {
         if (dirn > 0 ? px >= ask : px <= bid) bad(`A ${dirn > 0 ? 'buy' : 'sell'} limit at ${px} would fill at once (the best ${dirn > 0 ? 'ask' : 'bid'} is ${dirn > 0 ? ask : bid}). Choose a ${dirn > 0 ? 'lower' : 'higher'} price, or place a new order to trade now.`);
       }
       if (rest > 0) {
-        POL.marketGate(statusNow(r.market), { posSz: psz, sz: rest, dirn });
+        POL.marketGate(statusNow(r.market), { posSz: psz, sz: rest, dirn }); offeredGate(r.market, psz, dirn, rest);
         if (!r.reduce_only && POL.grows(psz, dirn, rest)) await PSN.gate(t, a);
         if (PROP(a) && POL.grows(psz, dirn, rest)) { const w = waitingOn(P); if (w) bad(`Rule checks on this account are waiting while ${labelOf(w)} ${statusNow(w) === 'halted' ? 'is halted' : 'has no live price'}, so you can only close or reduce positions until it is back.`, 409); }
         POL.forAccount(a).preOrder(a, { market: r.market, ins }, { ins, quote: q, posSz: psz, sz: rest, dirn, reduceOnly: r.reduce_only, markets: mk, thinOi: thinOiOf(ins) });
@@ -1218,6 +1225,8 @@ function create(o) {
         else if (POL.grows(pos ? +pos.sz : 0, r.side === 'buy' ? 1 : -1, sz)) {
           // adds exposure: cancelled in a close-only market; on a prop account whose checks are waiting it waits (stays open)
           if (statusNow(r.market) === 'close_only') { await t.q("UPDATE trade_orders SET status='cancelled', reason='The market is in close-only mode', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
+          // a market SkyX no longer offers (server/trade/offered.js): cancelled like a close-only market
+          if (!OFF.exact(r.market)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='This market is no longer offered', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }
           if (PROP(a) && waitingOn(P)) return null;
           // the trader's own lock (personal risk controls): cancelled, like a close-only market
           if (await PSN.blocks(t, a)) { await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled: new trades are locked by your risk settings', updated_at=now() WHERE id=$1", [r.id]); await t.q("UPDATE trade_orders SET status='cancelled', reason='Its entry order was cancelled', updated_at=now() WHERE parent_id=$1 AND status='waiting'", [r.id]); return null; }

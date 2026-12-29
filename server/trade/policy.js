@@ -7,7 +7,9 @@
 //   - open-interest cap: one account's position in a market is at most a share of that market's Hyperliquid open interest.
 //     The plan's oiPct is a PERCENT (1 = 1%); a per-market override in kv trade.markets ({ "<MARKET-ID>": { oiPct: 0.01 } }, also
 //     read as oi or oiFrac) is a FRACTION (0.01 = 1%) and wins over the plan. On a thin market (engine.js thinOf) the plan's share
-//     is cut to kv trade.cfg thinOiPct (0.25%) unless such an override is set. Missing open interest refuses new exposure.
+//     is cut to kv trade.cfg thinOiPct (0.25%) unless such an override is set. Missing open interest refuses new exposure, unless
+//     the caller passes capUsd (the trading engine proxy, for an engine pair with no open-interest figure anywhere: fixedOiUsd,
+//     kv trade.markets["<MARKET-ID>"].oiUsd or $10,000): then the position's value is capped at that many dollars.
 //   Orders that only make a position smaller are never refused here (rules changes must not trap a trader in a position).
 // The daily loss, max loss and target checks run in engine.js (rules.perpsCheck) after every fill, on prices, after funding and
 // after staff changes.
@@ -77,8 +79,14 @@ function prop(acct) {
       if (!grows(ps, c.dirn, c.sz)) return;
       if (!ok) bad('This account has no trading rules yet. Contact support.', 403);
       if (!(R.levCap(S, ins) > 0)) bad(`${label} cannot be traded on this account.`, 403);
-      const frac = oiFrac(S, o.market, c.markets, c.thinOi);
       const q = c.quote || {}; const oi = +q.oi;
+      // no open interest anywhere (an engine market we do not price, whose engine ticker has none): a fixed cap in USD (fixedOiUsd)
+      if (!(oi > 0) && c.capUsd > 0) {
+        const px = +q.mark || +q.mid || 0; if (!(px > 0)) bad(`Open interest for ${label} is not available right now. Try again in a moment.`, 409);
+        if (Math.abs(after) * px > c.capUsd + 1e-6) bad(`A position in ${label} can be at most ${fmtUsd(c.capUsd)} of value on this account (the limit for this market).`);
+        return;
+      }
+      const frac = oiFrac(S, o.market, c.markets, c.thinOi);
       if (!frac) bad('This account has no open-interest limit set. Contact support.', 403);
       if (!(oi > 0)) bad(`Open interest for ${label} is not available right now. Try again in a moment.`, 409);
       const cap = frac * oi;
@@ -90,10 +98,27 @@ function prop(acct) {
   });
 }
 
+// The fixed position cap in USD for a market with no open-interest figure (an engine pair we do not price, Dec 28 2026): kv
+// trade.markets["<MARKET-ID>"].oiUsd when set (a number of dollars above 0), else FIXED_OI_USD. Never "no cap".
+const FIXED_OI_USD = 10000;
+function fixedOiUsd(marketId, markets) {
+  const m = markets && typeof markets === 'object' ? markets[marketId] : null; const v = m && typeof m === 'object' ? Number(m.oiUsd) : NaN;
+  return Number.isFinite(v) && v > 0 ? v : FIXED_OI_USD;
+}
+
+// Where an engine market's open-interest cap comes from (server/pte/tradeapi.js oiOf), in this order: 'feed' (our Hyperliquid feed's
+// quote fq has open interest), 'engine' (the engine's quote eq has it), else 'fixed' (fixedOiUsd). -> { src, quote, capUsd } for
+// preOrder: quote carries the open interest used (oi null for fixed, with the engine's prices kept), capUsd only for fixed.
+function oiSource(marketId, fq, eq, markets) {
+  if (fq && +fq.oi > 0) return { src: 'feed', quote: fq, capUsd: null };
+  if (eq && +eq.oi > 0) return { src: 'engine', quote: eq, capUsd: null };
+  return { src: 'fixed', quote: Object.assign({}, eq || {}, { oi: null }), capUsd: fixedOiUsd(marketId, markets) };
+}
+
 function forAccount(acct) {
   if (!acct || acct.kind === 'practice') return PRACTICE;
   if (PROP_KINDS.includes(acct.kind)) return prop(acct);
   return Object.assign({}, PRACTICE, { kind: acct.kind, resettable: false, preOrder() { bad('This account type cannot trade.', 403); } });
 }
 
-module.exports = { forAccount, oiFrac, grows, marketGate, MSG, PRACTICE, PROP_KINDS };
+module.exports = { forAccount, oiFrac, oiSource, fixedOiUsd, FIXED_OI_USD, grows, marketGate, MSG, PRACTICE, PROP_KINDS };

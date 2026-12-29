@@ -334,6 +334,20 @@ export function createMarketData(stream) {
       stream.close();
     },
     market: (id) => markets.get(id) || null,
+    /* optional (not in METHODS): one market the list leaves out, for a position or order an account still has in it (a market
+       SkyX no longer offers, Dec 28 2026: the server still prices it until everyone is flat). Read from /api/trade/ticker and kept
+       with the others for prices and closing, but never in the list order (lists, search, pickers). null when the server has
+       no such market. */
+    async getMarket(id) {
+      await ensureList();
+      if (markets.has(id)) return { ...markets.get(id) };
+      const g = gen;
+      const r = await get('/api/trade/ticker' + query({ m: id, acct: src })).catch(() => null);
+      if (g !== gen || !r || !r.market || r.market.id !== id) return null;
+      if (!markets.has(id)) markets.set(id, { ...toMarket(r.market), listed: false });
+      takeQuote(id, r.q);
+      return { ...markets.get(id) };
+    },
     async getMarkets() {
       await loadList(!markets.size);
       return order.map((id) => ({ ...markets.get(id) }));

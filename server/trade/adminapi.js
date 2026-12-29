@@ -8,7 +8,8 @@
 // kv row it changes, and writes its audit row in that same transaction. A change that changes nothing writes nothing.
 //
 // Settings the engine, the trade API and the bridge read (this file only writes them):
-//   kv trade.markets  { "<MARKET-ID>": { oiPct?: 0.01, status?: 'close_only' | 'halted', reason?, by?, at? } }  (by/at: the last change)
+//   kv trade.markets  { "<MARKET-ID>": { oiPct?: 0.01, oiUsd?: 10000, status?: 'close_only' | 'halted', reason?, by?, at? } }  (by/at: the last change)
+//                     oiUsd: a fixed position cap in dollars for an engine pair with no open-interest figure (policy.fixedOiUsd)
 //                     oiPct is a FRACTION of the market's Hyperliquid open interest (0.01 = 1%); no oiPct = the plan's own oiPct
 //                     (a percent, converted by policy.js). No status (or 'open') = open. An entry left with neither is removed.
 //   kv trade.halt     { all: true, reason, by, at }  while Halt All is on;  { all: false, by, at, reason, haltedAt } after Resume.
@@ -24,7 +25,7 @@
 // perpsAct): Close needs the same second person (Team › Approval Rules, kind 'close' on the FundedSky account, so either board can
 // complete it); the trader is told a neutral reason, and the staff reason stays in the audit log. Until the engine runs here
 // (feed off) the board shows them as Coming Soon.
-// Audit actions: trade.market.status, trade.market.oi, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
+// Audit actions: trade.market.status, trade.market.oi, trade.market.oi_usd, trade.halt.all, trade.halt.resume, trade.staff.pause|unpause|close,
 // trade.v2.mode (the Trade 2 switch, kv trade.v2, admins only; read by server/trade/version.js), trade.fees (below),
 // trade.personal.release (a trader's personal lock ended for a platform error; written by server/trade/personal.js).
 //
@@ -135,18 +136,23 @@ function mount(app, deps = {}) {
   R.get('/control', h(async (req) => {
     needRead(req.user);
     const ctrl = await readControls(db()); const F = FEED(); const now = Date.now(); const RU = require('../rules');
-    const live = F ? F.list() : []; const list = live.length ? live : staticMarkets(); const known = new Set(list.map((i) => i.id));
+    const live = F ? F.list() : []; const list = live.length ? live.slice() : staticMarkets(); const known = new Set(list.map((i) => i.id));
+    // the markets SkyX offers (the trading engine's list, server/trade/offered.js): each row says whether it is offered; the engine's
+    // pairs our feed does not price are added (engineOnly: engine accounts trade them, with a fixed USD open-interest cap)
+    const OFF = require('./offered'); await OFF.ensure().catch(() => {});
+    for (const id of OFF.ids()) if (!known.has(id) && INS.ID_RE.test(id)) { const p = id.split('-'); const sym = p.length > 2 ? p[1] : p[0]; const dex = p.length > 2 ? p[0].toLowerCase() : ''; list.push({ id, sym, dex, label: sym + '-USD', name: require('../pte/classes').nameOf(id) || sym, cat: INS.catOf(dex, sym) || 'crypto', engineOnly: true }); known.add(id); }
     // a market with a saved setting that is no longer listed (delisted, or off a category list) stays visible so it can be cleared
     for (const id of Object.keys(ctrl.markets)) if (!known.has(id) && INS.ID_RE.test(id)) { const p = id.split('-'); list.push({ id, sym: p.length > 2 ? p[1] : p[0], label: (p.length > 2 ? p[1] : p[0]) + '-USD', name: '', cat: '', gone: true }); }
     const staleMs = F && F.guard ? F.guard.staleMs : null;
     const markets = list.map((ins) => {
-      const m = obj(ctrl.markets[ins.id]); const q = F && !ins.gone ? F.quote(ins.id) : null; const lc = RU.levClass(ins);
+      const m = obj(ctrl.markets[ins.id]); const q = F && !ins.gone && !ins.engineOnly ? F.quote(ins.id) : null; const lc = RU.levClass(ins);
       const midAt = q && q.midAt ? q.midAt : null;
       return { id: ins.id, label: ins.label, name: ins.name, cat: ins.cat, gone: !!ins.gone, levClass: lc, levCap: RU.levCap(null, ins),
         status: STATUSES.includes(m.status) ? m.status : 'open', effective: statusOf(ctrl, ins.id), reason: m.reason || '', by: m.by || null, at: m.at || null,
-        oiPct: Number.isFinite(+m.oiPct) && +m.oiPct > 0 ? +m.oiPct : null,
+        oiPct: Number.isFinite(+m.oiPct) && +m.oiPct > 0 ? +m.oiPct : null, offered: OFF.exact(ins.id), engineOnly: !!ins.engineOnly,
+        oiUsd: Number.isFinite(+m.oiUsd) && +m.oiUsd > 0 ? +m.oiUsd : null, oiUsdDefault: require('./policy').FIXED_OI_USD,
         mark: q ? q.mark : null, oi: q ? q.oi : null, midAt, ageMs: midAt ? now - midAt : null,
-        stale: !!F && !ins.gone && (!q || q.halted || (staleMs != null && midAt != null && now - midAt > staleMs)), feedHalt: q && q.halted ? q.haltWhy || 'halted' : '' };
+        stale: !!F && !ins.gone && !ins.engineOnly && (!q || q.halted || (staleMs != null && midAt != null && now - midAt > staleMs)), feedHalt: q && q.halted ? q.haltWhy || 'halted' : '' };
     });
     // ctxAgeMs: how old the market list and its funding, oracle and open interest are; ctxAlertMs: when that raises a risk alert;
     // limited: Hyperliquid request types we are backing off from after an HTTP 429 (hl.js Backoff)
@@ -159,7 +165,7 @@ function mount(app, deps = {}) {
     for (const x of markets) x.byName = x.by ? names.get(x.by) || '' : '';
     const recent = await db().all(`SELECT a.id, a.action, a.target, a.meta, a.created_at, u.first, u.last FROM audit a LEFT JOIN users u ON u.id=a.actor_id
       WHERE a.action LIKE 'trade.market.%' OR a.action LIKE 'trade.halt.%' OR a.action LIKE 'trade.staff.%' ORDER BY a.id DESC LIMIT 30`);
-    return { halt: Object.assign({}, ctrl.halt, { byName: ctrl.halt.by ? names.get(ctrl.halt.by) || '' : '' }), markets, feed, recent: recent.map((r) => ({ id: r.id, action: r.action, target: r.target, meta: r.meta, at: r.created_at, by: `${r.first || ''} ${r.last || ''}`.trim() })),
+    return { halt: Object.assign({}, ctrl.halt, { byName: ctrl.halt.by ? names.get(ctrl.halt.by) || '' : '' }), markets, feed, offered: OFF.status(), recent: recent.map((r) => ({ id: r.id, action: r.action, target: r.target, meta: r.meta, at: r.created_at, by: `${r.first || ''} ${r.last || ''}`.trim() })),
       can: { write: can(req.user, ...WRITERS) }, engine: engineActs(), now };
   }));
 
@@ -204,9 +210,11 @@ function mount(app, deps = {}) {
   const knownMarket = async (id) => {
     if (!INS.ID_RE.test(id)) bad('That market was not found.', 404);
     const F = FEED(); const live = F ? F.list() : []; if ((live.length ? live : staticMarkets()).some((i) => i.id === id)) return;
+    // an engine pair our feed does not price (server/trade/offered.js) can be set too
+    const OFF = require('./offered'); await OFF.ensure().catch(() => {}); if (OFF.ids().has(id)) return;
     const ctrl = await readControls(db()); if (!ctrl.markets[id]) bad('That market was not found.', 404);
   };
-  const tidy = (M, id) => { const e = obj(M[id]); if ((!e.status || e.status === 'open') && !(e.oiPct > 0)) delete M[id]; };
+  const tidy = (M, id) => { const e = obj(M[id]); if ((!e.status || e.status === 'open') && !(e.oiPct > 0) && !(e.oiUsd > 0)) delete M[id]; };
 
   // Open / Close Only / Halted for one market
   R.post('/markets/:id/status', h(async (req) => {
@@ -235,6 +243,25 @@ function mount(app, deps = {}) {
       e.by = req.user.id; e.at = new Date().toISOString(); M[id] = e; tidy(M, id); await saveKv(t, KEY_MARKETS, M);
       await auditIn(t, req.user.id, 'trade.market.oi', id, { market: id, from, to: frac, reason });
       return { changed: true, oiPct: frac, from };
+    });
+    if (out.changed) await notify();
+    return Object.assign({ ok: true, market: id }, out);
+  }));
+
+  // Fixed open-interest cap in USD for one market (oiUsd, whole dollars): used by the trading engine proxy only when neither our feed
+  // nor the engine has an open-interest figure for it (server/pte/tradeapi.js oiOf); empty = the default (policy.FIXED_OI_USD)
+  R.post('/markets/:id/oi-usd', h(async (req) => {
+    needWrite(req.user); const b = obj(req.body); confirmed(b); const id = clean(req.params.id, 50).toUpperCase(); await knownMarket(id);
+    const raw = b.usd; const usd = raw === '' || raw == null ? null : typeof raw === 'number' || (typeof raw === 'string' && /^\s*\d+(\.\d+)?\s*$/.test(raw)) ? Math.round(+raw) : NaN;
+    if (usd !== null && !(usd >= 100 && usd <= 10000000)) bad('Enter a cap from $100 to $10,000,000, or leave it empty for the default.');
+    const reason = reasonOf(b);
+    const out = await db().tx(async (t) => {
+      const M = await lockKv(t, KEY_MARKETS); const e = Object.assign({}, obj(M[id])); const from = +e.oiUsd > 0 ? +e.oiUsd : null;
+      if (from === usd) return { changed: false, oiUsd: usd };
+      if (usd == null) delete e.oiUsd; else e.oiUsd = usd;
+      e.by = req.user.id; e.at = new Date().toISOString(); M[id] = e; tidy(M, id); await saveKv(t, KEY_MARKETS, M);
+      await auditIn(t, req.user.id, 'trade.market.oi_usd', id, { market: id, from, to: usd, reason });
+      return { changed: true, oiUsd: usd, from };
     });
     if (out.changed) await notify();
     return Object.assign({ ok: true, market: id }, out);

@@ -163,7 +163,7 @@ test('market list with no ticker stream: REST refills go at background priority 
   } };
   // a stream that never sends a ticker frame
   const stream = Object.assign(new EventEmitter(), { market: () => () => {}, start() {}, stop() {} });
-  const M = PM.create({ client, stream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false }), config: async () => ({}), ours: null, log: () => {}, fillWaitMs: 300, checkMs: 60000 });
+  const M = PM.create({ client, stream, offered: null, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false }), config: async () => ({}), ours: null, log: () => {}, fillWaitMs: 300, checkMs: 60000 });
   const t0 = Date.now(); const out = await M.markets(); const ms = Date.now() - t0;
   assert.ok(out.markets.length >= 1, 'markets ' + out.markets.length);
   assert.ok(ms < 1500, 'list waited ' + ms + ' ms');

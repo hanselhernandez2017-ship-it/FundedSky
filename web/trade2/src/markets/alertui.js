@@ -113,7 +113,7 @@ export function mountAlerts(el, ctx, opts) {
     const mk = ctx.market(a.market);
     const acc = isPnl(a.kind) && a.accountId && a.accountId !== ctx.store.get().accountId ? ctx.account(a.accountId) : null;
     const when = (a.firedAt ? 'Triggered ' + dateTimeUtc(a.firedAt) : 'Created ' + dateTimeUtc(a.createdAt || ctx.now())) + ' UTC';
-    return '<li>' + coinIcon(a.market, 24) + '<span class="mk-alt"><b>' + esc(pairName(a.market)) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '')) + '</small></span>'
+    return '<li>' + coinIcon(a.market, 24) + '<span class="mk-alt"><b>' + esc(pairName(a.market)) + '</b> <span>' + esc(alertWhat(a, mk)) + '</span><small class="mu">' + esc(when + (acc ? ' \u00b7 ' + acc.label : '') + (!a.firedAt && isPnl(a.kind) && hasPosition(a) === false ? ' \u00b7 No Open Position' : '') + (ctx.listed && !ctx.listed(a.market) ? ' \u00b7 No Longer Offered' : '')) + '</small></span>'
       + '<button type="button" class="mk-aldel" data-del="' + esc(a.id) + '" aria-label="Delete alert, ' + esc(pairName(a.market) + ' ' + alertWhat(a, mk)) + '" title="Delete Alert">' + ICON.close + '</button></li>';
   }
 

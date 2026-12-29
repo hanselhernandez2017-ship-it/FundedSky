@@ -75,6 +75,8 @@ export function createLiveEngine(opts = {}) {
       return data.subscribe(channel, params || {}, cb);
     },
     getMarkets: data.getMarkets,
+    /* optional (not in METHODS): a market the list leaves out that an account still holds (boot.js ctx.market) */
+    getMarket: data.getMarket,
     getTickers: data.getTickers,
     getTicker: data.getTicker,
     getCandles: data.getCandles,

@@ -10,7 +10,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) return; await sleep(20); } throw new Error('timed out: ' + what); };
 
 (async () => {
-  const F = await fake.start({ port: 0, delayMs: 0 });
+  const F = await fake.start({ port: 0, delayMs: 0, bases: ['BTC', 'ETH', 'SOL'] });
   delete process.env.PTE_BASE;
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
   // every subscription the module takes, counted by channel
@@ -20,7 +20,7 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
     s.market = (m) => { open[m.channel] = (open[m.channel] || 0) + 1; const off = real(m); return () => { open[m.channel]--; off(); }; };
     return s;
   };
-  const M = market.create({ createStream: counting, controls: async () => {}, statusOf: () => board, marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, lingerMs: 50, checkMs: 50, staleMs: 4000, bookMs: 1500, log: () => {} });
+  const M = market.create({ createStream: counting, offered: null, controls: async () => {}, statusOf: () => board, marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, lingerMs: 50, checkMs: 50, staleMs: 4000, bookMs: 1500, log: () => {} });
   try {
     const L = await M.markets();
     assert.deepStrictEqual(L.markets.map((r) => r.id).sort(), ['BTC-PERP', 'ETH-PERP', 'SOL-PERP']);
@@ -79,7 +79,7 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
     add({ instrumentId: 'ETHUSDC-PERP', base: 'ETH', quote: 'USDC' });
     add({ instrumentId: 'ESZ6', base: 'ES', quote: 'USD', kind: 'FUTURE' });
     add({ instrumentId: 'OLDUSDT-PERP', base: 'OLD', listStatus: 'DELISTED' });
-    const D = market.create({ createStream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({}), ours: null, log: (x) => logs.push(x), failMs: 3000 });
+    const D = market.create({ createStream, offered: null, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({}), ours: null, log: (x) => logs.push(x), failMs: 3000 });
     const logs = [];
     try {
       const inv = await D.inventory();
@@ -119,7 +119,7 @@ const until = async (fn, what) => { for (let i = 0; i < 200; i++) { if (fn()) re
 
     // not connected: a clear refusal and no stream
     client.setCredentials(async () => null);
-    const N = market.create({ log: () => {} });
+    const N = market.create({ log: () => {} , offered: null });
     await assert.rejects(N.ready(), (e) => e.code === 'NOT_CONFIGURED');
     console.log('pte_market: all passed');
   } finally { M.stop(); F.stop(); }

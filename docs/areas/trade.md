@@ -83,8 +83,15 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   built Trade 2, and all unless `trade.v2` is all. Streams never swap markets: an unlisted market is hello `{market: null, unavailable}`
   on both feeds (mids and account events keep flowing); Trade 2 served for an engine account is marked `data-fs-engine` so its
   start-up error offers Open Dashboard instead of the old platform; both pages drop q/book/trades/candle not for the market they asked for. Tests `tools/qa/trade_version_engine.test.js`.
-- **Engine market ids** (owner, Dec 28 2026; `server/pte/instruments.js` explain / canon / aliases): an engine instrument whose base is
-  on our stock, index or commodity list (`trade/instruments.js XYZ`) is our feed's `XYZ-<SYM>-PERP` (engine `AAPL-PERP` -> `XYZ-AAPL-PERP`),
+- **Markets offered = the engine's list** (owner, Dec 28 2026; `server/trade/offered.js`): every account's list is the engine's pairs
+  (131; engine read, else the last saved list in kv `trade.offered`, else the table in `server/pte/classes.js`; a list under half the size
+  is taken only after 10 minutes of the same answer). Our-engine accounts see only those we also price. A market not offered is in no list;
+  it refuses new exposure ("This market is no longer offered. You can still close your position.", code close_only), reads close_only on
+  ticker/stream, and stays priced, rule-checked and closable while held (Trade 2 `boot.js heldMarket` reads its row on demand). Engine pairs
+  we do not price get a fixed USD position cap (`policy.oiSource`/`fixedOiUsd`, kv `trade.markets[id].oiUsd`, default $10,000; Back Office
+  › Markets › OI Cap). Tests `tools/qa/pte_pairs.test.js`.
+- **Engine market ids** (owner, Dec 28 2026; `server/pte/instruments.js` explain / canon / aliases): every engine instrument is
+  `<BASE>USDT-PERP`; its class comes from the reviewed table `server/pte/classes.js` (not the quote): a stock, index or commodity base is our feed's `XYZ-<SYM>-PERP` (engine `AAPLUSDT-PERP` -> `XYZ-AAPL-PERP`, `WTIOIL` -> `XYZ-CL-PERP`, `SKHY` -> `XYZ-SKHX-PERP`, `SPX` = SPX6900 coin), an unknown base is crypto and logged,
   so the Stocks / Indices / Metals / Energy tab, leverage class (equity, metals_energy), maximum leverage and fee class follow; crypto
   is unchanged and an explicit override still wins. An engine account still pays its one account fee rate on stocks (DECISIONS). Old
   ids (`AAPL-PERP`, used for engine accounts before) still resolve: `market.js has/instrument` and every trade route, the stream, the

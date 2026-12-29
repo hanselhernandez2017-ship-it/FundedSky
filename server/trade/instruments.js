@@ -16,9 +16,11 @@ const CAT_NAME = { trending: 'Trending', crypto: 'Crypto', stocks: 'Stocks', com
 
 // xyz symbols by category (edit here; a symbol on no list stays hidden)
 const XYZ = {
-  stocks: ['NVDA', 'TSLA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'AMD', 'NFLX', 'COIN', 'PLTR', 'HOOD', 'INTC', 'MSTR', 'ORCL', 'BABA', 'CRCL', 'MU', 'SNDK', 'TSM', 'LLY', 'AVGO', 'UBER', 'SHOP', 'RIVN', 'IBM', 'JPM', 'WMT', 'COST', 'DIS', 'SKHX', 'SMSN', 'XOM'],
+  stocks: ['NVDA', 'TSLA', 'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'META', 'AMD', 'NFLX', 'COIN', 'PLTR', 'HOOD', 'INTC', 'MSTR', 'ORCL', 'BABA', 'CRCL', 'MU', 'SNDK', 'TSM', 'LLY', 'AVGO', 'UBER', 'SHOP', 'RIVN', 'IBM', 'JPM', 'WMT', 'COST', 'DIS', 'SKHX', 'SMSN', 'XOM',
+    // on the trading engine only (server/pte/classes.js), ETFs included: the catalog has no ETF category
+    'BB', 'BE', 'BMNR', 'CBRS', 'CRWD', 'CRWV', 'CXMT', 'DELL', 'DRAM', 'EWY', 'EWZ', 'GLW', 'IREN', 'LITE', 'MRNA', 'MRVL', 'NBIS', 'NET', 'PANW', 'RKLB', 'SOFTBANK', 'SOXL', 'SPCX', 'UNITREE', 'ZHIPU'],
   commodities: ['GOLD', 'SILVER', 'CL', 'BRENTOIL', 'NATGAS', 'COPPER', 'PLATINUM', 'PALLADIUM', 'URANIUM', 'ALUMINIUM'],
-  indices: ['XYZ100', 'SPX', 'US500', 'US30', 'JP225', 'KR200', 'DXY', 'VIX', 'EU50', 'UK100', 'DE40', 'HK50']
+  indices: ['XYZ100', 'SP500', 'SPX', 'US500', 'US30', 'JP225', 'KR200', 'DXY', 'VIX', 'EU50', 'UK100', 'DE40', 'HK50']
 };
 const XYZ_CAT = {}; for (const [c, L] of Object.entries(XYZ)) for (const s of L) XYZ_CAT[s] = c;
 
@@ -56,6 +58,7 @@ const hoursOf = () => '24/7';
 
 // Builds instruments from the parsed metas of each dex: [{ dex, assets: parseMeta(...) }]. levCap is our own leverage ceiling.
 const warned = new Set();
+const tableName = (id) => require('../pte/classes').nameOf(id);
 function build(metas, levCap = 20) {
   const out = [];
   for (const { dex, assets } of metas) for (const a of assets || []) {
@@ -64,7 +67,8 @@ function build(metas, levCap = 20) {
     if (!cat) { const k = dex ? a.coin : 'main:' + a.coin; if (!warned.has(k)) { warned.add(k); console.log('[trade] market not on a category list, hidden: ' + k); } continue; }
     const sym = symOf(a.coin); const id = idOf(dex, a.coin); if (!ID_RE.test(id)) continue;
     // a main-dex coin named like a stock, index or commodity (SPX, the SPX6900 coin) keeps its symbol, never that market's name
-    const S = sym.toUpperCase(); const name = !dex && XYZ_CAT[S] ? sym : NAMES[S] || sym;
+    // the engine's market table names its 131 markets (server/pte/classes.js: SPX-PERP is SPX6900); others as before
+    const S = sym.toUpperCase(); const name = tableName(id) || (!dex && XYZ_CAT[S] ? sym : NAMES[S] || sym);
     out.push({ id, coin: a.coin, dex: dex || '', sym, label: sym + '-USD', name, cat, szDec: a.szDec, hlMaxLev: a.maxLev, maxLev: Math.max(1, Math.min(a.maxLev || 1, levCap)), onlyIsolated: !!a.onlyIsolated });
   }
   return out;
