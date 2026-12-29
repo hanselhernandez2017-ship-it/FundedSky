@@ -104,8 +104,8 @@ test('feed: bad ticks never reach prices; a market with no good price is halted,
   // stale: no good price for 20 s halts the market; a good tick resumes it
   F.checkStale(Date.now() + 25000); assert.equal(F.quote('BTC-PERP').halted, true); assert.equal(F.quote('BTC-PERP').haltWhy, 'stale'); assert.ok(ev.includes('halt:BTC-PERP'));
   T.push({ channel: 'allMids', data: { mids: { BTC: '92505' } } }); assert.equal(F.quote('BTC-PERP').halted, false); assert.ok(ev.includes('resume:BTC-PERP'));
-  // demand subscriptions are counted: two watchers, one subscribe; the last unwatch lingers before unsubscribing
-  T.sent.length = 0; F.watch('ETH-PERP', 'book'); F.watch('ETH-PERP', 'book'); assert.equal(T.sent.length, 1); F.unwatch('ETH-PERP', 'book'); F.unwatch('ETH-PERP', 'book'); assert.equal(T.sent.length, 1, 'linger');
+  // demand subscriptions are counted: two watchers, one subscribe per book speed (20 levels and fast); the last unwatch lingers before unsubscribing
+  T.sent.length = 0; F.watch('ETH-PERP', 'book'); F.watch('ETH-PERP', 'book'); assert.equal(T.sent.length, 2); F.unwatch('ETH-PERP', 'book'); F.unwatch('ETH-PERP', 'book'); assert.equal(T.sent.length, 2, 'linger');
   F.stop();
 });
 test('feed: the synthetic replay transport runs end to end (markets, ticks, books, candles)', async () => {

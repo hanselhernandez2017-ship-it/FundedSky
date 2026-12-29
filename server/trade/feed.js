@@ -15,18 +15,23 @@
 //   live        websocket allMids (main and xyz) always; l2Book, trades, activeAssetCtx and candle only while someone needs them
 //               (a browser watching, an open order or position: watch()/unwatch(), with a 30 s linger before unsubscribing).
 //               While the socket is down, allMids is polled over REST every 2 s (restMids); the socket reconnects with backoff.
-//   books       every l2Book message over the socket replaces the market's book and emits book(id) at once (the stream sends it
-//               within 100 ms). A market a browser is viewing (watch(id, 'book', null, true)) also gets bbo (best bid and offer,
+//   books       Hyperliquid's l2Book has two speeds: the default sends 20 levels every 5 s; fast:true sends 5 levels every 0.5 s
+//               (frames marked fast:true). Without fast, books arrived about once every 5 to 12 s (production log, Dec 29 2026).
+//               Every watched book holds both (TRADE_BOOK_FAST=0 turns fast off; dropped for good if Hyperliquid refuses it): a fast
+//               frame sets the top 5 levels, and the levels beyond come from the newest 20-level book (socket or REST, at most
+//               TRADE_BOOK_DEEP_MAX_MS 30 s old). Every frame emits book(id) at once (the stream sends it within 100 ms). A market a browser is viewing (watch(id, 'book', null, true)) also gets bbo (best bid and offer,
 //               every block it changes) for its quote, and a REST l2Book read at most every TRADE_BOOK_POLL_MS (1 s) while it has
 //               had no book for 1 s (socket down, or the subscription gone quiet), within the budget's 'poll' tier (35%), at
 //               most 3 markets a pass, most viewers first. A book subscription with no message for 15 s while the socket talks
-//               is sent again (at most once a minute). The socket always wins: a socket book is compared by Hyperliquid's time
-//               only with the last socket book (older: dropped; same time and same top: a duplicate), never with a REST answer,
+//               is sent again (at most once a minute; the 20-level one after 30 s, it only sends every 5 s). The socket always wins: a socket book is compared by Hyperliquid's time
+//               only with the last socket book of the same speed (older: dropped; same time and same top: a duplicate), never with a REST answer,
 //               whose time can run ahead of the socket's; a REST book older than the one held is ignored. REST polls only while
 //               the socket has given that market no book for TRADE_BOOK_WS_QUIET_MS (2 s), which keeps the weight budget free.
-//               One log line a minute: per watched market every l2Book frame the socket sent (raw, before any check), the ones
+//               One log line a minute: per watched market every l2Book frame the socket sent (raw, before any check; fast and
+//               deep apart), the ones
 //               taken, each drop reason (unreadable, empty, crossed, guard, older, duplicate), REST books, bbo; then the
-//               subscription answers and error frames of the minute, and books for coins we do not list. The same figures in
+//               subscription answers (subscribed / unsubscribed) and error frames of the minute, and books for coins we do not list.
+//               The first answer of each kind (coin aside) is logged whole, so what Hyperliquid accepted shows. The same figures in
 //               Back Office > Platforms > Feed Health (bookStats()).
 //   guard       every mid, mark, book and trade print is checked against the last good mid (Guard below). A jump of more than
 //               TRADE_JUMP_PCT (8%) is ignored, unless TRADE_CONFIRM_N (3) prints agree on the new level over at least 2 s.
@@ -43,6 +48,10 @@ const INS = require('./instruments');
 const envNum = (k, d) => { const v = parseFloat(process.env[k]); return Number.isFinite(v) && v > 0 ? v : d; };
 const inc = (o, k) => { o[k] = (o[k] || 0) + 1; };
 // the same book: equal level counts and equal top levels (price and size) on both sides
+// a fast frame's levels with the deeper book's levels beyond them (only when the fast side is full, 5 levels: a shorter side is
+// the whole side); 'bid': lower prices are deeper
+const FAST_LEVELS = 5;
+const deeper = (top, tail, bid) => { if (!tail || !tail.length || top.length < FAST_LEVELS) return top; const edge = top[top.length - 1][0]; const more = tail.filter((x) => (bid ? x[0] < edge : x[0] > edge)); return more.length ? top.concat(more) : top; };
 const sameBook = (a, b) => a.bids.length === b.bids.length && a.asks.length === b.asks.length && a.bids[0][0] === b.bids[0][0] && a.bids[0][1] === b.bids[0][1] && a.asks[0][0] === b.asks[0][0] && a.asks[0][1] === b.asks[0][1];
 
 // ---------- bad-tick guard ----------
@@ -87,6 +96,11 @@ class Feed extends EventEmitter {
     this.bk = new Map(); this.bookRates = []; this.bookRatesAt = 0; this.bookRateFrom = Date.now();
     this.bookPollMs = o.bookPollMs || envNum('TRADE_BOOK_POLL_MS', 1000); this.bookStaleMs = o.bookStaleMs || 1000; this.bookPollMax = o.bookPollMax || 3;
     this.bookResubMs = o.bookResubMs || 15000; this.bookResubGapMs = o.bookResubGapMs || 60000; this.bookWsQuietMs = o.bookWsQuietMs || envNum('TRADE_BOOK_WS_QUIET_MS', 2000);
+    // fast books (5 levels every 0.5 s) beside the 20-level ones (every 5 s): resubscribe the 20-level one only after bookDeepResubMs
+    // without a frame; deep levels older than bookDeepMaxMs are not shown under a fast top
+    this.fastBook = o.fastBook != null ? !!o.fastBook : process.env.TRADE_BOOK_FAST !== '0';
+    this.bookDeepResubMs = o.bookDeepResubMs || (o.bookResubMs ? o.bookResubMs * 2 : 30000); this.bookDeepMaxMs = o.bookDeepMaxMs || envNum('TRADE_BOOK_DEEP_MAX_MS', 30000); this.bookFastHoldMs = o.bookFastHoldMs || 2000;
+    this.ackShapes = new Set();
     // socket notes for the minute line: subscription answers by type, error frames, l2Book frames for coins we do not list
     this.wsNotes = { acks: {}, errs: 0, err: '', unknown: new Map() };
     this.bbo = o.bbo != null ? !!o.bbo : process.env.TRADE_BBO !== '0'; this.log = o.log || ((m) => console.log(m));
@@ -167,7 +181,7 @@ class Feed extends EventEmitter {
     if (!this.started) return;
     try {
       this.sock = this.t.socket({
-        onOpen: () => { this.backoff = 1000; this.lastMsg = Date.now(); for (const st of this.bk.values()) st.wsHlT = 0; for (const dex of this.dexes) this.sock.send(HL.subMsg(dex ? { type: 'allMids', dex } : { type: 'allMids' })); const t0 = Date.now(); for (const s of this.subs.values()) if (s.n > 0 || s.linger) { this.sock.send(HL.subMsg(s.sub)); s.at = t0; } },
+        onOpen: () => { this.backoff = 1000; this.lastMsg = Date.now(); for (const st of this.bk.values()) { st.f.hlT = 0; st.d.hlT = 0; } for (const dex of this.dexes) this.sock.send(HL.subMsg(dex ? { type: 'allMids', dex } : { type: 'allMids' })); const t0 = Date.now(); for (const s of this.subs.values()) if (s.n > 0 || s.linger) { this.sock.send(HL.subMsg(s.sub)); s.at = t0; } },
         onMessage: (raw) => { try { this.onMessage(raw); } catch (e) { this.stats.msgErr = (this.stats.msgErr || 0) + 1; this.warn('onMessage', 'feed message handling failed: ' + e.message); } },
         onClose: (why) => { if (!this.started) return; this.stats.reconnects++; const wait = this.backoff; this.backoff = Math.min(30000, this.backoff * 2); console.log(`[trade] ${this.t.name} socket ${why}; reconnecting in ${wait / 1000}s`); const h = setTimeout(() => this.connect(), wait); if (h.unref) h.unref(); }
       });
@@ -178,14 +192,25 @@ class Feed extends EventEmitter {
     const m = HL.parseMessage(raw); const now = Date.now();
     if (m.kind === 'mids') return this.takeMids(m.mids, now);
     if (m.kind === 'book') return this.takeBook(m.book, now, 'ws');
-    if (m.channel === 'l2Book') return this.badBook(m.coin, now);
+    if (m.channel === 'l2Book') return this.badBook(m.coin, now, m.fast);
     if (m.kind === 'bbo') return this.takeBbo(m.bbo, now);
     if (m.kind === 'trades') { const by = new Map(); for (const x of m.trades) { const id = this.byCoin.get(x.coin); if (!id || !this.guard.near(id, x.px)) continue; if (!by.has(id)) by.set(id, []); by.get(id).push(x); }
       for (const [id, L] of by) { const P = this.prints.get(id) || []; P.push(...L); if (P.length > 60) P.splice(0, P.length - 60); this.prints.set(id, P); this.emit('trades', id, L); } return; }
     if (m.kind === 'ctx') return this.takeCtx(m.coin, m.ctx, now);
     if (m.kind === 'candle') { const id = this.byCoin.get(m.candle.coin); if (id && this.guard.near(id, m.candle.c)) { this.liveBar(id, m.candle); this.emit('candle', id, m.candle.iv, m.candle); } return; }
-    if (m.kind === 'ack') { const k = (m.sub && m.sub.type) || '?'; this.wsNotes.acks[k] = (this.wsNotes.acks[k] || 0) + 1; return; }
-    if (m.kind === 'error') { this.wsNotes.errs++; this.wsNotes.err = m.msg; this.warn('feedError', 'feed error message: ' + m.msg); if (/bbo/i.test(m.msg) && this.bbo) this.noBbo(); }
+    if (m.kind === 'ack') return this.takeAck(m);
+    if (m.kind === 'error') { this.wsNotes.errs++; this.wsNotes.err = m.msg; this.warn('feedError', 'feed error message: ' + m.msg);
+      if (/already/i.test(m.msg)) return;
+      if (/\bfast\b/i.test(m.msg) && this.fastBook) this.noFast(m.msg); else if (/bbo/i.test(m.msg) && this.bbo) this.noBbo(); }
+  }
+  // a subscriptionResponse: counted per minute by answer and type ('un:' for unsubscribe, ' fast' for fast books); the first answer of
+  // each kind (the coin left out) is logged whole, so the log shows exactly what Hyperliquid accepted (for example whether fast stayed)
+  takeAck(m) {
+    const sub = m.sub && typeof m.sub === 'object' ? m.sub : {}; const un = m.method === 'unsubscribe';
+    inc(this.wsNotes.acks, (un ? 'un:' : '') + (sub.type || '?') + (sub.fast ? ' fast' : ''));
+    const shape = (un ? 'un:' : '') + JSON.stringify(Object.assign({}, sub, sub.coin != null ? { coin: '*' } : {}));
+    if (this.ackShapes.has(shape) || this.ackShapes.size >= 100) return; this.ackShapes.add(shape);
+    this.log('[trade] Hyperliquid subscriptionResponse (first of its kind): ' + JSON.stringify(m.data).slice(0, 300));
   }
   takeMids(mids, now = Date.now()) {
     for (const [coin, px] of Object.entries(mids)) {
@@ -206,25 +231,43 @@ class Feed extends EventEmitter {
   takeBook(b, now = Date.now(), src = 'rest') {
     const ws = src === 'ws'; const id = this.byCoin.get(b.coin);
     if (!id) { if (ws) this.noteUnknown(b.coin); return; }
-    const st = this.bkOf(id); const D = ws ? st.dw : st.dr; if (ws) { st.raw++; st.rawAt = now; }
+    const st = this.bkOf(id); const D = ws ? st.dw : st.dr; const fast = ws && this.isFast(b); if (ws) this.noteRaw(st, fast, now);
     if (!b.bids.length || !b.asks.length) { st.rej++; inc(D, 'empty'); return; }
     const bb = b.bids[0][0], ba = b.asks[0][0];
     if (bb >= ba) { this.stats.rejected++; st.rej++; inc(D, 'crossed'); return; }
     if (!this.guard.near(id, (bb + ba) / 2)) { this.stats.rejected++; st.rej++; inc(D, 'guard'); return; }
     const cur = this.books.get(id);
     if (ws) {
-      if (st.wsHlT && b.t < st.wsHlT) { st.old++; inc(D, 'older'); return; }
-      if (st.wsHlT && b.t === st.wsHlT && cur && cur.src === 'ws' && sameBook(cur, b)) { inc(D, 'duplicate'); return; }
+      // each speed is in order on its own clock (a 20-level snapshot can be stamped before the last fast one and is still good)
+      const S = fast ? st.f : st.d;
+      if (S.hlT && b.t < S.hlT) { st.old++; inc(D, 'older'); return; }
+      if (S.hlT && b.t === S.hlT && S.bids && sameBook(S, b)) { inc(D, 'duplicate'); return; }
       if (cur && cur.src === 'rest' && cur.hlT > b.t) { st.behind++; st.behindMax = Math.max(st.behindMax, cur.hlT - b.t); }
-      st.wsHlT = b.t;
-    } else if (cur && cur.hlT && b.t && b.t < cur.hlT) { st.old++; inc(D, 'older'); return; }
+      Object.assign(S, { bids: b.bids, asks: b.asks, hlT: b.t, at: now }); if (!fast) st.tail = S;
+      // the top: this fast frame, or for a 20-level frame the last fast one while it is fresh and not older; levels beyond a fast top
+      // from the newest 20-level book (socket or REST) while it is younger than bookDeepMaxMs
+      const top = fast || (st.f.at && now - st.f.at <= this.bookFastHoldMs && st.f.hlT >= b.t) ? st.f : st.d;
+      const tail = top === st.f && st.tail && now - st.tail.at <= this.bookDeepMaxMs ? st.tail : null;
+      this.books.set(id, { bids: deeper(top.bids, tail && tail.bids, true), asks: deeper(top.asks, tail && tail.asks, false), t: top.at, hlT: top.hlT || now, src, fast: top === st.f, deepAt: top === st.f ? (tail ? tail.at : 0) : top.at });
+      const q = this.q.get(id); if (q) { q.bid = top.bids[0][0]; q.ask = top.asks[0][0]; q.bookAt = top.at; }
+      st.ws++; st.wsAt = now; if (fast) st.wsF++; else st.wsD++;
+      this.emit('book', id); return;
+    }
+    if (cur && cur.hlT && b.t && b.t < cur.hlT) { st.old++; inc(D, 'older'); return; }
     this.books.set(id, { bids: b.bids, asks: b.asks, t: now, hlT: b.t || now, src }); const q = this.q.get(id); if (q) { q.bid = bb; q.ask = ba; q.bookAt = now; }
-    if (src === 'ws') { st.ws++; st.wsAt = now; } else { st.rest++; st.restAt = now; }
+    st.tail = { bids: b.bids, asks: b.asks, hlT: b.t || now, at: now };
+    st.rest++; st.restAt = now;
     this.emit('book', id);
   }
-  bkOf(id) { let s = this.bk.get(id); if (!s) this.bk.set(id, s = { ws: 0, rest: 0, rej: 0, old: 0, bbo: 0, wsAt: 0, restAt: 0, pollAt: 0, polling: false, resubAt: 0, resubs: 0, raw: 0, rawAt: 0, wsHlT: 0, behind: 0, behindMax: 0, dw: {}, dr: {} }); return s; }
+  // a fast frame: Hyperliquid marks each one fast:true. An unmarked frame is taken as a 20-level one (still a fresh book; the minute line
+  // would then show fast 0/s while deep runs at about 2/s)
+  isFast(b) { return b.fast === true; }
+  noteRaw(st, fast, now) { st.raw++; st.rawAt = now; if (fast) { st.rawF++; st.rawFAt = now; } else { st.rawD++; st.rawDAt = now; } }
+  // f / d: the last fast and 20-level socket frames (bids, asks, Hyperliquid time hlT, our time at); tail: the newest 20-level book
+  // from either source; raw / ws counters split by speed (F fast, D deep); resubAt / resubFAt per speed
+  bkOf(id) { let s = this.bk.get(id); if (!s) this.bk.set(id, s = { ws: 0, rest: 0, rej: 0, old: 0, bbo: 0, wsAt: 0, restAt: 0, pollAt: 0, polling: false, resubAt: 0, resubFAt: 0, resubs: 0, raw: 0, rawAt: 0, rawF: 0, rawD: 0, rawFAt: 0, rawDAt: 0, wsF: 0, wsD: 0, f: { hlT: 0, at: 0, bids: null, asks: null }, d: { hlT: 0, at: 0, bids: null, asks: null }, tail: null, behind: 0, behindMax: 0, dw: {}, dr: {} }); return s; }
   // an l2Book frame we could not read: counted on its market (raw, dropped 'unreadable'), or with the unknown coins
-  badBook(coin, now = Date.now()) { const id = coin && this.byCoin.get(coin); if (!id) return this.noteUnknown(coin ? coin : '(unreadable)'); const st = this.bkOf(id); st.raw++; st.rawAt = now; inc(st.dw, 'unreadable'); }
+  badBook(coin, now = Date.now(), fast = false) { const id = coin && this.byCoin.get(coin); if (!id) return this.noteUnknown(coin ? coin : '(unreadable)'); const st = this.bkOf(id); this.noteRaw(st, !!fast, now); inc(st.dw, 'unreadable'); }
   noteUnknown(coin) { const U = this.wsNotes.unknown; if (U.size < 50 || U.has(coin)) U.set(coin, (U.get(coin) || 0) + 1); }
   // best bid and offer (Hyperliquid 'bbo', every block it changes): the quote's bid and ask between books; never the book itself
   takeBbo(x, now = Date.now()) {
@@ -237,6 +280,9 @@ class Feed extends EventEmitter {
   }
   // Hyperliquid refused the bbo subscription: stop asking for it (books still set the quote's bid and ask)
   noBbo() { this.bbo = false; let n = 0; for (const [k, s] of [...this.subs]) if (s.sub.type === 'bbo') { if (s.linger) clearTimeout(s.linger); this.subs.delete(k); n++; } console.log(`[trade] bbo subscription refused by the feed; quotes use the order book only (${n} dropped)`); }
+  // Hyperliquid refused the fast book subscription: stop asking for it (the 20-level books and the REST fallback carry on)
+  noFast(msg) { this.fastBook = false; let n = 0; for (const [k, s] of [...this.subs]) if (s.sub.type === 'l2Book' && s.sub.fast) { if (s.linger) clearTimeout(s.linger); this.subs.delete(k); n++; }
+    console.log(`[trade] fast order book subscription refused by the feed (${JSON.stringify(String(msg || '').slice(0, 160))}); books use the 20-level feed and REST only (${n} dropped)`); }
   takeCtx(coin, c, now = Date.now()) {
     const id = this.byCoin.get(coin); if (!id || !c) return; const q = this.q.get(id); if (!q) return;
     if (c.mark && this.guard.near(id, c.mark)) { q.mark = c.mark; q.markAt = now; } else if (c.mark) this.stats.rejected++;
@@ -260,37 +306,45 @@ class Feed extends EventEmitter {
 
   // ---------- demand-driven subscriptions ----------
   subKey(sub) { return JSON.stringify(sub); }
-  subOf(ins, kind, iv) { return kind === 'candle' ? { type: 'candle', coin: ins.coin, interval: iv } : { type: kind === 'book' ? 'l2Book' : kind === 'ctx' ? 'activeAssetCtx' : kind === 'bbo' ? 'bbo' : 'trades', coin: ins.coin }; }
+  subOf(ins, kind, iv) { if (kind === 'bookFast') return { type: 'l2Book', coin: ins.coin, fast: true }; return kind === 'candle' ? { type: 'candle', coin: ins.coin, interval: iv } : { type: kind === 'book' ? 'l2Book' : kind === 'ctx' ? 'activeAssetCtx' : kind === 'bbo' ? 'bbo' : 'trades', coin: ins.coin }; }
   // viewer: a browser is looking at this market's book (api.js stream), so it also gets bbo and the REST fallback (bookTick)
   watch(id, kind, iv, viewer) {
     const ins = this.inst.get(id); if (!ins) return false;
     if (kind === 'book' && viewer && this.bbo) this.watch(id, 'bbo');
+    // every book watcher (browsers, and the engine for open orders and positions) also holds the fast book; viewers count on the deep one
+    if (kind === 'book' && this.fastBook) this.watch(id, 'bookFast');
     const sub = this.subOf(ins, kind, iv);
     const k = this.subKey(sub); const s = this.subs.get(k) || { sub, n: 0, v: 0, linger: null, at: 0 };
     if (s.linger) { clearTimeout(s.linger); s.linger = null; } else if (!s.n && this.sock && this.sock.open) { this.sock.send(HL.subMsg(sub)); s.at = Date.now(); }
+    // refused while being sent (an error frame answered at once): not kept
+    if (kind === 'bookFast' && !this.fastBook) return false;
     s.n++; if (viewer) s.v = (s.v || 0) + 1; this.subs.set(k, s); return true;
   }
   unwatch(id, kind, iv, viewer) {
     const ins = this.inst.get(id); if (!ins) return;
     if (kind === 'book' && viewer) this.unwatch(id, 'bbo');
+    if (kind === 'book') this.unwatch(id, 'bookFast');
     const sub = this.subOf(ins, kind, iv);
     const k = this.subKey(sub); const s = this.subs.get(k); if (!s || !s.n) return; s.n--; if (viewer && s.v > 0) s.v--;
     if (!s.n) { s.linger = setTimeout(() => { s.linger = null; if (!s.n) { this.subs.delete(k); if (this.sock && this.sock.open) this.sock.send(HL.subMsg(sub, false)); } }, 30000); if (s.linger.unref) s.linger.unref(); }
   }
 
   // ---------- order book upkeep (every 500 ms) ----------
-  // 1. a book subscription that has had no l2Book frame at all (raw, taken or not) for bookResubMs while the socket talks is sent
-  //    again, unsubscribe then subscribe, at most once per bookResubGapMs; Hyperliquid answers a subscribe with the whole book.
+  // 1. a book subscription that has had no l2Book frame of its speed (raw, taken or not) for bookResubMs (fast) or bookDeepResubMs
+  //    (20 levels, sent every 5 s) while the socket talks is sent again, unsubscribe then subscribe, at most once per bookResubGapMs
+  //    per speed; Hyperliquid answers a subscribe with the whole book.
   // 2. a market a browser is viewing with no book for bookStaleMs, and no socket book taken for bookWsQuietMs (2 s), is read over
   //    REST, at most every bookPollMs, within the 'poll' tier. While socket books flow, REST is not asked at all.
   bookTick(now = Date.now()) {
     const live = this.sockLive(now); const want = []; let resub = 0;
     for (const s of this.subs.values()) {
       if (s.sub.type !== 'l2Book' || !(s.n > 0)) continue;
-      const id = this.byCoin.get(s.sub.coin); if (!id) continue; const st = this.bkOf(id); const b = this.books.get(id);
-      if (live && s.at && now - s.at >= this.bookResubMs && now - (st.rawAt || 0) >= this.bookResubMs && now - st.resubAt >= this.bookResubGapMs) {
-        st.resubAt = now; st.resubs++; resub++; this.sock.send(HL.subMsg(s.sub, false)); this.sock.send(HL.subMsg(s.sub)); s.at = now;
+      const id = this.byCoin.get(s.sub.coin); if (!id) continue; const st = this.bkOf(id); const b = this.books.get(id); const fast = !!s.sub.fast;
+      const quiet = fast ? this.bookResubMs : this.bookDeepResubMs; const last = (fast ? st.rawFAt : st.rawDAt) || 0; const prev = fast ? st.resubFAt : st.resubAt;
+      if (live && s.at && now - s.at >= quiet && now - last >= quiet && now - prev >= this.bookResubGapMs) {
+        if (fast) st.resubFAt = now; else st.resubAt = now; st.resubs++; resub++; this.sock.send(HL.subMsg(s.sub, false)); this.sock.send(HL.subMsg(s.sub)); s.at = now;
       }
+      if (fast) continue;
       if (s.v > 0 && (!b || now - b.t >= this.bookStaleMs) && now - (st.wsAt || 0) >= this.bookWsQuietMs && now - st.pollAt >= this.bookPollMs && !st.polling) want.push([s.v, id]);
     }
     if (resub) this.warn('bookResub', `order book subscription quiet for ${Math.round(this.bookResubMs / 1000)} s while the socket is live; subscribed again (${resub})`);
@@ -308,30 +362,31 @@ class Feed extends EventEmitter {
   bookRows(now = Date.now(), reset = false) {
     const secs = Math.max(1, (now - this.bookRateFrom) / 1000); const rows = []; const per = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, +(v / secs).toFixed(2)]));
     for (const s of this.subs.values()) {
-      if (s.sub.type !== 'l2Book' || !(s.n > 0)) continue; const id = this.byCoin.get(s.sub.coin); if (!id) continue;
+      if (s.sub.type !== 'l2Book' || s.sub.fast || !(s.n > 0)) continue; const id = this.byCoin.get(s.sub.coin); if (!id) continue;
       const st = this.bkOf(id); const b = this.books.get(id);
       rows.push({ id, viewers: s.v || 0, watchers: s.n, ws: +(st.ws / secs).toFixed(2), rest: +(st.rest / secs).toFixed(2), rejected: st.rej, older: st.old, bbo: +(st.bbo / secs).toFixed(2), resubs: st.resubs,
-        raw: +(st.raw / secs).toFixed(2), wsDropped: per(st.dw), restDropped: { ...st.dr }, behind: st.behind, behindMaxMs: st.behindMax || null,
+        raw: +(st.raw / secs).toFixed(2), rawFast: +(st.rawF / secs).toFixed(2), rawDeep: +(st.rawD / secs).toFixed(2), wsFast: +(st.wsF / secs).toFixed(2), wsDeep: +(st.wsD / secs).toFixed(2),
+        fast: this.fastBook && this.subs.has(this.subKey({ type: 'l2Book', coin: s.sub.coin, fast: true })), depth: b ? b.bids.length + '/' + b.asks.length : '0/0', deepAgeMs: b && b.deepAt ? now - b.deepAt : null, wsDropped: per(st.dw), restDropped: { ...st.dr }, behind: st.behind, behindMaxMs: st.behindMax || null,
         src: b ? b.src : null, bookAgeMs: b ? now - b.t : null, wsAgeMs: st.wsAt ? now - st.wsAt : null, restAgeMs: st.restAt ? now - st.restAt : null });
     }
     rows.sort((a, b) => b.viewers - a.viewers || b.watchers - a.watchers || (a.id < b.id ? -1 : 1));
     const N = this.wsNotes; const notes = { acks: { ...N.acks }, errors: N.errs, lastError: N.err || null, unknown: Object.fromEntries(N.unknown) };
-    if (reset) { for (const st of this.bk.values()) { st.ws = 0; st.rest = 0; st.rej = 0; st.old = 0; st.bbo = 0; st.resubs = 0; st.raw = 0; st.behind = 0; st.behindMax = 0; st.dw = {}; st.dr = {}; }
+    if (reset) { for (const st of this.bk.values()) { st.ws = 0; st.rest = 0; st.rej = 0; st.old = 0; st.bbo = 0; st.resubs = 0; st.raw = 0; st.rawF = 0; st.rawD = 0; st.wsF = 0; st.wsD = 0; st.behind = 0; st.behindMax = 0; st.dw = {}; st.dr = {}; }
       this.wsNotes = { acks: {}, errs: 0, err: '', unknown: new Map() }; this.bookRateFrom = now; }
     return { secs, rows, notes };
   }
   bookReport(now = Date.now()) {
     const { secs, rows, notes } = this.bookRows(now, true); this.bookRates = rows; this.bookNotes = notes; this.bookRatesAt = now;
-    const ack = Object.entries(notes.acks).map(([k, n]) => k + ' ' + n).join(', '); const unk = Object.entries(notes.unknown).slice(0, 5).map(([k, n]) => k + ' ' + n).join(', ');
-    const tail = [ack ? 'subscribed ' + ack : '', notes.errors ? `errors ${notes.errors} (last: ${JSON.stringify(notes.lastError)})` : '', unk ? 'books for coins we do not list: ' + unk : ''].filter(Boolean).join('; ');
+    const A = Object.entries(notes.acks); const ack = A.filter(([k]) => !k.startsWith('un:')).map(([k, n]) => k + ' ' + n).join(', '); const unack = A.filter(([k]) => k.startsWith('un:')).map(([k, n]) => k.slice(3) + ' ' + n).join(', '); const unk = Object.entries(notes.unknown).slice(0, 5).map(([k, n]) => k + ' ' + n).join(', ');
+    const tail = [ack ? 'subscribed ' + ack : '', unack ? 'unsubscribed ' + unack : '', notes.errors ? `errors ${notes.errors} (last: ${JSON.stringify(notes.lastError)})` : '', unk ? 'books for coins we do not list: ' + unk : ''].filter(Boolean).join('; ');
     if (!rows.length && !tail) return null;
     const f = (x) => (x == null ? '-' : (x / 1000).toFixed(1) + ' s');
     const drops = (o, unit) => { const L = Object.entries(o).filter(([, v]) => v > 0); return L.length ? ', dropped: ' + L.map(([k, v]) => k + ' ' + v + unit).join(', ') : ''; };
-    const line = `[trade] order books, last ${Math.round(secs)} s (socket ${this.sockLive(now) ? 'live' : 'down'}): ` + (rows.length ? rows.slice(0, 12).map((r) => `${r.id} ${(r.ws + r.rest).toFixed(1)}/s (ws raw ${r.raw}/s, taken ${r.ws}/s${drops(r.wsDropped, '/s')}; rest ${r.rest}/s${drops(r.restDropped, '')}${r.bbo ? '; bbo ' + r.bbo + '/s' : ''}${r.behind ? `; ${r.behind} socket books taken behind a REST time (by up to ${f(r.behindMaxMs)})` : ''}${r.resubs ? '; resubscribed' : ''}; ${r.viewers} viewing; book ${f(r.bookAgeMs)} old)`).join('; ') + (rows.length > 12 ? `; and ${rows.length - 12} more` : '') : 'no watched books') + (tail ? ' | socket: ' + tail : '');
+    const line = `[trade] order books, last ${Math.round(secs)} s (socket ${this.sockLive(now) ? 'live' : 'down'}): ` + (rows.length ? rows.slice(0, 12).map((r) => `${r.id} ${(r.ws + r.rest).toFixed(1)}/s (ws raw ${r.raw}/s [fast ${r.fast ? r.rawFast + '/s' : 'off'}, deep ${r.rawDeep}/s], taken ${r.ws}/s${drops(r.wsDropped, '/s')}; rest ${r.rest}/s${drops(r.restDropped, '')}${r.bbo ? '; bbo ' + r.bbo + '/s' : ''}${r.behind ? `; ${r.behind} socket books taken behind a REST time (by up to ${f(r.behindMaxMs)})` : ''}${r.resubs ? '; resubscribed' : ''}; ${r.viewers} viewing; book ${f(r.bookAgeMs)} old, levels ${r.depth}${r.deepAgeMs != null ? ', deep ' + f(r.deepAgeMs) + ' old' : ''})`).join('; ') + (rows.length > 12 ? `; and ${rows.length - 12} more` : '') : 'no watched books') + (tail ? ' | socket: ' + tail : '');
     this.log(line); return line;
   }
   // Back Office: the last minute's figures, and the current one so far
-  bookStats(now = Date.now()) { const cur = this.bookRows(now, false); return { at: this.bookRatesAt || null, last: this.bookRates, lastNotes: this.bookNotes || null, now: cur.rows, notes: cur.notes, pollMs: this.bookPollMs, wsQuietMs: this.bookWsQuietMs, bbo: this.bbo }; }
+  bookStats(now = Date.now()) { const cur = this.bookRows(now, false); return { at: this.bookRatesAt || null, last: this.bookRates, lastNotes: this.bookNotes || null, now: cur.rows, notes: cur.notes, pollMs: this.bookPollMs, wsQuietMs: this.bookWsQuietMs, bbo: this.bbo, fastBook: this.fastBook }; }
 
   // someone (a browser, an open order or a position) is subscribed to this market right now
   watched(id) { const ins = this.inst.get(id); if (!ins) return false; for (const s of this.subs.values()) if (s.sub.coin === ins.coin && (s.n > 0 || s.linger)) return true; return false; }

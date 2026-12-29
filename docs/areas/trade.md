@@ -41,8 +41,14 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   mids may use all of it, l2Book 85%, candles and recent trades 60%; over budget answers 503 at once. Candles are one cached
   500-bar series per market and interval (kept current by the candle subscription); 24h stats and recent trades come from
   memory and are fetched only for watched markets; the public book endpoint is memory-only.
-- **Live order books** (Dec 29 2026; `feed.js` header "books", tests `tools/qa/trade_book_live.test.js`): every socket `l2Book`
-  replaces the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
+- **Live order books** (Dec 29 2026; `feed.js` header "books", tests `tools/qa/trade_book_live.test.js`,
+  `trade_book_fast.test.js`): Hyperliquid's `l2Book` without `fast` sends 20 levels every 5 s (that starved production books,
+  "ws raw 0.08/s"); every watched book also holds `{type:'l2Book', coin, fast:true}` (5 levels every 0.5 s, frames marked
+  `fast:true`; `TRADE_BOOK_FAST=0` turns it off; refused once, dropped for good). A fast frame sets the top 5 levels, the levels
+  beyond come from the newest 20-level book (socket or REST, at most `TRADE_BOOK_DEEP_MAX_MS` 30 s old); each speed is ordered
+  on its own Hyperliquid clock; the 20-level subscription is resubscribed after 30 s quiet, the fast one after 15 s. The first
+  `subscriptionResponse` of each kind is logged whole. Every socket `l2Book` frame
+  updates the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
   views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). The socket
   always wins: a socket book is compared by Hyperliquid time only with the last socket book (older dropped, same time and same
   top a duplicate), never with a REST answer (REST times ran ahead of the socket's and dropped nearly every socket book, Dec 29
@@ -50,7 +56,7 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   socket talks is sent again (once a minute at most). A viewed market with no book for 1 s and no socket book for
   `TRADE_BOOK_WS_QUIET_MS` (2 s) is read over REST at most every `TRADE_BOOK_POLL_MS` (1 s), 3 markets a pass, in the budget's
   `poll` tier (35%). One log line a minute `[trade] order books, last 60 s ...`: per watched market `ws raw` (every frame
-  before any check), `taken`, `dropped:` by reason (unreadable, empty, crossed, guard, older, duplicate), rest, bbo, socket
+  before any check; `[fast x/s, deep y/s]`), `taken`, `dropped:` by reason (unreadable, empty, crossed, guard, older, duplicate), rest, bbo, socket
   books taken behind a REST time; then `| socket:` subscription answers, error frames (last text) and books for coins we do not
   list. Same figures in Back Office › Platforms › Feed Health › Order Books (`bookStats()`). Engine (PTE) accounts: socket book
   frames, else REST at most once a second per viewed book (4 markets a second); `[pte] order books ...` once a minute, and

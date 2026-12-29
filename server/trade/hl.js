@@ -12,11 +12,12 @@
 //   {type:'candleSnapshot', req:{coin, interval, startTime, endTime}} -> [ {t, T, s, i, o, c, h, l, v, n} ]
 //   {type:'recentTrades', coin}      -> [ {coin, side:'A'|'B', px, sz, time, hash, tid} ]
 // WS    wss://api.hyperliquid.xyz/ws
-//   send {method:'subscribe', subscription:{type:'allMids', dex?}} | {type:'l2Book', coin} | {type:'trades', coin}
+//   send {method:'subscribe', subscription:{type:'allMids', dex?}} | {type:'l2Book', coin, fast?} | {type:'trades', coin}
 //        | {type:'candle', coin, interval} | {type:'activeAssetCtx', coin} | {type:'bbo', coin};  {method:'unsubscribe', subscription}
 //   recv {channel:'subscriptionResponse', data:{method, subscription}}
 //        {channel:'allMids', data:{mids:{coin: px}}}
-//        {channel:'l2Book', data:{coin, time, levels}}
+//        {channel:'l2Book', data:{coin, time, levels, fast?}}   l2Book without fast: 20 levels every 5 s (Hyperliquid's default);
+//          with fast:true: 5 levels every 0.5 s, each frame marked fast:true. Both can be held for one coin (feed.js merges them).
 //        {channel:'bbo', data:{coin, time, bbo:[{px, sz, n} | null, {px, sz, n} | null]}}   (best bid and offer, on blocks where it changes)
 //        {channel:'trades', data:[{coin, side, px, sz, time, hash, tid}]}
 //        {channel:'candle', data:{t, T, s, i, o, c, h, l, v, n}}
@@ -59,7 +60,7 @@ const lv = (L) => (Array.isArray(L) ? L.map((x) => [num(x && x.px), num(x && x.s
 function parseBook(d) {
   if (!d || typeof d.coin !== 'string' || !Array.isArray(d.levels) || d.levels.length !== 2) return null;
   const bids = lv(d.levels[0]).sort((a, b) => b[0] - a[0]); const asks = lv(d.levels[1]).sort((a, b) => a[0] - b[0]);
-  return { coin: d.coin, t: num(d.time) || Date.now(), bids, asks };
+  return { coin: d.coin, t: num(d.time) || Date.now(), bids, asks, fast: d.fast === true };
 }
 // bbo -> { coin, t, bid, ask } (null when either side is missing)
 function parseBbo(d) {
@@ -81,13 +82,13 @@ function parseMessage(raw) {
   if (!m || typeof m !== 'object') return { kind: 'unknown' };
   switch (m.channel) {
     case 'allMids': return { kind: 'mids', dex: m.data && typeof m.data.dex === 'string' ? m.data.dex : null, mids: parseMids(m.data) };
-    case 'l2Book': { const b = parseBook(m.data); return b ? { kind: 'book', book: b } : { kind: 'unknown', channel: 'l2Book', coin: m.data && typeof m.data.coin === 'string' ? m.data.coin : null }; }
+    case 'l2Book': { const b = parseBook(m.data); return b ? { kind: 'book', book: b } : { kind: 'unknown', channel: 'l2Book', coin: m.data && typeof m.data.coin === 'string' ? m.data.coin : null, fast: !!(m.data && m.data.fast === true) }; }
     case 'bbo': { const b = parseBbo(m.data); return b ? { kind: 'bbo', bbo: b } : { kind: 'unknown' }; }
     case 'trades': return { kind: 'trades', trades: parseTrades(m.data) };
     case 'candle': { const c = parseCandle(m.data); return c ? { kind: 'candle', candle: c } : { kind: 'unknown' }; }
     case 'activeAssetCtx': return m.data && typeof m.data.coin === 'string' ? { kind: 'ctx', coin: m.data.coin, ctx: parseCtx(m.data.ctx) } : { kind: 'unknown' };
     case 'pong': return { kind: 'pong' };
-    case 'subscriptionResponse': return { kind: 'ack', sub: m.data && m.data.subscription };
+    case 'subscriptionResponse': return { kind: 'ack', method: m.data && typeof m.data.method === 'string' ? m.data.method : null, sub: m.data && m.data.subscription, data: m.data };
     case 'error': return { kind: 'error', msg: String(m.data || '').slice(0, 200) };
     default: return { kind: 'unknown' };
   }
