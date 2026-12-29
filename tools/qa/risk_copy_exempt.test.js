@@ -9,6 +9,11 @@
 //   3. Copied vs manual in the evidence (Copy Trading column), and riskscan.copyTags on the database: our engine through the fill's
 //      order (follower order id or cid), the trading engine by account, market and the copy order's time.
 //   4. The scan (dryRun) and the payout evidence on fresh rows: the exempt reverse raises nothing, a manual hedge in the same group does.
+//   5. Follow-up before the copy deploy (risk check of task 3, scenarios of /tmp/team/risk-copy3/sim.js): one leader action is one unit
+//      (a slow reverse across 5 followers, or one manual short against a 6-account group, counts 1); the exemption is decided before a
+//      unit pair is marked counted; exempt only when the position that ENDED the overlap was closed by a copy order of the group; switched
+//      off or paused members never qualify; the exact cid link (copy_fills) for every suffix and a resting copied limit; the time window
+//      only for engine fills with no cid; the leader's own fill linked to its action.
 //
 //   node --test tools/qa/risk_copy_exempt.test.js                                                     (pure tests only)
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/risk_copy_exempt.test.js
@@ -31,7 +36,7 @@ const RS = require('../../server/riskscan');
 // ---------- synthetic fills ----------
 const T0 = Date.UTC(2026, 11, 28, 14, 0, 0) + 211;
 let FID = 1;
-const fill = (acct, market, sd, sz, at, o = {}) => ({ id: FID++, acct_id: acct, market, side: sd, sz, px: o.px || 3000, realized: o.realized || 0, kind: o.kind || 'trade', epoch: 1, created_at: new Date(at).toISOString(), copy: o.copy || undefined });
+const fill = (acct, market, sd, sz, at, o = {}) => ({ id: FID++, acct_id: acct, market, side: sd, sz, px: o.px || 3000, realized: o.realized || 0, kind: o.kind || 'trade', epoch: 1, created_at: new Date(at).toISOString(), copy: o.copy || undefined, lead: o.lead || undefined });
 const ACCTS = (map) => Object.fromEntries(Object.entries(map).map(([id, v]) => [id, Object.assign({ fs: 'FS-' + id, start: 50000, rules: {} }, v)]));
 const TH = { hedge: [60, 3], copy: [3, 10, 80], group: [3, 5, 3] };
 const CP = (g, action) => ({ group: String(g), action: String(action || 1), leader: '1' });
@@ -133,10 +138,99 @@ test('copy between different traders: still fires; each position counts once (a 
   assert.equal(only(run(mk(10, () => true), A, { copy }), 'group').length, 0);
 });
 
+// ---------- follow-up: one unit per leader action, the closing guard, switched off / paused (scenarios of risk-copy3/sim.js) ----------
+const S0 = Date.UTC(2026, 11, 28, 14);
+const at = (s) => S0 + s * 1000;
+const H1 = { hedge: [60, 1] };
+const G6 = (ids, extra) => MEM(ids.map((a) => [a, 9, S0 - 3600e3, null]).concat(extra || []));
+const A7 = () => ACCTS(Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map((i) => [i, { uid: 7 }])));
+// one leader reverse: the leader (1, its own orders, linked to actions 1 and 2) long at 0 s, followers 2..n+1 copy it at 0.3 s; the
+// leader reverses at 20 s, the copies (action 2: a flip that closes the copied long and opens the short) land `lag` s later
+const rev = (lag, n = 5, o = {}) => { const F = [fill(1, 'ETH-PERP', 'buy', 1, at(0), { lead: CP(9, 1) })];
+  for (let i = 2; i <= n + 1; i++) F.push(fill(i, 'ETH-PERP', 'buy', 1, at(0.3 + i * 0.01), { copy: CP(9, 1) }));
+  F.push(fill(1, 'ETH-PERP', 'sell', 2, at(20), { realized: 1, lead: CP(9, 2) }));
+  for (let i = 2; i <= n + 1; i++) { if (o.byHand === i) F.push(fill(i, 'ETH-PERP', 'sell', 1, at(20 + o.handAt), { realized: 1 })); else F.push(fill(i, 'ETH-PERP', 'sell', 2, at(20 + lag + i * 0.01), { realized: 1, copy: CP(9, 2) })); }
+  return F; };
+const go = (fills, copy, o = {}) => only(RP.crossDetect(Object.assign({ pos: RP.positions(fills), accts: A7(), copy, since: new Date(S0 - 3600e3), now: S0 + 3600e3, th: H1, on: { copy: false, group: false } }, o)), 'hedge')[0] || null;
+
+test('positions: the leader\'s own opening fill keeps its action (leadOpen), never as a copy tag', () => {
+  const p = RP.positions(rev(0.8, 1)); const l = p.filter((x) => x.acct === 1);
+  assert.equal(l[0].leadOpen.action, '1'); assert.equal(l[1].leadOpen.action, '2'); assert.equal(l[0].copyClose, null, 'the leader\'s close is its own order');
+  assert.equal(p.find((x) => x.acct === 2).leadOpen, null);
+});
+
+test('sim: one leader reverse across 5 followers: exempt up to 10 s, then ONE hedge (n=1, not 5) at 10.1 s and 20 s', () => {
+  const G = G6([1, 2, 3, 4, 5, 6]);
+  for (const l of [0.8, 2, 9.9]) assert.equal(go(rev(l), G), null, `lag ${l}s is exempt`);
+  for (const l of [10.1, 20]) { const h = go(rev(l), G); assert.ok(h, `lag ${l}s`); assert.equal(h.n, 1, `lag ${l}s counts once`); assert.equal(h.exempt, 0);
+    assert.deepEqual(h.accts.sort(), ['FS-1', 'FS-2', 'FS-3', 'FS-4', 'FS-5', 'FS-6'], 'every account in the matched units is on the alert');
+    assert.match(h.ev.rows[0][2] + ' ' + h.ev.rows[0][3], /and 4 more/, 'the evidence says the unit held 5 accounts'); }
+  // at the rule's own count (3) one slow reverse raises nothing; three slow reverses do
+  assert.equal(go(rev(10.1), G, { th: { hedge: [60, 3] } }), null);
+  const three = []; for (let k = 0; k < 3; k++) rev(12).forEach((f) => three.push(Object.assign({}, f, { id: FID++, market: ['ETH-PERP', 'BTC-PERP', 'SOL-PERP'][k], created_at: new Date(+new Date(f.created_at) + k * 3600e3).toISOString(),
+    copy: f.copy && CP(9, +f.copy.action + 10 * k), lead: f.lead && CP(9, +f.lead.action + 10 * k) })));
+  assert.equal(go(three, G, { th: { hedge: [60, 3] } }).n, 3);
+  // two followers, 11 s: one unit pair, below 3
+  assert.equal(go(rev(11, 2), G6([1, 2, 3]), { th: { hedge: [60, 3] } }), null); assert.equal(go(rev(11, 2), G6([1, 2, 3])).n, 1);
+});
+
+test('sim: one manual short against a 6-account group long counts 1; a member\'s manual hedges still fire', () => {
+  const G = G6([1, 2, 3, 4, 5, 6]);
+  const f = [fill(1, 'ETH-PERP', 'buy', 1, at(0), { lead: CP(9, 1) })]; for (let i = 2; i <= 6; i++) f.push(fill(i, 'ETH-PERP', 'buy', 1, at(0.3), { copy: CP(9, 1) }));
+  f.push(fill(7, 'ETH-PERP', 'sell', 1, at(5)));
+  let h = go(f, G); assert.equal(h.n, 1, 'not 6'); assert.equal(h.exempt, 0); assert.equal(h.accts.length, 7);
+  // without the leader link (older engine fills) the leader's position is its own unit: 2, never fewer
+  h = go(f.map((x) => Object.assign({}, x, { lead: undefined })), G); assert.equal(h.n, 2);
+  // member 6 switched on, shorts by hand against the copied long and closes by hand after 9 s, three rounds: 3, none exempt
+  const off = []; for (let k = 0; k < 3; k++) { const t = k * 600;
+    off.push(fill(1, 'ETH-PERP', 'buy', 1, at(t), { lead: CP(9, 10 + k) }), fill(2, 'ETH-PERP', 'buy', 1, at(t + 0.3), { copy: CP(9, 10 + k) }), fill(6, 'ETH-PERP', 'sell', 1, at(t + 1)), fill(6, 'ETH-PERP', 'buy', 1, at(t + 10), { realized: 1 }),
+      fill(1, 'ETH-PERP', 'sell', 1, at(t + 100), { realized: 1, lead: CP(9, 20 + k) }), fill(2, 'ETH-PERP', 'sell', 1, at(t + 100.3), { realized: 1, copy: CP(9, 20 + k) })); }
+  h = go(off, G6([1, 2, 6]), { th: { hedge: [60, 3] } }); assert.ok(h, 'fires'); assert.equal(h.n, 3); assert.equal(h.exempt, 0, 'a copied long on the other side no longer exempts it');
+  h = go(off, G6([1, 2]), { th: { hedge: [60, 3] } }); assert.equal(h.n, 3, 'account 6 not in the group: 3, not 6');
+});
+
+test('guard: exempt only when the position that ended the overlap was closed by a copy order of that group', () => {
+  const G = G6([1, 2, 3, 4, 5, 6]);
+  // follower 6 closes its copied long by hand 3 s after the reverse (before the copy), the others are copied in 0.8 s: counted, once
+  let h = go(rev(0.8, 5, { byHand: 6, handAt: 3 }), G); assert.ok(h); assert.equal(h.n, 1); assert.equal(h.exempt, 0, 'the unit pair is counted, not also exempt');
+  // the exempt pairs were found first (followers 2..5 open before 6), and still do not hide follower 6's
+  // follower 6's long was opposite the leader's short and the other followers' copied shorts (one unit): one row, FS-6 named
+  assert.equal(h.ev.rows.length, 1); assert.match(h.ev.rows[0][2], /^FS-6 Long 1 /); assert.match(h.ev.rows[0][3], /^FS-1 Short 1 .* and 4 more$/); assert.ok(h.accts.includes('FS-6'));
+  // a follower position closed by its engine TP (no copy tag) inside 10 s of the leader's reverse: counted
+  const tp = rev(0.8, 1).map((f) => (f.acct_id === 2 && f.side === 'sell' ? Object.assign({}, f, { copy: undefined, kind: 'trade' }) : f));
+  assert.equal(go(tp, G6([1, 2])).n, 1);
+  // a copy close of ANOTHER group does not count
+  assert.equal(go(rev(0.8, 1).map((f) => (f.acct_id === 2 && f.side === 'sell' ? Object.assign({}, f, { copy: CP(10, 2) }) : f)), G6([1, 2])).n, 1);
+  // the overlap ended by the leader's own close (a manual short on a member, open across the leader's copy close of a follower):
+  // the leader pair is never exempt
+  const m = [fill(1, 'ETH-PERP', 'buy', 1, at(0), { lead: CP(9, 1) }), fill(2, 'ETH-PERP', 'buy', 1, at(0.3), { copy: CP(9, 1) }), fill(3, 'ETH-PERP', 'sell', 1, at(5)),
+    fill(1, 'ETH-PERP', 'sell', 1, at(8.7), { realized: 1 }), fill(2, 'ETH-PERP', 'sell', 1, at(9), { realized: 1, copy: CP(9, 2) }), fill(3, 'ETH-PERP', 'buy', 1, at(600), { realized: 1 })];
+  h = go(m, G6([1, 2, 3])); assert.equal(h.n, 1, 'manual short vs the group long'); assert.equal(h.exempt, 0);
+});
+
+test('switched off or paused: no exemption while off; before and after it the copied reverse is exempt', () => {
+  const off = (acct, from, to) => [acct, 9, S0 - 3600e3, null, from, to];
+  const M = (rows) => ({ members: rows.map(([acct, g, j, l, f, t]) => ({ acct: String(acct), group: String(g), joined: new Date(j).toISOString(), left: l, off: f == null ? [] : [[new Date(f).toISOString(), t == null ? null : new Date(t).toISOString()]] })) });
+  assert.equal(go(rev(0.8, 1), M([[1, 9, S0 - 3600e3, null], [2, 9, S0 - 3600e3, null]])), null, 'on');
+  assert.equal(go(rev(0.8, 1), M([[1, 9, S0 - 3600e3, null], off(2, at(10), null)])).n, 1, 'follower switched off and still off');
+  assert.equal(go(rev(0.8, 1), M([[1, 9, S0 - 3600e3, null], off(2, at(20.2), at(30))])).n, 1, 'switched off during the overlap');
+  // the group paused (copygroups.pause: every member gets the pause time)
+  assert.equal(go(rev(0.8, 1), M([off(1, at(-60), at(60)), off(2, at(-60), at(60))])).n, 1, 'group paused');
+  assert.equal(go(rev(0.8, 1), M([[1, 9, S0 - 3600e3, null], off(2, at(-600), at(-60))])), null, 'switched back on before');
+  assert.equal(go(rev(0.8, 1), M([[1, 9, S0 - 3600e3, null], off(2, at(60), null)])), null, 'switched off after');
+});
+
+test('an overlap still open and under 10 s is left for the next scan; over 10 s it counts', () => {
+  const f = rev(0.8, 1).filter((x) => !(x.acct_id === 2 && x.side === 'sell'));
+  assert.equal(go(f, G6([1, 2]), { now: at(25) }), null, 'copy still on its way');
+  assert.equal(go(f, G6([1, 2]), { now: at(31) }).n, 1);
+  assert.equal(go(f, null, { now: at(25) }).n, 1, 'no group: counted at once');
+});
+
 // ---------- database ----------
 const DBT = { skip: !DB_OK && 'set DATABASE_URL to a local fs_<lane> database' };
 const db = require('../../server/db');
-const RUN = crypto.randomBytes(3).toString('hex').toUpperCase(); const USERS = [], FS = [], CODES = [];
+const RUN = crypto.randomBytes(3).toString('hex').toUpperCase(); const USERS = [], FS = [], CODES = [], AUD = [];
 async function mkUser(n) {
   const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,last,role,status,kyc_status,verified,country,kyc) VALUES($1,$2,'x','Rcx',$3,'trader','active','verified',true,'Canada',$4) RETURNING id, tid",
     [`T-RCX${RUN}${n}`, `rcx-${RUN.toLowerCase()}-${n}@example.invalid`, 'User' + n, JSON.stringify({ name: 'Rcx Person ' + n + RUN, dob: '1980-0' + (1 + (n.length % 8)) + '-11', idLast4: String(1000 + n.length), country: 'Canada' })]); USERS.push(u.id); return u;
@@ -146,7 +240,7 @@ async function mkAcct(uid, n, kind) { const id = `FS-RCX${RUN}-${n}`; FS.push(id
 async function mkTrade(uid, fs, kind, engine) { return (await db.one("INSERT INTO trade_accounts(user_id,kind,fs_account,start_balance,balance,rules,engine) VALUES($1,$2,$3,50000,50000,$4,$5) RETURNING id", [uid, kind === 'funded' ? 'funded' : 'eval', fs, JSON.stringify({ lev: { btc_eth: 10 }, start: 50000 }), engine || 'fs'])).id; }
 let OID = 0;
 async function addOrder(acct, market, sd, sz, cid) { return (await db.one("INSERT INTO trade_orders(acct_id,cid,market,side,type,sz,filled_sz,status) VALUES($1,$2,$3,$4,'market',$5,$5,'filled') RETURNING id", [acct, cid || 'rcx' + RUN + (OID++), market, sd, sz])).id; }
-async function addFill(acct, market, sd, sz, at, o = {}) { return (await db.one("INSERT INTO trade_fills(acct_id,order_id,market,side,px,sz,realized,kind,created_at) VALUES($1,$2,$3,$4,3000,$5,$6,'trade',$7) RETURNING id", [acct, o.order || null, market, sd, sz, o.realized || 0, new Date(at)])).id; }
+async function addFill(acct, market, sd, sz, at, o = {}) { return (await db.one("INSERT INTO trade_fills(acct_id,order_id,market,side,px,sz,realized,kind,created_at,cid) VALUES($1,$2,$3,$4,3000,$5,$6,'trade',$7,$8) RETURNING id", [acct, o.order || null, market, sd, sz, o.realized || 0, new Date(at), o.cid || null])).id; }
 async function mkGroup(uid, leader, followers, joined) {
   const g = await db.one("INSERT INTO copy_groups(user_id,engine,leader_acct,created_at) VALUES($1,'fs',$2,$3) RETURNING id", [uid, leader, new Date(joined)]);
   await db.q("INSERT INTO copy_members(group_id,acct_id,role,scale,joined_at) VALUES($1,$2,'leader',1,$3)", [g.id, leader, new Date(joined)]);
@@ -167,6 +261,7 @@ test.after(async () => {
   if (!DB_OK) return;
   try {
     await db.q('DELETE FROM payouts WHERE code = ANY($1)', [CODES]);
+    await db.q('DELETE FROM audit WHERE target = ANY($1)', [AUD]);
     await db.q('DELETE FROM copy_groups WHERE user_id = ANY($1)', [USERS]);
     await db.q('DELETE FROM trade_accounts WHERE fs_account = ANY($1)', [FS]);
     await db.q('DELETE FROM accounts WHERE id = ANY($1)', [FS]);
@@ -196,6 +291,51 @@ test('database: copyTags marks copied fills (our engine by order id or cid, the 
   assert.deepEqual(await RS.copyTags(xr), { members: [] }); assert.equal(xr[0].copy, undefined);
 });
 
+test('database: the exact link covers every copy cid suffix and a resting copied limit; the time window only for engine fills with no cid; leader fills linked; off times', DBT, async () => {
+  const u = await mkUser('xxxx'); const l = await mkTrade(u.id, await mkAcct(u.id, 'X1', 'evaluation'), 'eval'); const f = await mkTrade(u.id, await mkAcct(u.id, 'X2', 'evaluation'), 'eval');
+  const base = Date.now() - 3 * 3600e3; const gid = await mkGroup(u.id, l, [f], base - 6 * 3600e3);
+  const hex = () => 'cp_' + crypto.randomBytes(15).toString('hex');
+  // the leader's order and its action (leader_order_id, as the fan-out sets it when the leader's answer comes back)
+  const lo = await addOrder(l, 'ETH-PERP', 'buy', 1, 'lead' + RUN + 'a1');
+  const act = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,state,leader_cid,leader_order_id,created_at,ready_at) VALUES($1,$2,'order','ETH-PERP','done',$3,$4,$5,$5) RETURNING id", [gid, l, 'lead' + RUN + 'a1', String(lo), new Date(base - 3 * 3600e3)]);
+  const lf = await addFill(l, 'ETH-PERP', 'buy', 1, base - 3 * 3600e3 + 100, { order: lo });
+  // a copied limit placed 3 hours ago and still resting when its result was written; it fills now, with its legs and retries
+  const B = hex();
+  await db.q("INSERT INTO copy_results(action_id,group_id,follower_acct,status,code,follower_cid,size,filled,latency_ms,created_at,updated_at) VALUES($1,$2,$3,'resting','resting',$4,1,0,120,$5,$5)", [act.id, gid, f, B, new Date(base - 3 * 3600e3 + 200)]);
+  const tagged = {}; for (const sfx of ['', '-c', '-1', '-2', '~tp', '~tp1', '~sl']) tagged[sfx || 'base'] = await addFill(f, 'ETH-PERP', sfx ? 'sell' : 'buy', 1, base + 1000 * Object.keys(tagged).length, { order: await addOrder(f, 'ETH-PERP', sfx ? 'sell' : 'buy', 1, B + sfx) });
+  // not copies: a 'cp_' id no result holds, the follower's id on another account (the leader), a hand order
+  const fake = await addFill(f, 'ETH-PERP', 'buy', 1, base + 9000, { order: await addOrder(f, 'ETH-PERP', 'buy', 1, hex()) });
+  const other = await addFill(l, 'ETH-PERP', 'sell', 1, base + 9500, { order: await addOrder(l, 'ETH-PERP', 'sell', 1, B + '-9') });
+  const hand = await addFill(f, 'ETH-PERP', 'buy', 1, base + 9800, { order: await addOrder(f, 'ETH-PERP', 'buy', 1) });
+  // the trading engine: fills carry the cid (base, ':tp' / ':sl'); one with a hand cid and one with none, both inside the window
+  const pl = await mkTrade(u.id, await mkAcct(u.id, 'X3', 'evaluation'), 'eval', 'pte'); const pf = await mkTrade(u.id, await mkAcct(u.id, 'X4', 'evaluation'), 'eval', 'pte');
+  const g2 = await mkGroup(u.id, pl, [pf], base - 6 * 3600e3); const P = hex(); const pAt = base + 60e3;
+  const a2 = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,state,leader_cid,leader_order_id,created_at,ready_at) VALUES($1,$2,'order','BTC-PERP','done',$3,$3,$4,$4) RETURNING id", [g2, pl, 'pl' + RUN + 'b1', new Date(pAt - 300)]);
+  await db.q("INSERT INTO copy_results(action_id,group_id,follower_acct,status,code,follower_cid,follower_order_id,size,filled,latency_ms,created_at,updated_at) VALUES($1,$2,$3,'done','filled',$4,$4,0.1,0.1,150,$5,$5)", [a2.id, g2, pf, P, new Date(pAt + 100)]);
+  const pBase = await addFill(pf, 'BTC-PERP', 'buy', 0.1, pAt, { cid: P }); const pTp = await addFill(pf, 'BTC-PERP', 'sell', 0.1, pAt + 3600e3, { cid: P + ':tp' }); const pSl = await addFill(pf, 'BTC-PERP', 'sell', 0.1, pAt + 7200e3, { cid: P + ':sl' });
+  const pHand = await addFill(pf, 'BTC-PERP', 'buy', 0.1, pAt + 1000, { cid: 'mine' + RUN }); const pNone = await addFill(pf, 'BTC-PERP', 'buy', 0.1, pAt + 1500); const pLate = await addFill(pf, 'BTC-PERP', 'buy', 0.1, pAt + 600e3);
+  const plf = await addFill(pl, 'BTC-PERP', 'buy', 0.1, pAt - 200, { cid: 'pl' + RUN + 'b1' }); const plNone = await addFill(pl, 'BTC-PERP', 'buy', 0.1, pAt - 100); const plHand = await addFill(pl, 'BTC-PERP', 'buy', 0.1, pAt + 900e3, { cid: 'pl' + RUN + 'zz' });
+  // switched off 2 h ago and back on 1 h ago (follower f), the fs group paused 30 min ago and not resumed; the engine follower switched
+  // off without an audit row (older data): off from its last change
+  AUD.push('CG' + gid, 'CG' + g2);
+  await db.q("INSERT INTO audit(action,target,meta,created_at) VALUES('trade.copy.off',$1,$2,$3),('trade.copy.on',$1,$2,$4),('trade.copy.pause',$1,$5,$6)",
+    ['CG' + gid, JSON.stringify({ group: gid, acct: f }), new Date(Date.now() - 2 * 3600e3), new Date(Date.now() - 3600e3), JSON.stringify({ group: gid }), new Date(Date.now() - 1800e3)]);
+  await db.q("UPDATE copy_members SET is_on=false, off_reason='test', off_by='trader', updated_at=$2 WHERE acct_id=$1 AND left_at IS NULL", [pf, new Date(Date.now() - 600e3)]);
+  const rows = await db.all('SELECT f.id, f.acct_id, f.order_id, f.market, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id = f.acct_id WHERE f.acct_id = ANY($1::bigint[]) ORDER BY f.id', [[l, f, pl, pf]]);
+  const out = await RS.copyTags(rows); const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+  Object.entries(tagged).forEach(([k, id]) => { assert.ok(by[id].copy, 'suffix ' + k); assert.equal(by[id].copy.action, String(act.id), 'suffix ' + k); assert.equal(by[id].copy.group, String(gid)); });
+  assert.equal(by[fake].copy, undefined, 'a cp_ id no result holds'); assert.equal(by[other].copy, undefined, "another account's copy id"); assert.equal(by[hand].copy, undefined, 'hand order');
+  [pBase, pTp, pSl].forEach((id) => assert.equal(by[id].copy && by[id].copy.action, String(a2.id), 'engine cid ' + id));
+  assert.equal(by[pHand].copy, undefined, 'an engine fill with its own cid is never matched by time'); assert.equal(by[pNone].copy.action, String(a2.id), 'no cid: inside the window'); assert.equal(by[pLate].copy, undefined, 'no cid, 10 minutes later');
+  // the leader's own fills: linked to the action (our engine by order id, the engine by cid or, with no cid, by time), never a copy tag
+  assert.deepEqual(by[lf].lead, { group: String(gid), action: String(act.id) }); assert.equal(by[lf].copy, undefined);
+  assert.equal(by[plf].lead.action, String(a2.id)); assert.equal(by[plNone].lead.action, String(a2.id)); assert.equal(by[plHand].lead, undefined);
+  const mf = out.members.find((m) => m.acct === String(f)); const mpf = out.members.find((m) => m.acct === String(pf)); const ml = out.members.find((m) => m.acct === String(l));
+  assert.equal(mf.off.length, 2, JSON.stringify(mf.off)); assert.ok(mf.off.some(([x, y]) => y && Math.abs(+new Date(y) - (Date.now() - 3600e3)) < 60e3), 'switched off, then on');
+  assert.ok(mf.off.some(([x, y]) => y == null && Math.abs(+new Date(x) - (Date.now() - 1800e3)) < 60e3), 'the group pause, still paused'); assert.equal(ml.off.length, 1, 'the pause holds the leader too'); assert.equal(ml.role, 'leader');
+  assert.equal(mpf.off.length, 1); assert.equal(mpf.off[0][1], null);
+});
+
 test('database: the scan leaves a copied reverse alone and flags a manual hedge in the same group; the payout evidence agrees', DBT, async () => {
   const u = await mkUser('s'); const lfs = await mkAcct(u.id, 'S1', 'evaluation'), ffs = await mkAcct(u.id, 'S2', 'funded');
   const l = await mkTrade(u.id, lfs, 'eval'), f = await mkTrade(u.id, ffs, 'funded'); const base = Date.now() - 6 * 3600e3 + 433; const gid = await mkGroup(u.id, l, [f], base - 3600e3);
@@ -220,6 +360,30 @@ test('database: the scan leaves a copied reverse alone and flags a manual hedge 
   // after the follower left the group, the same copied reverses are counted (rows stay; only the stay ends before them)
   await db.q("UPDATE copy_members SET left_at = $2, is_on = (role = 'leader'), off_reason = CASE WHEN role = 'leader' THEN NULL ELSE $3 END WHERE group_id = $1", [gid, new Date(base - 1800e3), 'test']);
   e = await RS.evidence(code, 30); assert.equal(e.matches.find((x) => x.type === 'hedge').count, 6);
+});
+
+test('database: a slow reverse across 5 followers is one match per leader event in the scan and the payout evidence; a manual short against the group is one', DBT, async () => {
+  const u = await mkUser('yyyyy'); const lfs = await mkAcct(u.id, 'Y0', 'funded'); const l = await mkTrade(u.id, lfs, 'funded'); const F = [];
+  for (let i = 1; i <= 5; i++) F.push(await mkTrade(u.id, await mkAcct(u.id, 'Y' + i, 'evaluation'), 'eval'));
+  const o7 = await mkTrade(u.id, await mkAcct(u.id, 'Y7', 'evaluation'), 'eval');
+  const base = Date.now() - 5 * 3600e3 + 77; const gid = await mkGroup(u.id, l, F, base - 3600e3);
+  // one leader order -> one action (leader_order_id), each follower a result with its own cp_ order
+  const leaderOrder = async (sd, sz, t, followerSz, lag, realized) => { const lo = await addOrder(l, 'ETH-PERP', sd, sz);
+    const a = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,state,leader_order_id,created_at,ready_at) VALUES($1,$2,'order','ETH-PERP','done',$3,$4,$4) RETURNING id", [gid, l, String(lo), new Date(t)]);
+    await addFill(l, 'ETH-PERP', sd, sz, t, { order: lo, realized });
+    for (const f of F) { const cid = 'cp_' + crypto.randomBytes(15).toString('hex'); const oid = await addOrder(f, 'ETH-PERP', sd, followerSz, cid); await addFill(f, 'ETH-PERP', sd, followerSz, t + lag, { order: oid, realized });
+      await db.q("INSERT INTO copy_results(action_id,group_id,follower_acct,status,code,follower_cid,follower_order_id,size,filled,latency_ms,created_at,updated_at) VALUES($1,$2,$3,'done','filled',$4,$5,$6,$6,$7,$8,$8)", [a.id, gid, f, cid, String(oid), followerSz, lag, new Date(t + lag)]); } };
+  // three slow reverses (the copies land 12 s after the leader's), flat 10 minutes later
+  for (let i = 0; i < 3; i++) { const t = base + i * 1800e3; await leaderOrder('buy', 1, t, 1, 300, 0); await leaderOrder('sell', 2, t + 20000, 2, 12000, 1); await leaderOrder('buy', 1, t + 600e3, 1, 300, -1); }
+  const code = 'PO-RCY' + RUN; CODES.push(code);
+  await db.q("INSERT INTO payouts(code,account_id,user_id,number,gross,split,amount,status) VALUES($1,$2,$3,1,1000,80,800,'requested')", [code, lfs, u.id]);
+  let m = (await RS.evidence(code, 30)).matches.find((x) => x.type === 'hedge'); assert.ok(m); assert.equal(m.count, 3, 'one per leader event, not 15'); assert.equal(m.exempt, 0);
+  assert.ok(m.ev.rows.every((r) => / and 4 more/.test(r[2] + r[3])), JSON.stringify(m.ev.rows));
+  assert.equal((await RS.scan({ dryRun: true, only: 'hedge', key: 'hedge:' + u.id })).hit, true, 'three slow reverses reach the rule (3)');
+  // a manual short on account 7 (not in the group) against the group's long, held 5 minutes: one more, not six
+  const t = base + 4 * 3600e3; await leaderOrder('buy', 1, t, 1, 300, 0); await addFill(o7, 'ETH-PERP', 'sell', 1, t + 5000, { order: await addOrder(o7, 'ETH-PERP', 'sell', 1) });
+  await addFill(o7, 'ETH-PERP', 'buy', 1, t + 300e3, { order: await addOrder(o7, 'ETH-PERP', 'buy', 1), realized: 1 }); await leaderOrder('sell', 1, t + 600e3, 1, 300, 1);
+  m = (await RS.evidence(code, 30)).matches.find((x) => x.type === 'hedge'); assert.equal(m.count, 4);
 });
 
 test('database: two different traders copying each other are still flagged by the scan', DBT, async () => {

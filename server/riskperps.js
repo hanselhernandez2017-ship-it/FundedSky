@@ -7,13 +7,15 @@
 const MIN_TRIPS = 20;
 // Copy Trading exemption: the longest a copied reverse may leave two accounts of one group opposite each other (owner plan, Dec 29 2026)
 const COPY_OVERLAP = 10000;
+const WAIT = 'wait';
 
 // Positions from fills: one record each time an account goes from flat to open on a market, until it is flat again (or still open).
 // A fill that would close a position while we have it as flat (it was opened before the first fill we read) is skipped: only fills of
 // kind 'trade' with no realized P&L can open. A fill that flips the position closes it and opens the other side with the remainder.
 // { acct, market, dir (1 long, -1 short), open, close (null: still open), sz (first fill), px (first fill), maxSz, notional (largest
 //   size x first price), realized, fills, sec (held, closed only), copyOpen / copyClose (the opening / closing fill's f.copy: the copy
-//   order that made it, { group, action, leader } from riskscan.copyTags; null when it was the trader's own order or the engine's) }
+//   order that made it, { group, action, leader } from riskscan.copyTags; null when it was the trader's own order or the engine's),
+//   leadOpen (the opening fill's f.lead: the leader's own fill that a copied action came from, { group, action }; never a copy tag) }
 function positions(fills) {
   // by account, reset (epoch) and market: a reset starts flat
   const by = {}; (fills || []).forEach((f) => { const k = f.acct_id + '|' + (f.epoch || 1) + '|' + f.market; (by[k] = by[k] || []).push(f); });
@@ -21,7 +23,7 @@ function positions(fills) {
   Object.values(by).forEach((list) => {
     list.sort((a, b) => (new Date(a.created_at) - new Date(b.created_at)) || ((Number(a.id) || 0) - (Number(b.id) || 0)));
     let net = 0, cur = null;
-    const startPos = (f, ts, amt) => { cur = { acct: f.acct_id, market: f.market, dir: amt > 0 ? 1 : -1, open: ts, close: null, sz: Math.abs(amt), px: Number(f.px) || 0, maxSz: Math.abs(amt), notional: 0, realized: 0, fills: 1, copyOpen: f.copy || null, copyClose: null }; out.push(cur); };
+    const startPos = (f, ts, amt) => { cur = { acct: f.acct_id, market: f.market, dir: amt > 0 ? 1 : -1, open: ts, close: null, sz: Math.abs(amt), px: Number(f.px) || 0, maxSz: Math.abs(amt), notional: 0, realized: 0, fills: 1, copyOpen: f.copy || null, copyClose: null, leadOpen: f.lead || null }; out.push(cur); };
     list.forEach((f) => {
       const sz = Math.abs(Number(f.sz) || 0); if (!(sz > 0)) return; const d = f.side === 'buy' ? sz : -sz; const ts = +new Date(f.created_at);
       const flat = !cur;
@@ -48,25 +50,37 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? +n.toPreci
 // Cross-account detectors (each hit has n: how many times it matched). o: { pos (positions()), accts, link(uidA, uidB) -> [reasons] (identity, device, IP, card, wallet;
 // empty when unlinked), same(uidA, uidB) -> true when both are one verified person (identity), th: { hedge, copy, group }, on, since }
 // Only positions opened after o.since count (older fills are read only to know what was already open).
-// Copy Trading between a trader's own accounts (owner, Dec 29 2026): o.copy = { members: [{ group, acct, joined, left }] } (copy_members
-// stays) and o.now (default now: the end of an overlap still open). See copyExempt for the one hedge pair that is not counted.
+// Copy Trading between a trader's own accounts (owner, Dec 29 2026): o.copy = { members: [{ group, acct, joined, left, off }] } (copy_members
+// stays; off: [[from, to]] switched off or the group paused) and o.now (default now: the end of an overlap still open). See copyExempt
+// for the one hedge pair that is not counted, and unitOf for how one leader action across a group counts once.
 function crossDetect(o) {
   const th = o.th || {}; const on = o.on || {}; const A = o.accts || {}; const out = []; const since = o.since ? +new Date(o.since) : 0;
   const link = o.link || (() => []); const same = o.same || (() => false);
   const uidOf = (p) => (A[p.acct] || {}).uid; const fsOf = (p) => (A[p.acct] || {}).fs || String(p.acct);
   const now = o.now != null ? +new Date(o.now) : Date.now(); const stays = {};
-  ((o.copy || {}).members || []).forEach((m) => { (stays[String(m.acct)] = stays[String(m.acct)] || []).push({ group: String(m.group), from: +new Date(m.joined), to: m.left ? +new Date(m.left) : Infinity }); });
-  // the copy group both accounts were in at time t (null: none)
-  const groupAt = (x, y, t) => { const sy = stays[String(y)] || []; for (const s of stays[String(x)] || []) { if (s.from <= t && t <= s.to && sy.some((u) => u.group === s.group && u.from <= t && t <= u.to)) return s.group; } return null; };
+  const ms = (v) => (v == null ? Infinity : +new Date(v));
+  ((o.copy || {}).members || []).forEach((m) => { (stays[String(m.acct)] = stays[String(m.acct)] || []).push({ group: String(m.group), from: +new Date(m.joined), to: ms(m.left), off: (m.off || []).map(([x, y]) => [+new Date(x), ms(y)]) }); });
+  // the copy group both accounts were in at time t and, from t to end, neither switched off nor the group paused (null: none)
+  const live = (s, t, end) => s.from <= t && t <= s.to && !s.off.some(([x, y]) => x <= end && t <= y);
+  const groupAt = (x, y, t, end) => { const sy = stays[String(y)] || []; for (const s of stays[String(x)] || []) { if (live(s, t, end) && sy.some((u) => u.group === s.group && live(u, t, end))) return s.group; } return null; };
   const comp = (p) => { const a = A[p.acct] || {}; return a.kind === 'comp' || !!a.comp; };
-  const tags = (p) => [p.copyOpen, p.copyClose].filter(Boolean);
   // A hedge pair that is Copy Trading inside one of the trader's own groups, not hedging: one login, neither a competition account (they
-  // never join groups), both accounts in the same group when the overlap began, one of the two positions opened or closed by a copy
-  // order of that group, and held opposite each other for COPY_OVERLAP or less (a leader's reverse reaching the followers). Manual
-  // opposite positions, other logins and longer overlaps are counted as before. Returns the group, or null.
+  // never join groups), both accounts in the same group, switched on and the group not paused for the whole overlap, held opposite
+  // each other for COPY_OVERLAP or less (a leader's reverse reaching the followers), and the position whose close ENDED the overlap was
+  // closed by a copy order of that group (the follower's copied flip or close). A manual close, an engine close (TP/SL, liquidation),
+  // other logins and longer overlaps are counted as before. Returns the group, WAIT (both still open, overlap not yet COPY_OVERLAP:
+  // the next scan decides; neither counted nor exempt), or null.
   const copyExempt = (a, b) => { if (uidOf(a) !== uidOf(b) || comp(a) || comp(b)) return null; const start = Math.max(a.open, b.open);
-    const end = Math.min(a.close == null ? now : a.close, b.close == null ? now : b.close); if (end - start > COPY_OVERLAP) return null;
-    const g = groupAt(a.acct, b.acct, start); if (g == null) return null; return tags(a).concat(tags(b)).some((x) => String(x.group) === g) ? g : null; };
+    const end = Math.min(a.close == null ? Infinity : a.close, b.close == null ? Infinity : b.close);
+    if (end === Infinity) return now - start <= COPY_OVERLAP && groupAt(a.acct, b.acct, start, now) != null ? WAIT : null;
+    if (end - start > COPY_OVERLAP) return null;
+    const g = groupAt(a.acct, b.acct, start, end); if (g == null) return null;
+    return [a, b].some((p) => p.close === end && p.copyClose && String(p.copyClose.group) === g) ? g : null; };
+  // One leader action is one unit: the leader's position it came from and every follower position its copies opened (same group, action,
+  // market and side). A hedge between two units counts once, however many accounts each holds (one slow reverse across 5 followers, or
+  // one manual short against a 6-account group, is 1). Any other position is a unit of its own.
+  const ids = new Map(); (o.pos || []).forEach((p, i) => ids.set(p, i));
+  const unitOf = (p) => { const t = p.copyOpen || p.leadOpen; return t && t.action != null ? `a${t.group}:${t.action}:${p.market}:${p.dir}` : 'p' + ids.get(p); };
   // the evidence's Copy Trading column: which of the positions a copy order opened or closed, else Manual
   const copyNote = (ps) => { const s = ps.map((p) => { const w = [p.copyOpen && 'opened', p.copyClose && 'closed'].filter(Boolean); return w.length ? `${fsOf(p)} ${w.join(' and ')} by copy (CG${(p.copyOpen || p.copyClose).group})` : null; }).filter(Boolean); return s.length ? s.join('; ') : 'Manual'; };
   const ratio = (p) => { const s = Number((A[p.acct] || {}).start) || 0; return s > 0 ? p.notional / s : 0; };
@@ -75,16 +89,26 @@ function crossDetect(o) {
   // pairs of positions on one market opened within win ms of each other (fn sees each pair once, earlier first)
   const pairs = (win, fn) => Object.values(byMk).forEach((l) => { for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length && l[j].open - l[i].open <= win; j++) fn(l[i], l[j]); });
 
-  if (on.hedge !== false && th.hedge) { const [sec, minN] = th.hedge.map(Number); const by = {}; const skip = {};
+  if (on.hedge !== false && th.hedge) { const [sec, minN] = th.hedge.map(Number); const by = {};
+    // Each pair of units is counted once (the first pair of positions found stands for it in the evidence). The exemption is decided
+    // for every pair of positions before its unit pair is marked counted, so an exempt pair never hides a manual one between the same
+    // units; a unit pair with one counted pair is counted, never also listed as exempt.
     pairs(sec * 1000, (a, b) => { if (a.acct === b.acct || a.dir === b.dir) return; if (a.close != null && a.close <= b.open) return;
       const ua = uidOf(a), ub = uidOf(b); const why = ua === ub ? ['Same login'] : link(ua, ub); if (!why.length) return;
       const k = ua === ub ? String(ua) : [ua, ub].sort((x, y) => x - y).join('-');
-      if (copyExempt(a, b) != null) { skip[k] = (skip[k] || 0) + 1; return; }
-      (by[k] = by[k] || { uids: [...new Set([ua, ub])], why: new Set(), v: [] }).v.push([a, b]); why.forEach((w) => by[k].why.add(w)); });
-    Object.entries(by).filter(([, g]) => g.v.length >= minN).forEach(([k, g]) => { const v = g.v; const why = [...g.why]; const ex = skip[k] || 0;
-      out.push({ type: 'hedge', key: 'hedge:' + k, n: v.length, exempt: ex, uids: g.uids, accts: [...new Set(v.flatMap(([a, b]) => [fsOf(a), fsOf(b)]))], when: new Date(v[v.length - 1][1].open).toISOString(),
+      const ex = copyExempt(a, b); if (ex === WAIT) return;
+      const g = (by[k] = by[k] || { uids: [...new Set([ua, ub])], why: new Set(), v: [], seen: new Map(), skip: new Set(), accts: new Set() });
+      const na = unitOf(a), nb = unitOf(b); const uk = na < nb ? na + '|' + nb : nb + '|' + na;
+      if (ex != null) { g.skip.add(uk); return; }
+      why.forEach((w) => g.why.add(w)); g.accts.add(fsOf(a)); g.accts.add(fsOf(b));
+      let e = g.seen.get(uk); if (!e) { e = { pair: [a, b], ua: na, A: new Set(), B: new Set() }; g.seen.set(uk, e); g.v.push(e); }
+      [a, b].forEach((p) => (unitOf(p) === e.ua ? e.A : e.B).add(p.acct)); });
+    const more = (s) => (s.size > 1 ? ` and ${s.size - 1} more` : '');
+    Object.entries(by).filter(([, g]) => g.v.length >= Math.max(1, minN)).forEach(([k, g]) => { const v = g.v.map((e) => e.pair); const why = [...g.why]; const ex = [...g.skip].filter((u) => !g.seen.has(u)).length;
+      out.push({ type: 'hedge', key: 'hedge:' + k, n: v.length, exempt: ex, uids: g.uids, accts: [...g.accts], when: new Date(v[v.length - 1][1].open).toISOString(),
         sum: `Opposite positions in the same market on ${g.uids.length > 1 ? 'linked accounts of ' + g.uids.length + ' sign-ups' : 'two of their own accounts'}, opened within ${sec} seconds and held at the same time, ${v.length} time${v.length === 1 ? '' : 's'}.${g.uids.length > 1 ? ' Linked by: ' + why.join(', ') + '.' : ''}${ex ? ` Not counted: ${ex} brief overlap${ex === 1 ? '' : 's'} from Copy Trading inside their own copy group.` : ''}`,
-        ev: { h: ['Opened', 'Market', 'Account 1', 'Account 2', 'Gap', 'Copy Trading'], rows: v.slice(-10).map(([a, b]) => [iso(a.open), a.market, `${fsOf(a)} ${side(a)} ${num(a.maxSz)} (${usd(a.notional)})`, `${fsOf(b)} ${side(b)} ${num(b.maxSz)} (${usd(b.notional)})`, ((b.open - a.open) / 1000).toFixed(1) + 's', copyNote([a, b])]) },
+        ev: { h: ['Opened', 'Market', 'Account 1', 'Account 2', 'Gap', 'Copy Trading'], rows: g.v.slice(-10).map((e) => { const [a, b] = e.pair; const sa = unitOf(a) === e.ua ? e.A : e.B, sb = sa === e.A ? e.B : e.A;
+          return [iso(a.open), a.market, `${fsOf(a)} ${side(a)} ${num(a.maxSz)} (${usd(a.notional)})${more(sa)}`, `${fsOf(b)} ${side(b)} ${num(b.maxSz)} (${usd(b.notional)})${more(sb)}`, ((b.open - a.open) / 1000).toFixed(1) + 's', copyNote([a, b])]; }) },
         rec: 'Hedging across accounts breaks the rules: one side wins whatever the market does. Hold payouts and close the accounts if confirmed.', link: why }); }); }
 
   if (on.copy !== false && th.copy) { const [sec, minN, pct] = th.copy.map(Number); const fit = (Number.isFinite(pct) && pct > 0 ? pct : 80) / 100; const by = {};

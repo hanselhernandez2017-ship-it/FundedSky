@@ -221,48 +221,77 @@ function canonFills(rows) {
   return rows;
 }
 // Copy Trading between a trader's own accounts (owner, Dec 29 2026; tables in server/trade/copy.sql): which fills a copy order made,
-// and each account's stays in a copy group, for the hedge exemption inside one group (riskperps crossDetect) and the copied / manual
-// tag in the evidence. A fill is copied when a copy result (copy_results: done, partial, or anything that filled) is behind it:
-//   - our engine: through the fill's order (the result's follower order id, or its cid);
-//   - the trading engine, whose mirrored fills carry no order id: a fill on the same account and market (the action's), from
-//     COPY_PTE_WIN before the copy order was sent (the result's time less its latency) to COPY_PTE_WIN after the result last changed.
-// Sets f.copy = { group, action, leader } on those fills and returns { members: [{ group, acct, joined, left }] }. Only accounts that
-// were in a group while the fills were made are looked at; with no copy tables (or no groups) nothing is a copy.
+// which leader fills a copied action came from, and each account's stays in a copy group (with the times it was switched off or the
+// group was paused), for the hedge exemption inside one group (riskperps crossDetect) and the copied / manual tag in the evidence.
+//   - copied fills, exact: the view copy_fills (copy.sql), the one definition the fan-out and Risk share. A fill's order cid (our engine,
+//     through order_id) or its own cid (the trading engine, trade_fills.cid) is 'cp_' + 30 hex with any suffix ('-c', '-1'..., '~tp',
+//     '~sl', '~tpN', ':tp', ':sl') cut at the first '-', '~' or ':', and a copy result of that account holds that base. Any status counts
+//     (a resting copied limit that fills later is the same order); the browser may not send a 'cp_' id (server/trade/api.js ownCid).
+//   - trading engine fills with no cid (mirrored before trade_fills.cid): by account and market, from COPY_PTE_WIN before the copy
+//     order was sent (the result's time less its latency) to COPY_PTE_WIN after the result last changed. Only those fills.
+//   - the leader's own fill that a copied action came from (copy_actions kind 'order'): its order id or cid (leader_order_id, leader_cid),
+//     or for an engine fill with no cid the same account and market around the action. f.lead = { group, action }: the leader's
+//     position and its followers' copies are one unit in the hedge count. It is never a copy tag (the leader placed it).
+// Sets f.copy = { group, action, leader } and f.lead; returns { members: [{ group, acct, role, joined, left, off: [[from, to]] }] }
+// (off: switched off, or the group paused, from the audit rows trade.copy.off / on / pause / resume; to null while still off). Only
+// accounts that were in a group while the fills were made are looked at; with no copy tables (or no groups) nothing is a copy.
 const COPY_PTE_WIN = 5000;
 async function copyTags(fills) {
   const none = { members: [] }; if (!fills || !fills.length) return none;
   try {
     let lo = Infinity, hi = -Infinity; fills.forEach((f) => { const t = +new Date(f.created_at); if (t < lo) lo = t; if (t > hi) hi = t; });
-    const M = await db.all('SELECT group_id, acct_id, joined_at, left_at FROM copy_members WHERE acct_id = ANY($1::bigint[]) AND joined_at <= $3 AND (left_at IS NULL OR left_at >= $2)', [[...new Set(fills.map((f) => String(f.acct_id)))], new Date(lo), new Date(hi)]);
+    const M = await db.all('SELECT id, group_id, acct_id, role, is_on, joined_at, left_at, updated_at FROM copy_members WHERE acct_id = ANY($1::bigint[]) AND joined_at <= $3 AND (left_at IS NULL OR left_at >= $2)', [[...new Set(fills.map((f) => String(f.acct_id)))], new Date(lo), new Date(hi)]);
     if (!M.length) return none;
     const inG = new Set(M.map((m) => String(m.acct_id))); const mine = fills.filter((f) => inG.has(String(f.acct_id)));
-    const oids = [...new Set(mine.filter((f) => f.engine !== 'pte' && f.order_id != null).map((f) => String(f.order_id)))];
-    const cidOf = oids.length ? Object.fromEntries((await db.all('SELECT id, cid FROM trade_orders WHERE id = ANY($1::bigint[])', [oids])).map((o) => [String(o.id), o.cid])) : {};
-    // the exact link (server/trade/copyfan.js): a copied order's cid is 'cp_' + 30 hex (copy_results.follower_cid), its legs and retries
-    // add '~tp' / ':sl' / '-c' / '-1'...; our fills reach it through order_id, engine fills carry it in trade_fills.cid
-    const baseOf = (c) => (typeof c === 'string' && c.startsWith('cp_') ? c.replace(/[~:-].*$/, '') : null);
-    const fcid = (f) => (f.engine === 'pte' ? baseOf(f.cid) : f.order_id != null ? baseOf(cidOf[String(f.order_id)]) : null);
-    const cids = [...new Set(mine.map(fcid).filter(Boolean))];
-    // engine fills without a cid (mirrored before trade_fills.cid): by account and market within the time window, as before
-    const pteAccts = [...new Set(mine.filter((f) => f.engine === 'pte' && !f.cid).map((f) => String(f.acct_id)))];
-    const R = await db.all(`SELECT r.follower_acct, r.group_id, r.action_id, r.follower_order_id, r.follower_cid, r.created_at, r.updated_at, COALESCE(r.latency_ms, 0)::int latency_ms, a.market, a.leader_acct
-      FROM copy_results r JOIN copy_actions a ON a.id = r.action_id
-      WHERE r.follower_acct = ANY($1::bigint[])
-        AND (((r.follower_order_id = ANY($2::text[]) OR r.follower_cid = ANY($3::text[])) AND (r.status IN ('done', 'partial', 'resting') OR r.filled > 0))
-          OR (r.follower_acct = ANY($4::bigint[]) AND (r.status IN ('done', 'partial') OR r.filled > 0) AND r.updated_at >= $5 AND r.created_at <= $6))`,
-    [[...inG], oids, cids, pteAccts, new Date(lo - 60000), new Date(hi + 60000)]);
-    const tag = (r) => ({ group: String(r.group_id), action: String(r.action_id), leader: String(r.leader_acct) });
-    const byOrder = {}, byCid = {}, pte = {};
-    R.forEach((r) => { const a = String(r.follower_acct); if (r.follower_order_id) byOrder[a + '|' + r.follower_order_id] = r; if (r.follower_cid) byCid[a + '|' + r.follower_cid] = r; (pte[a] = pte[a] || []).push(r); });
+    const leaders = [...new Set(M.filter((m) => m.role === 'leader').map((m) => String(m.acct_id)))]; const gids = [...new Set(M.map((m) => String(m.group_id)))];
+    const fids = [...new Set(mine.filter((f) => f.id != null).map((f) => String(f.id)))];
+    // each fill's cid as the database has it (whatever columns the caller read), and the exact copy link
+    const [C, X, G, AU] = await Promise.all([
+      fids.length ? db.all('SELECT f.id, COALESCE(o.cid, f.cid) cid FROM trade_fills f LEFT JOIN trade_orders o ON o.id = f.order_id WHERE f.id = ANY($1::bigint[])', [fids]) : [],
+      fids.length ? db.all('SELECT fill_id, group_id, action_id, leader_acct FROM copy_fills WHERE fill_id = ANY($1::bigint[])', [fids]) : [],
+      db.all('SELECT id, status, updated_at FROM copy_groups WHERE id = ANY($1::bigint[])', [gids]),
+      db.all("SELECT action, target, meta->>'acct' acct, created_at FROM audit WHERE target = ANY($1::text[]) AND action IN ('trade.copy.off', 'trade.copy.on', 'trade.copy.pause', 'trade.copy.resume') ORDER BY id", [gids.map((g) => 'CG' + g)])]);
+    const cidOf = Object.fromEntries(C.map((r) => [String(r.id), r.cid])); const exact = Object.fromEntries(X.map((r) => [String(r.fill_id), r]));
+    const hasCid = (f) => { const c = f.id != null && cidOf[String(f.id)] !== undefined ? cidOf[String(f.id)] : f.cid; return typeof c === 'string' && c !== ''; };
     const PI = require('./pte/instruments'); const canon = (m) => { try { return PI.canon(m); } catch (e) { return m; } };
-    mine.forEach((f) => { const a = String(f.acct_id); let r = null;
-      const c = fcid(f);
-      if (c) r = byCid[a + '|' + c] || null;
-      else if (f.engine === 'pte' && !f.cid) { const t = +new Date(f.created_at);
-        r = (pte[a] || []).find((x) => (!x.market || x.market === f.market || canon(x.market) === f.market) && t >= +new Date(x.created_at) - x.latency_ms - COPY_PTE_WIN && t <= +new Date(x.updated_at) + COPY_PTE_WIN) || null; }
-      if (!r && f.engine !== 'pte' && f.order_id != null) r = byOrder[a + '|' + f.order_id] || null;
-      if (r) f.copy = tag(r); });
-    return { members: M.map((m) => ({ group: String(m.group_id), acct: String(m.acct_id), joined: m.joined_at, left: m.left_at })) };
+    const sameMk = (x, f) => !x.market || x.market === f.market || canon(x.market) === f.market;
+    // engine fills with no cid, the only ones matched by time
+    const blind = mine.filter((f) => f.engine === 'pte' && !hasCid(f) && !exact[String(f.id)]);
+    const blindF = [...new Set(blind.map((f) => String(f.acct_id)))]; const blindL = blindF.filter((a) => leaders.includes(a));
+    const lead = mine.filter((f) => leaders.includes(String(f.acct_id)));
+    const lkeys = [...new Set(lead.flatMap((f) => [f.engine !== 'pte' && f.order_id != null ? String(f.order_id) : null, cidOf[String(f.id)] || null]).filter(Boolean))];
+    const [R, LA] = await Promise.all([
+      blindF.length ? db.all(`SELECT r.follower_acct, r.group_id, r.action_id, r.created_at, r.updated_at, COALESCE(r.latency_ms, 0)::int latency_ms, a.market, a.leader_acct
+        FROM copy_results r JOIN copy_actions a ON a.id = r.action_id
+        WHERE r.follower_acct = ANY($1::bigint[]) AND (r.status IN ('done', 'partial') OR r.filled > 0) AND r.updated_at >= $2 AND r.created_at <= $3`, [blindF, new Date(lo - 60000), new Date(hi + 60000)]) : [],
+      lead.length ? db.all(`SELECT id, group_id, leader_acct, market, leader_cid, leader_order_id, created_at, COALESCE(ready_at, created_at) ready_at FROM copy_actions
+        WHERE kind = 'order' AND leader_acct = ANY($1::bigint[]) AND (leader_order_id = ANY($2::text[]) OR leader_cid = ANY($2::text[])
+          OR (leader_acct = ANY($3::bigint[]) AND ready_at >= $4 AND created_at <= $5))`, [leaders, lkeys, blindL, new Date(lo - 60000), new Date(hi + 60000)]) : []]);
+    const byL = {}; LA.forEach((x) => { const a = String(x.leader_acct); [x.leader_order_id, x.leader_cid].forEach((k) => { if (k) byL[a + '|' + k] = x; }); });
+    const near = (list, f, from, to) => { const t = +new Date(f.created_at); return (list || []).find((x) => sameMk(x, f) && t >= from(x) - COPY_PTE_WIN && t <= to(x) + COPY_PTE_WIN) || null; };
+    const pte = {}; R.forEach((r) => { (pte[String(r.follower_acct)] = pte[String(r.follower_acct)] || []).push(r); });
+    const ltime = {}; LA.forEach((x) => { (ltime[String(x.leader_acct)] = ltime[String(x.leader_acct)] || []).push(x); });
+    const isBlind = new Set(blind);
+    mine.forEach((f) => { const a = String(f.acct_id); const x = exact[String(f.id)];
+      if (x) f.copy = { group: String(x.group_id), action: String(x.action_id), leader: String(x.leader_acct) };
+      else if (isBlind.has(f)) { const r = near(pte[a], f, (y) => +new Date(y.created_at) - y.latency_ms, (y) => +new Date(y.updated_at)); if (r) f.copy = { group: String(r.group_id), action: String(r.action_id), leader: String(r.leader_acct) }; }
+      if (f.copy || !leaders.includes(a)) return;
+      const c = cidOf[String(f.id)]; let l = (f.engine !== 'pte' && f.order_id != null && byL[a + '|' + f.order_id]) || (c && byL[a + '|' + c]) || null;
+      if (!l && isBlind.has(f)) l = near(ltime[a], f, (y) => +new Date(y.created_at), (y) => +new Date(y.ready_at));
+      if (l) f.lead = { group: String(l.group_id), action: String(l.id) }; });
+    // off times: per group (paused) and per group and account (switched off), from the audit rows; a state with no row behind it
+    // (older data) counts from the row's last change
+    const paused = {}, off = {}; const openAt = {};
+    AU.forEach((r) => { const g = String(r.target).slice(2); const t = +new Date(r.created_at); const grp = r.action === 'trade.copy.pause' || r.action === 'trade.copy.resume'; if (!grp && !r.acct) return;
+      const k = grp ? 'g' + g : 'm' + g + '|' + r.acct; const L = grp ? (paused[g] = paused[g] || []) : (off[g + '|' + r.acct] = off[g + '|' + r.acct] || []);
+      if (r.action === 'trade.copy.pause' || r.action === 'trade.copy.off') { if (openAt[k] == null) openAt[k] = t; }
+      else if (openAt[k] != null) { L.push([openAt[k], t]); openAt[k] = null; } });
+    Object.entries(openAt).forEach(([k, t]) => { if (t == null) return; if (k[0] === 'g') (paused[k.slice(1)] = paused[k.slice(1)] || []).push([t, null]); else (off[k.slice(1)] = off[k.slice(1)] || []).push([t, null]); });
+    G.forEach((g) => { const id = String(g.id); if (g.status === 'paused' && !(paused[id] || []).some((x) => x[1] == null)) (paused[id] = paused[id] || []).push([+new Date(g.updated_at), null]); });
+    M.forEach((m) => { const k = m.group_id + '|' + m.acct_id; if (!m.is_on && !(off[k] || []).some((x) => x[1] == null)) (off[k] = off[k] || []).push([+new Date(m.updated_at), null]); });
+    const iso = (t) => (t == null ? null : new Date(t).toISOString());
+    return { members: M.map((m) => ({ group: String(m.group_id), acct: String(m.acct_id), role: m.role, joined: m.joined_at, left: m.left_at,
+      off: (paused[String(m.group_id)] || []).concat(off[m.group_id + '|' + m.acct_id] || []).map(([x, y]) => [iso(x), iso(y)]) })) };
   } catch (e) { console.error('[risk] copy tags', e.message); return none; }
 }
 async function perpsData(since) {
@@ -674,11 +703,11 @@ async function evidence(code, days) {
   const mineIds = tas.map((t) => t.id); const T = (k) => cfg[k].th.map(Number);
   const win = Math.max(T('copy')[0] || 0, T('group')[1] || 0, 1);
   const [own, near] = mineIds.length ? await Promise.all([
-    db.all('SELECT f.id, f.acct_id, f.order_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE f.acct_id = ANY($1::bigint[]) AND f.created_at > $2 ORDER BY f.id', [mineIds, new Date(+since - LOOKBACK)]),
+    db.all('SELECT f.id, f.acct_id, f.order_id, f.cid, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE f.acct_id = ANY($1::bigint[]) AND f.created_at > $2 ORDER BY f.id', [mineIds, new Date(+since - LOOKBACK)]),
     // other traders' opening fills on the same market within the copy / group window of one of this person's opening fills. The
     // market is matched under its old and current id too (AAPL-PERP / XYZ-AAPL-PERP): a wider read only, canonFills decides the
     // market each fill is on and crossDetect pairs by that
-    db.all(`SELECT DISTINCT f2.id, f2.acct_id, f2.order_id, f2.market, f2.side, f2.sz::float sz, f2.px::float px, f2.realized::float realized, f2.kind, f2.epoch, f2.created_at, t2.engine FROM trade_fills f1
+    db.all(`SELECT DISTINCT f2.id, f2.acct_id, f2.order_id, f2.cid, f2.market, f2.side, f2.sz::float sz, f2.px::float px, f2.realized::float realized, f2.kind, f2.epoch, f2.created_at, t2.engine FROM trade_fills f1
       JOIN trade_fills f2 ON f2.market = ANY(ARRAY[f1.market, 'XYZ-' || f1.market, regexp_replace(f1.market, '^XYZ-', '')]) AND f2.created_at BETWEEN f1.created_at - make_interval(secs => $3) AND f1.created_at + make_interval(secs => $3) AND f2.acct_id <> ALL($1::bigint[])
       JOIN trade_accounts t2 ON t2.id = f2.acct_id AND t2.kind <> 'practice' AND t2.fs_account IS NOT NULL
       WHERE f1.acct_id = ANY($1::bigint[]) AND f1.created_at > $2 AND f1.kind = 'trade' AND f1.realized = 0 AND f2.kind = 'trade' AND f2.realized = 0 LIMIT 20000`, [mineIds, since, win])]) : [[], []];
