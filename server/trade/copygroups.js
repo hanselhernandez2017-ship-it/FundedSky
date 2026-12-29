@@ -147,12 +147,14 @@ const memberView = (m) => ({ acct: +m.acct_id, name: nameOf({ id: m.acct_id, kin
 // groups with their members: live members, or for an ended group the ones still in it when it ended
 async function views(q, G) {
   if (!G.length) return [];
-  const M = await q.all(`SELECT m.*, a.kind, a.status, a.fs_account, a.start_balance FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id JOIN copy_groups g ON g.id = m.group_id
+  const M = await q.all(`SELECT m.*, a.kind, a.status, a.fs_account, a.start_balance, a.engine, a.pay_lock, (SELECT f.comp FROM accounts f WHERE f.id = a.fs_account) AS comp FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id JOIN copy_groups g ON g.id = m.group_id
     WHERE m.group_id = ANY($1::bigint[]) AND (m.left_at IS NULL OR (g.ended_at IS NOT NULL AND m.left_at >= g.ended_at)) ORDER BY m.joined_at, m.id`, [G.map((g) => g.id)]);
   return G.map((g) => { const mine = M.filter((m) => m.group_id === g.id); const L = mine.find((m) => m.role === 'leader');
     return { id: +g.id, code: 'CG' + g.id, engine: g.engine, status: g.status, pausedReason: g.status === 'paused' ? g.paused_reason : null, pausedBy: g.status === 'paused' ? g.paused_by || null : null,
       endedReason: g.ended_reason || null, endedBy: g.status === 'ended' ? g.ended_by || null : null,
       maxFollowers: MAX[g.engine], createdAt: iso(g.created_at), updatedAt: iso(g.updated_at), endedAt: iso(g.ended_at),
+      // a paused group: whether the trader can resume it now, else the server's reason (resumeRefusal)
+      ...(g.status === 'paused' ? { resume: (() => { const w = resumeRefusal(g, L ? Object.assign({}, L, { id: L.acct_id }) : null); return w ? { ok: false, why: w } : { ok: true, why: null }; })() } : {}),
       leader: L ? memberView(L) : null, followers: mine.filter((m) => m.role === 'follower').map(memberView) }; });
 }
 const viewOf = async (q, id) => (await views(q, await q.all('SELECT * FROM copy_groups WHERE id=$1', [id])))[0] || null;
@@ -347,14 +349,20 @@ async function pause(userId, groupId, opt) {
   });
   if (out.changed) emit('pause', out.g, [], o.by || 'trader'); return out.view;
 }
+// why a paused group can't be resumed now (null: it can). The same sentence resume() answers and the group view shows (resume.why),
+// so SkyX shows the reason instead of a Resume button that would be refused.
+function resumeRefusal(g, L, by) {
+  if (g.paused_by === 'staff' && by !== 'staff') return 'FundedSky Support paused copying for this group. Contact Support to resume it.';
+  const w = L ? cannot(L) : "it isn't in this group any more"; if (w) return `${L ? nameOf(L) : 'The leader'} can't lead right now: ${w}. Copying stays paused.`;
+  return null;
+}
 async function resume(userId, groupId, opt) {
   const o = opt || {};
   const out = await txn(async (t) => {
     const g = await lockGroup(t, userId, groupId); live(g);
     if (g.status === 'active') return { g, changed: false, view: await viewOf(t, g.id) };
-    if (g.paused_by === 'staff' && o.by !== 'staff') bad('FundedSky Support paused copying for this group. Contact Support to resume it.', 409);
     const L = await t.one(`${ACCT} WHERE ta.id=$1`, [g.leader_acct]);
-    const w = cannot(L); if (w) bad(`${nameOf(L)} can't lead right now: ${w}. Copying stays paused.`, 409);
+    const no = resumeRefusal(g, L, o.by); if (no) bad(no, 409);
     await t.q("UPDATE copy_groups SET status='active', paused_reason=NULL, paused_by=NULL, updated_at=now() WHERE id=$1", [g.id]);
     await audit(t, o.actor || userId, 'resume', g, [g.leader_acct], { by: o.by || 'trader', was: g.paused_reason });
     return { g, changed: true, view: await viewOf(t, g.id) };

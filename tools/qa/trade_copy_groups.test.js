@@ -14,6 +14,9 @@ const crypto = require('crypto');
 
 const URL_OK = (() => { try { const u = new URL(process.env.DATABASE_URL || ''); return ['localhost', '127.0.0.1', '::1'].includes(u.hostname) && /^\/fs(_[a-z0-9_]+)?$/.test(u.pathname); } catch (e) { return false; } })();
 const DB_OK = URL_OK && process.env.NODE_ENV !== 'production' && !Object.keys(process.env).some((k) => /^RAILWAY_/.test(k));
+// it makes users and trade accounts (left behind if a run stops half way): never on the main local database unless asked for
+const ON_MAIN = (() => { try { return new URL(process.env.DATABASE_URL || '').pathname === '/fs'; } catch (e) { return false; } })();
+if (ON_MAIN && process.env.FS_ALLOW_MAIN !== '1') { console.error('trade_copy_groups.test.js: refusing to run against the main fs database (use a lane database, or set FS_ALLOW_MAIN=1).'); process.exit(1); }
 if (!DB_OK) process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
 const db = require('../../server/db');
 const CG = require('../../server/trade/copygroups');

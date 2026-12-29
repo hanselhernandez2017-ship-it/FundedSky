@@ -85,6 +85,7 @@ label.cp-row.off,.cp-row[aria-disabled=true]{cursor:default}
   .cp-foot .cp-fr{flex:1}
   .cp-foot .cp-fr>.btn{flex:1;min-width:0}
   .cp-foot .cp-fr>.btn[data-switch]{flex:2}
+  .cp-foot .cp-fr>.btn[data-cp=pause]{flex:0 0 auto;white-space:nowrap;padding:0 var(--sp-12)}
   .cp-foot .cp-fl>.btn{padding:0 var(--sp-12)}
   .cp-consent{min-height:44px}
 }
@@ -180,3 +181,6 @@ html.t2-phone .t2-tlink{min-height:44px;margin-top:0}
 .cp-why-pill{display:inline-block;margin-right:var(--sp-6);font-weight:600;color:var(--tx)}
 /* desktop: toasts sit under a dialog's scrim; the hedging warning must be readable beside the confirm it is about */
 html.t2-locked:not(.t2-phone) .t2-toasts:has(>[data-key="copy-hedge"]){z-index:60}
+/* the paused banner's Resume Copying, or the reason it can't be resumed yet */
+.cp-bact{margin-top:var(--sp-6)}
+.cp-bwhy{margin-top:var(--sp-4);font-size:12px;color:var(--mu)}

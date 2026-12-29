@@ -207,6 +207,8 @@ function create(deps) {
     // copied open orders ({ id, leg 'entry' | 'tp' | 'sl', market }), entries first
     copiedOpen: async (f, market) => (await D().all("SELECT id, type, market, cid FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') AND cid LIKE 'cp\\_%' AND ($2::text IS NULL OR market=$2) ORDER BY parent_id NULLS FIRST, id", [f.id, market || null]))
       .map((x) => ({ id: String(x.id), cid: x.cid, leg: x.type === 'tp' || x.type === 'sl' ? x.type : 'entry', market: x.market })),
+    // the whole-position TP / SL legs open on the follower in this market (Set or Moved in a copied TP / SL's result)
+    posLegs: async (f, market) => new Set((await D().all("SELECT type FROM trade_orders WHERE acct_id=$1 AND market=$2 AND type IN ('tp','sl') AND parent_id IS NULL AND status='open'", [f.id, market])).map((x) => x.type)),
     // the follower's own leg of a copied entry (its TP or SL), still open or waiting
     async legOf(f, entryId, leg) { const r = await D().one("SELECT id FROM trade_orders WHERE acct_id=$1 AND parent_id=$2 AND type=$3 AND status IN ('open','waiting') ORDER BY id LIMIT 1", [f.id, String(entryId), leg]); return r ? String(r.id) : null; },
     run: (fn) => fn()
@@ -236,6 +238,7 @@ function create(deps) {
       return out.sort((x, y) => (x.leg === 'entry' ? 0 : 1) - (y.leg === 'entry' ? 0 : 1));
     },
     legOf: async (f, entryId, leg) => String(entryId) + ':' + leg,
+    posLegs: async (f, market) => new Set((await PT().copyBook(f, market)).open.filter((x) => x.leg === 'tp' || x.leg === 'sl').map((x) => x.leg)),
     run: (fn) => PT().asCopy(fn)
   };
   const adapter = (row) => ((row && row.engine) === 'pte' ? PX : FS);
@@ -648,24 +651,32 @@ function create(deps) {
   // The engine cancelled one of a leader's resting orders by itself (at fill time: margin, a position or open-interest cap, the leader's
   // own rules or risk settings, a close-only or delisted market; or a reset, a closed position): the copies on the followers would fill
   // without it. Found from the followers' side: a copied order still open (this group, the follower's current stay) whose leader order
-  // is cancelled, not by the trader (their cancel is copied as it happens). One 'cancel' action per leader order (leader_cid
-  // 'sys-<order id>', so once and restart-safe: the sweeper looks every few seconds, an 'acct' event of the leader at once). Our engine only.
-  const SYS_SCAN = `SELECT DISTINCT x.group_id, x.leader_acct, x.leader_order_id, x.market, o.reason
-    FROM trade_orders fo
+  // is cancelled. Not by the trader: their cancel is copied as it happens, so it is picked up only as a retry, once the group's queue is
+  // empty and the leader order was cancelled more than 10 s ago (the copied cancel failed or missed it). One 'cancel' action per leader
+  // order and cause (leader_cid 'sys-<order id>' / 'retry-<order id>', so once each and restart-safe: the sweeper looks every few
+  // seconds, an 'acct' event of the leader at once). Our engine only.
+  // Bounded: it starts from the followers' open copied orders (a MATERIALIZED CTE over the open-orders partial index trade_orders_open),
+  // never from every order on an account or every action of a group.
+  const SYS_SCAN = `WITH fo AS MATERIALIZED (SELECT id, acct_id FROM trade_orders WHERE status IN ('open','waiting') AND cid LIKE 'cp\\_%')
+    SELECT DISTINCT x.group_id, x.leader_acct, x.leader_order_id, x.market, o.reason, CASE WHEN o.reason = 'Cancelled by you' THEN 'retry-' ELSE 'sys-' END AS pre
+    FROM fo
     JOIN copy_results r ON r.follower_acct = fo.acct_id AND r.follower_order_id = fo.id::text
     JOIN copy_actions x ON x.id = r.action_id AND x.kind = 'order'
     JOIN copy_groups g ON g.id = x.group_id AND g.status <> 'ended' AND g.engine = 'fs' AND g.leader_acct = x.leader_acct
     JOIN copy_members m ON m.group_id = g.id AND m.acct_id = fo.acct_id AND m.left_at IS NULL AND r.created_at >= m.joined_at
     JOIN trade_orders o ON o.acct_id = x.leader_acct AND o.id = CASE WHEN x.leader_order_id ~ '^[0-9]{1,18}$' THEN x.leader_order_id::bigint END
-    WHERE fo.status IN ('open','waiting') AND fo.cid LIKE 'cp\\_%' AND o.status = 'cancelled' AND COALESCE(o.reason, '') <> 'Cancelled by you'
-      AND ($1::bigint IS NULL OR x.leader_acct = $1)
-      AND NOT EXISTS (SELECT 1 FROM copy_actions c WHERE c.leader_acct = x.leader_acct AND c.kind = 'cancel' AND c.leader_cid = 'sys-' || x.leader_order_id)
+    WHERE o.status = 'cancelled' AND ($1::bigint IS NULL OR x.leader_acct = $1)
+      AND (o.reason <> 'Cancelled by you' OR (o.updated_at < now() - interval '10 seconds' AND NOT EXISTS (SELECT 1 FROM copy_actions q WHERE q.group_id = g.id AND q.state <> 'done')))
+      AND NOT EXISTS (SELECT 1 FROM copy_actions c WHERE c.leader_acct = x.leader_acct AND c.kind = 'cancel'
+        AND c.leader_cid = (CASE WHEN o.reason = 'Cancelled by you' THEN 'retry-' ELSE 'sys-' END) || x.leader_order_id)
     LIMIT 200`;
   async function sysCancels(leaderAcct) {
     const R = await D().all(SYS_SCAN, [leaderAcct || null]);
     for (const x of R) {
+      const retry = x.pre === 'retry-';
       const r = await D().q(`INSERT INTO copy_actions(group_id,leader_acct,kind,market,leader_cid,leader_order_id,payload,state,ready_at) VALUES($1,$2,'cancel',$3,$4,$5,$6,'ready',now())
-        ON CONFLICT (leader_acct, kind, leader_cid) WHERE leader_cid IS NOT NULL DO NOTHING`, [x.group_id, x.leader_acct, x.market, 'sys-' + x.leader_order_id, x.leader_order_id, JSON.stringify({ id: String(x.leader_order_id), sys: true, why: clean(x.reason, 200) || null, res: {} })]);
+        ON CONFLICT (leader_acct, kind, leader_cid) WHERE leader_cid IS NOT NULL DO NOTHING`, [x.group_id, x.leader_acct, x.market, x.pre + x.leader_order_id, x.leader_order_id,
+        JSON.stringify(Object.assign({ id: String(x.leader_order_id), sys: true, why: clean(x.reason, 200) || null, res: {} }, retry ? { retry: true } : {}))]);
       if (r.rowCount) kick(x.group_id);
     }
     return R.length;
@@ -705,8 +716,12 @@ function create(deps) {
         const trail = p.trail != null && p.trail !== '' && p.trail !== false;
         if (trail && (f.row.engine || 'fs') === 'fs') x.trail = p.trail;
         if (!Object.keys(x).length) return put(f, trail ? { status: 'skipped', code: 'rule', reason: "This order would break a rule on this account (trailing stops aren't available)." + LATER } : { status: 'noop', code: 'noop', reason: 'Nothing to change on this account.' });
+        // the result says what happened: Removed (every value cleared), Moved (each value set was already there), else Set
+        const want = ['tp', 'sl'].filter((k) => Object.prototype.hasOwnProperty.call(x, k)); const setKeys = want.filter((k) => x[k] != null);
+        let had = null; if (setKeys.length) { try { had = await A.run(() => A.posLegs(f.row, market)); } catch (e) { had = null; } }
         await A.run(() => A.tpsl(f.row, market, x));
-        return put(f, { status: 'done', code: 'done', reason: 'Set the TP / SL on the copied position.' });
+        const verb = !setKeys.length && want.length ? 'Removed' : had && setKeys.length && setKeys.every((k) => had.has(k)) ? 'Moved' : 'Set';
+        return put(f, { status: 'done', code: 'done', reason: `${verb} the TP / SL on the copied position.` });
       } catch (e) { return put(f, reasonOf(e, { label, sym })); }
     }));
   }

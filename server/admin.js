@@ -278,8 +278,17 @@ async function acctRows(cat, rows) {
   const ordBy = await passedOrds(rows); await require('./trade/bridge').preload(rows);
   const roots = [...new Set(rows.map((a) => rootOf(cat, a)).filter(Boolean))]; const kin = {};
   if (roots.length) (await db.all("SELECT id, kind, stage, steps FROM accounts WHERE id = ANY($1::text[]) OR steps->>'root' = ANY($1::text[])", [roots])).forEach((x) => { const rt = roots.includes(x.id) && !(x.steps || {}).root ? x.id : (x.steps || {}).root; if (!rt) return; const o = kin[rt] = kin[rt] || {}; if (x.kind === 'funded') o.fd = x.id; else if (Number(x.stage) === 2) o.p2 = x.id; else o.p1 = x.id; });
-  return rows.map((a) => acctRow(cat, a, openBy, cbBy, ordBy, kin));
+  // an account whose rules can't be worked out (a plan size the catalogue doesn't list, e.g. classic 30000) is left out of the list with
+  // a log line (at most once an hour per account), so one bad row never fails a whole board
+  const out = [];
+  for (const a of rows) {
+    try { out.push(acctRow(cat, a, openBy, cbBy, ordBy, kin)); } catch (e) {
+      const at = BAD_ROW.get(a.id) || 0; if (Date.now() - at > 3600e3) { BAD_ROW.set(a.id, Date.now()); console.error(`[admin] account ${a.id} left out of the list: its rules could not be worked out (plan ${a.plan}, size ${a.size}): ${e && e.message}`); }
+    }
+  }
+  return out;
 }
+const BAD_ROW = new Map();
 function router(h) {
   const r = express.Router();
   // Run one of this router's own routes for a stored approval, as the approving staff member
@@ -1957,4 +1966,4 @@ function router(h) {
   return r;
 }
 // secondPerson / dropStale / ruleOn: the same two-person approvals for other back-office routers (server/trade/adminapi.js staff Close)
-module.exports = { router, healthWarnings, secondPerson, dropStale, ruleOn };
+module.exports = { router, healthWarnings, secondPerson, dropStale, ruleOn, _acctRows: acctRows };

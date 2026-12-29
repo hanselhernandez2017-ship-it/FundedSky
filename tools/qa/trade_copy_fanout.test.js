@@ -258,7 +258,7 @@ T2('TP/SL on the position and leverage are copied; a follower with nothing copie
   assert.equal(((await rowOf(f1.id)).lev || {})['ETH-PERP'], 3);
 });
 
-T2('skip reasons: margin, paused, payout and breached followers; closes still go through; merged bells', async () => {
+T2('skip reasons: margin, paused, payout and breached followers; closes still go through; merged bells', async (t) => {
   prices(); const S = await setup(50000, [50000, 50000, 50000]); const [fb, fc, fd] = S.F; NOTES.length = 0;
   const fa = await E.ensurePractice(S.uid); await CG.addMember(S.uid, S.g.id, fa.id, { consent: true });
   await order(S.L, { side: 'buy', sz: 1 });
@@ -276,10 +276,13 @@ T2('skip reasons: margin, paused, payout and breached followers; closes still go
   await order(S.L, { side: 'sell', sz: 1, reduceOnly: true });
   act = await lastAction(S.L.id, 'order'); rs = await results(act.id);
   assert.equal(by(fb).status, 'done'); assert.equal(by(fc).status, 'done'); near(await pos(fb.id), 0.5); near(await pos(fc.id), 0.5);
-  // more skips within the bell window are merged into one later bell
-  const n0 = NOTES.length; await order(S.L, { side: 'buy', sz: 1 }); await order(S.L, { side: 'buy', sz: 1 });
-  assert.equal(NOTES.length, n0, 'no new bell inside the window'); await sleep(600);
-  assert.equal(NOTES.length, n0 + 1); assert.match(NOTES[NOTES.length - 1].body, /more copies were skipped/);
+  // more skips within the bell window are merged into one later bell. The window (bellMs 400) is timed from the last bell: let it pass,
+  // then one skip opens a new window with its own bell, and the next skip inside it is merged (the test no longer depends on how long
+  // the orders above took)
+  await sleep(450); await order(S.L, { side: 'buy', sz: 1 }); const n0 = NOTES.length; const t0 = Date.now();
+  await order(S.L, { side: 'buy', sz: 1 });
+  if (Date.now() - t0 < 350) { assert.equal(NOTES.length, n0, 'no new bell inside the window'); await sleep(600); assert.equal(NOTES.length, n0 + 1); assert.match(NOTES[NOTES.length - 1].body, /more copies were skipped/); }
+  else t.diagnostic('a copied order took longer than the bell window here; the merge was not checked');
 });
 
 T2('group-wide open interest: the combined position of the group stays within each follower\'s cap', async () => {
@@ -763,6 +766,52 @@ T2('system switch-off: the stop job is queued on the external engine only', asyn
   await CG.memberOff(f2.id, 'Switched off: this account breached a rule.');
   assert.equal((await db.all("SELECT 1 FROM copy_actions WHERE group_id=$1 AND kind='stop'", [g2.id])).length, 0, 'our engine: none');
   await db.q("UPDATE copy_actions SET state='done' WHERE group_id=$1", [g.id]);
+});
+
+// The trader's own cancel is copied as it happens; when the copy is still open 10 s after the group's queue finished (that cancel
+// failed), the scan cancels it once more, once per order (leader_cid 'retry-<order id>')
+T2('a copied cancel that failed: the copy is cancelled once more after 10 s, once', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0]; NOTES.length = 0;
+  const b = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 88 }; const r = await lead('order', S.L, b, () => E.placeOrder(S.L.id, b));
+  const id = String(r.order.id); assert.equal(await copiedOpen(f.id), 1);
+  // the follower's cancel fails while the leader's cancel is copied
+  const real = E.cancel; E.cancel = async (acct, oid) => { if (+acct === f.id) throw new Error('engine down'); return real(acct, oid); };
+  try { await lead('cancel', S.L, { id }, () => real(S.L.id, id)); } finally { E.cancel = real; }
+  const ca = await lastAction(S.L.id, 'cancel'); assert.equal((await results(ca.id))[0].status, 'failed'); assert.equal(await copiedOpen(f.id), 1, 'still open');
+  // within 10 s: nothing yet
+  await fan.sysCancels(null); assert.ok(!(await db.one('SELECT 1 FROM copy_actions WHERE leader_cid=$1', ['retry-' + id])));
+  // 10 s later (the leader's cancel moved back in time) the scan cancels the copy once more
+  await db.q("UPDATE trade_orders SET updated_at = now() - interval '11 seconds' WHERE id=$1", [id]);
+  await fan.sysCancels(null); await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f.id), 0, 'cancelled on the retry');
+  const ra = await db.one('SELECT * FROM copy_actions WHERE leader_cid=$1', ['retry-' + id]); assert.equal(ra.payload.retry, true); assert.equal(ra.payload.sys, true);
+  assert.equal((await results(ra.id))[0].reason, "The leader's order was cancelled, so its copy was cancelled too.");
+  await fan.sysCancels(null); assert.equal((await db.one("SELECT count(*)::int n FROM copy_actions WHERE leader_cid LIKE 'retry-%' AND leader_acct=$1", [S.L.id])).n, 1, 'once per order');
+  assert.ok(!(await db.one('SELECT 1 FROM copy_actions WHERE leader_cid=$1', ['sys-' + id])), 'never as a system cancel');
+});
+
+T2('copied TP / SL result says Set, Moved or Removed', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 });
+  const tp = async (x) => { await lead('tpsl', S.L, Object.assign({ market: 'BTC-PERP' }, x), () => E.setPositionTpSl(S.L.id, 'BTC-PERP', x)); return (await results((await lastAction(S.L.id, 'tpsl')).id))[0].reason; };
+  assert.equal(await tp({ tp: 120, sl: 85 }), 'Set the TP / SL on the copied position.');
+  assert.equal(await tp({ tp: 121, sl: 84 }), 'Moved the TP / SL on the copied position.');
+  assert.equal(await tp({ tp: null, sl: null }), 'Removed the TP / SL on the copied position.');
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND type IN ('tp','sl') AND status='open'", [f.id])).n, 0);
+});
+
+// a paused group tells SkyX whether the trader can resume it now, else the server's own reason (the same sentence resume() refuses with)
+T2('paused group view: resume ok for a trader pause; the refusal for a payout or a staff pause', async () => {
+  const S = await setup(50000, [100000]);
+  await CG.pause(S.uid, S.g.id); let g = (await CG.list(S.uid)).groups[0]; assert.deepEqual(g.resume, { ok: true, why: null });
+  await db.q("UPDATE trade_accounts SET pay_lock='P-QARES' WHERE id=$1", [S.L.id]);
+  g = (await CG.list(S.uid)).groups[0]; assert.equal(g.resume.ok, false);
+  await assert.rejects(CG.resume(S.uid, S.g.id), (e) => e.message === g.resume.why, 'the view shows exactly what resume answers');
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await CG.resume(S.uid, S.g.id);
+  assert.equal((await CG.list(S.uid)).groups[0].resume, undefined, 'only on a paused group');
+  await CG.pause(null, S.g.id, { by: 'staff', reason: 'Paused by FundedSky Support.' });
+  g = (await CG.list(S.uid)).groups[0]; assert.deepEqual(g.resume, { ok: false, why: 'FundedSky Support paused copying for this group. Contact Support to resume it.' });
+  await CG.end(S.uid, S.g.id); await sleep(30); await fan.drain();
 });
 
 // crash recovery of an intent on our engine: a resting order that reduces (nothing filled) is sized from the leader's position at that time

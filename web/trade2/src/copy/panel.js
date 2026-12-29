@@ -64,6 +64,24 @@ const who = (a, extra) => '<span class="cp-who"><b class="ac-full">' + nameHtml(
 const kindWord = (a) => esc(a.program === 'Competition' ? 'Competition' : phaseLabel(a));
 const spin = '<i class="cp-spin" aria-hidden="true"></i>';
 const banner = (tone, title, text) => '<div class="cp-banner ' + tone + '" role="' + (tone === 'no' ? 'alert' : 'status') + '">' + (tone === 'wa' ? ICON.pause : ICON.warn) + '<div><b>' + esc(title) + '</b><p>' + esc(text) + '</p></div></div>';
+/* why the group is paused, from who paused it and the server's reason */
+function pausedText(g) {
+  const r = g.pausedReason || '';
+  if (g.pausedBy === 'trader') return 'You paused copying. Nothing new is copied. Followers keep their open positions.';
+  if (g.pausedBy === 'staff') return 'FundedSky Support paused copying for this group. Contact Support for details.';
+  if (/payout/i.test(r)) return 'The leader has a payout request. Copying resumes by itself when it\u2019s paid, denied or cancelled.';
+  const cause = r.replace(/^Paused:\s*/i, '').replace(/\.?\s*$/, '');
+  const keep = /breach|liquidat/i.test(r) ? 'Followers keep their open positions and every TP / SL on them.' : 'Followers keep their open positions.';
+  return (cause ? cause.charAt(0).toUpperCase() + cause.slice(1) + '. ' : '') + 'Nothing new is copied. ' + keep;
+}
+/* the paused banner: why, then Resume Copying when the server would allow it, else the server's reason (not when the banner already
+   says it: a staff pause, or a payout still open on a payout pause) */
+function pausedBanner(g, title, busy) {
+  const r = g.resume || { ok: true };
+  const act = r.ok ? '<div class="cp-bact"><button type="button" class="btn sm pri" data-cp="resume"' + (busy ? ' disabled' : '') + '>' + (busy === 'resume' ? '<i class="cp-spin" aria-hidden="true"></i>Resuming\u2026' : 'Resume Copying') + '</button></div>'
+    : r.why && g.pausedBy !== 'staff' && !(/payout/i.test(g.pausedReason || '') && /payout/i.test(r.why)) ? '<p class="cp-bwhy">' + esc(r.why) + '</p>' : '';
+  return '<div class="cp-banner wa" role="status">' + ICON.pause + '<div><b>' + esc(title) + '</b><p>' + esc(pausedText(g)) + '</p>' + act + '</div></div>';
+}
 const foot = (left, right) => '<div class="cp-foot">' + (left ? '<div class="cp-fl">' + left + '</div>' : '') + '<div class="cp-fr">' + right + '</div></div>';
 const btn = (act, label, cls = '', off = false) => '<button type="button" class="btn ' + cls + '" data-cp="' + act + '"' + (off ? ' disabled' : '') + '>' + label + '</button>';
 
@@ -216,12 +234,13 @@ function mountCopy(el, ctx, o) {
         + '<p class="cp-hint">A new follower copies only orders you place from now on. It doesn\u2019t copy positions already open.</p></div>';
     } else if (!paused && room > 0 && addable.some((x) => !x.why)) adder = '<button type="button" class="cp-addlink" data-cp="add">' + ICON.plus + 'Add Follower</button>';
     return '<div class="cp-body"><p class="cp-intro">' + (paused ? 'Copying is paused.' : 'Changes apply from the next order. Switching a follower off or removing it keeps its open positions and cancels its copied pending orders.') + '</p>'
-      + (paused ? banner('wa', 'Copying Paused' + (down ? ' \u00b7 ' + noOf(ctx, g.leader) + ' ' + downWord : ''), down ? 'Nothing new is copied. Followers keep their open positions and their own TP / SL.' : 'Nothing new is copied. Followers keep their open positions.') : '')
+      + (paused ? pausedBanner(g, 'Copying Paused' + (down ? ' \u00b7 ' + noOf(ctx, g.leader) + ' ' + downWord : ''), st.busy) : '')
       + (st.error ? banner('no', st.error.title, st.error.text) : '')
       + '<div class="cp-lab">Leader</div><div class="cp-leadcard">' + (L ? tile(L, 'cpg', !!down) + who(L, down ? downWord : esc(sinceText(g))) : '')
       + (paused ? '<span class="pill wa">Paused</span>' : copyPill({ copy: { role: 'leader', status: 'active' } })) + '</div>'
       + '<div class="cp-lab">Followers <span>' + count + '</span></div><div class="cp-list">' + rows + '</div>' + adder + '</div>'
-      + foot(btn('stop', 'Stop Copying', 'danger', !!st.busy), paused ? btn('newleader', st.busy === 'leader' ? spin + 'Stopping\u2026' : 'Pick A New Leader', 'pri' + (st.busy === 'leader' ? ' busy' : ''), !!st.busy) : btn('close', 'Done'));
+      + foot(btn('stop', 'Stop Copying', 'danger', !!st.busy), paused ? btn('newleader', st.busy === 'leader' ? spin + 'Stopping\u2026' : 'Pick A New Leader', 'pri' + (st.busy === 'leader' ? ' busy' : ''), !!st.busy)
+        : btn('pause', st.busy === 'pause' ? spin + 'Pausing\u2026' : 'Pause Copying', '', !!st.busy) + btn('close', 'Done'));
   }
 
   function stop() {
@@ -428,8 +447,20 @@ function mountCopy(el, ctx, o) {
     stop: () => { st.view = 'stop'; st.choice = 'keep'; st.error = null; st.adding = false; paint(); el.scrollTop = 0; },
     back: () => { st.view = 'edit'; st.error = null; paint(); },
     end: endGroup,
-    newleader: newLeader
+    newleader: newLeader,
+    /* the server decides (a staff pause, a leader that can't lead, a payout still open): a refusal shows its own sentence */
+    pause: () => { const g = current(); if (g) pauseTo(g, true); },
+    resume: () => { const g = current(); if (g) pauseTo(g, false); }
   };
+  async function pauseTo(g, paused) {
+    if (st.busy) return;
+    st.busy = paused ? 'pause' : 'resume'; st.error = null; paint();
+    const r = await attempt(() => ctx.engine.copyPause(g.id, paused));
+    await changed(ctx);
+    st.busy = '';
+    if (r && r.ok === false) st.error = { title: paused ? 'Could Not Pause' : 'Could Not Resume', text: r.message };
+    html = ''; paint();
+  }
 
   const click = (e) => {
     const t = e.target.closest('button,a');

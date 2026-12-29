@@ -74,7 +74,8 @@ function notices(ctx, before, after) {
   for (const was of before) {
     const now = after.find((g) => g.id === was.id);
     if (!now) { toldStopped(ctx, was.id); continue; }
-    if (was.status === 'active' && now.status === 'paused') {
+    /* a pause the trader made (here or in another tab) needs no toast: the panel shows it */
+    if (was.status === 'active' && now.status === 'paused' && now.pausedBy !== 'trader') {
       const L = now.leader;
       const down = L && (L.accountStatus === 'breached' || L.accountStatus === 'liquidated');
       const flat = !down && /flatten|risk setting/i.test(now.pausedReason || '');
