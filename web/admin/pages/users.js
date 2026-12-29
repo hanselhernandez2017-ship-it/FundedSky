@@ -484,6 +484,31 @@ function startUsers(root) {
     const id = S.aid; if (!id) return; const c = AV[id] = AV[id] || {}; if (c.busy) return; c.busy = true; c.err = '';
     F.api('/accounts/' + encodeURIComponent(id) + '/full').then((d) => { AV[id] = { d }; if (S.view === 'acct' && S.aid === id) render(); })
       .catch((e) => { AV[id] = { d: c.d, err: e.message }; if (S.view === 'acct' && S.aid === id) render(); });
+    copyLoad(id);
+  }
+  // Copy Group card (server/trade/copyadmin.js): the account's Copy Trading group, read only here; the actions are on the group's page
+  const CPY = {}; const CPST = { active: ['Active', 'live'], paused: ['Paused', 'draft'], ended: ['Ended', 'ended'] };
+  const CPRES = { done: 'live', partial: 'draft', resting: 'sched', skipped: 'draft', noop: 'plain', failed: 'err' };
+  const CPACT = { order: 'Order', modify: 'Order Change', cancel: 'Cancel', cancel_all: 'Cancel All', close: 'Close', tpsl: 'TP/SL', leverage: 'Leverage' };
+  function copyLoad(id) { const prev = CPY[id] || {}; const c = CPY[id] = { d: prev.d, err: '' };
+    F.api('/trade/copy/account?fs=' + encodeURIComponent(id)).then((d) => { if (CPY[id] !== c) return; c.d = d; if (S.view === 'acct' && S.aid === id) render(); }).catch((e) => { if (CPY[id] !== c) return; c.err = e.message; if (S.view === 'acct' && S.aid === id) render(); }); }
+  function acvCopy(d) {
+    const c = CPY[d.row.id] || {}; const x = c.d;
+    const wrap = (head, body) => `<div class="card" id="avcopy" style="margin-top:14px"><div class="ch"><h3>Copy Group</h3>${head}</div><div class="cb">${body}</div></div>`;
+    if (c.err) return wrap('', `<p class="hint" role="alert" style="margin:0 0 8px">Could not load Copy Trading: ${esc(c.err)}</p><button class="pill sm" data-act="acv" data-k="reload">Try Again</button>`);
+    if (!x || !x.acct) return '';
+    if (!x.group) return wrap('<span class="b plain">Not in a Group</span><span class="lab">Copy Trading between the trader\'s own accounts</span>', '<p class="hint" style="margin:0">This account has never been in a Copy Trading group.</p>');
+    const g = x.group; const me = x.member; const left = !!me.leftAt; const st = CPST[g.status] || [g.status, 'plain']; const lead = x.members.find((m) => m.role === 'leader'); const F2 = x.members.filter((m) => m.role === 'follower');
+    const name = (m) => (m.acct === me.acct ? `<b class="mono nw">${esc(m.name)}</b> <small class="hint nw">This Account</small>` : m.fs ? `<button class="lnk mono nw" data-act="acvOpen" data-id="${esc(m.fs)}">${esc(m.name)}</button>` : `<span class="mono">${esc(m.name)}</span>`);
+    const onOff = (m) => (m.leftAt ? '<span class="b plain">Left</span>' : m.on ? '<span class="b live">On</span>' : '<span class="b draft">Off</span>');
+    const head = `<span class="b ${st[1]}">${left && g.status !== 'ended' ? 'Left the Group' : st[0]}</span>${x.can.board ? `<div class="r"><a class="pill sm" href="/admin/platforms#copygroup?id=${g.id}">Open Group</a></div>` : ''}`;
+    const kvs = [['Group', `<span class="mono">${esc(g.code)}</span>`], ['Role', me.role === 'leader' ? 'Leader' : 'Follower'], ['Leader', lead ? name(lead) : '—'], ['Scale', me.role === 'leader' ? '1x' : `${me.scale}x the leader`]]
+      .concat(me.role === 'follower' && !left ? [['Copying', `${onOff(me)}${me.offReason ? `<small class="hint" style="display:block">${esc(me.offReason)}</small>` : ''}`]] : [])
+      .concat(left ? [['Left', `${esc(F.when(me.leftAt))}${me.positions ? `<small class="hint" style="display:block">${me.positions === 'keep' ? 'Copied positions kept open' : me.closeDone ? 'Copied positions closed at market' : 'Close of copied positions waiting'}</small>` : ''}`]] : [])
+      .concat(g.status === 'paused' && !left ? [['Paused Because', esc(g.pausedReason)]] : []).concat(g.status === 'ended' ? [['Ended Because', esc(g.endedReason || '—')]] : []);
+    const fol = F2.length ? `<div class="sec"><h4>Followers</h4><div class="tsc"><table class="t wrapc"><thead><tr><th>Account</th><th class="num">Scale</th><th>Copying</th><th>Reason</th></tr></thead><tbody>${F2.map((m) => `<tr><td>${name(m)}</td><td class="num nw"><span class="mono">${m.scale}x</span></td><td>${onOff(m)}</td><td>${esc(m.offReason || '')}</td></tr>`).join('')}</tbody></table></div></div>` : '';
+    const rec = `<div class="sec"><h4>Recent Actions</h4>${x.recent.length ? `<div class="tsc"><table class="t wrapc"><thead><tr><th>When</th><th>Action</th>${me.role === 'leader' ? '<th>Follower</th>' : ''}<th>Result</th><th>Reason</th></tr></thead><tbody>${x.recent.map((r) => `<tr><td class="nw hint">${esc(F.when(r.at))}</td><td class="nw">${esc(CPACT[r.kind] || r.kind)}${r.side ? ' ' + (r.side === 'buy' ? 'Buy' : 'Sell') : ''}${r.market ? ` <span class="hint">${esc(r.market)}</span>` : ''}</td>${me.role === 'leader' ? `<td class="nw"><span class="mono">${esc(r.name)}</span></td>` : ''}<td class="nw"><span class="b ${CPRES[r.status] || 'plain'}">${esc(r.label)}</span></td><td>${esc(r.reason || '')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="hint" style="margin:0">Nothing has been copied yet.</p>'}</div>`;
+    return wrap(head, `<div class="kv">${kvs.map(([k, v]) => `<div><span>${k}</span><b style="text-align:right">${v}</b></div>`).join('')}</div>${fol}${rec}`);
   }
   function openAcct(id, tab) {
     const pv = S.view; S.acFrom = pv === 'user' ? S.uid : '';
@@ -633,7 +658,7 @@ function startUsers(root) {
         <div class="kv"><div><span>Available Now</span><b>${usd(v.avail || 0)}</b></div><div><span>Available When Rules Are Met</span><b>${usd(v.maxAvail || 0)}</b></div><div><span>Profit Split</span><b>${v.split}%</b>${v.keep ? `<small class="hint" style="display:block">${esc(v.keep.txt)}</small>` : ''}</div><div><span>Payout Cap</span><b>${v.cap ? usd(v.cap) : '—'}</b>${v.capFirst && v.capLater && v.capFirst !== v.capLater ? `<small class="hint" style="display:block">${usd(v.capFirst)} on payouts 1 to 3, then ${usd(v.capLater)}</small>` : ''}</div>${v.profitPct && q ? `<div><span>Most per Payout</span><b>${usd(q.profitMax || 0)}</b><small class="hint" style="display:block">${v.profitPct}% of profit${q.limitBy === 'profit' ? ', the limit now' : ''}</small></div>` : ''}<div><span>Paid Out So Far</span><b>${usd(v.paid)} · ${pl(v.payouts, 'payout')}</b></div>${v.pending ? `<div><span>Open Payout</span><b>${esc(v.pending.code)} · ${usd(v.pending.amt)}</b></div>` : ''}</div>
         ${q && q.reasons.length ? `<div class="sec avwhy"><h4>Why Not</h4><ul>${q.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
         ${q ? `<div class="chks" style="margin-top:10px">${q.checks.map((x) => ck(x.ok, x.label, acvCk(x))).join('')}</div>` : ''}</div></div>`; }
-    return `${acvTrade(d)}${acvPersonal(d)}<div class="tiles t6" style="margin-top:14px">${tiles.map(([l, val, s, cl]) => `<div class="tile"><span>${l}</span><b class="${cl}">${val}</b><small>${esc(s)}</small></div>`).join('')}</div>
+    return `${acvTrade(d)}${acvPersonal(d)}${acvCopy(d)}<div class="tiles t6" style="margin-top:14px">${tiles.map(([l, val, s, cl]) => `<div class="tile"><span>${l}</span><b class="${cl}">${val}</b><small>${esc(s)}</small></div>`).join('')}</div>
       <div class="two eq"><div class="card m0"><div class="ch"><h3>Limits and Progress</h3>${ovHd}</div><div class="cb avpr">${lim.join('')}</div></div>${right}</div>
       <div class="card" style="margin-top:14px"><div class="ch"><h3>Balance Over Time</h3><span class="lab">${d.attempt > 1 ? 'This Attempt, ' : ''}End of Each Day</span><div class="r lab avlg"><i class="b1"></i>Balance<i class="b2"></i>Floor${ev ? '<i class="b3"></i>Target' : ''}</div></div><div class="cb">${acvChart(d)}</div></div>`;
   }

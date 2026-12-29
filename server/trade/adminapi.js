@@ -407,6 +407,8 @@ function mount(app, deps = {}) {
     return E.personal.release(ta.id, { reason: b.reason, actor: req.user.id });
   }));
 
+  require('./copyadmin').routes(R, { h, db });
+
   app.use('/api/admin/trade', R);
   return R;
 }
