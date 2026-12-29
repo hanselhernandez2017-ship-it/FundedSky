@@ -120,5 +120,5 @@ T2('unchanged: a crossing limit within the slippage bound fills as before, a res
   assert.equal(r.fills.length, 0); assert.equal(r.order.status, 'open'); near(+(await order(r.order.id)).px, 105, 1e-9);
   // a market order larger than the depth within the bound is refused before anything fills (Max size at market)
   clock.add(5000); book(null, [[100, 1], [120, 10]]); const D = await practice();
-  const m = await E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 3 })).catch((e) => e); assert.equal(m.status, 400); assert.match(m.message, /Max size at market right now is 1 BTC/);
+  const m = await E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 3 })).catch((e) => e); assert.equal(m.status, 409); assert.match(m.message, /Max size at market right now is 1 BTC/);
 });
