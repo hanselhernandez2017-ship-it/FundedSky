@@ -27,6 +27,8 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
 | Personal risk controls (Risk Settings): loss limit, profit lock, max trades, Lock Me Out; table `trade_personal`; trader API `/api/trade/personal*`; staff release `POST /api/admin/trade/personal/:id/release` | `server/trade/personal.js`, `server/trade/personalapi.js`, `web/trade2/src/accounts/risk.js`; tests `tools/qa/trade_personal.test.js` |
 | Copy Trading between a trader's own accounts (owner, Dec 29 2026): groups and members, consent (Terms version in the audit row), staff lock (`off_by`, `paused_by`), stop choice keep / close (`copygroups.js`, trader API `copyapi.js`, tables `copy.sql`); the fan-out `copyfan.js`: api.js wraps every write route (`FAN().wrap`), a leader's action is an outbox row (`copy_actions`, intent before the call, ready after the answer, never slowing it), replayed per group in order on each switched-on follower as a normal order (size x scale rounded down to the step; closes only the copied part, `copiedOf`; flips that cannot open close only; group-wide open-interest cap), one `copy_results` row per follower (status, `code` from wording.md section 8, sentence, size, filled, avg, latency), skip + notify (bell merged per 60 s), stream event `copy`; leader down pauses the group and cancels followers' copied pending orders; stop cancels copied pending orders and closes copied positions with 'close'. Copy ids `cp_` + 30 hex (`-c` flip retry with the same order type, `-<10 hex of the market>` stop closes, `~tp`, `:sl` suffixes); one drainer per group across instances (session advisory lock, `db.session`); staff lock (`off_by` 'staff' on a switched-off follower or every member of a staff-stopped group) blocks joining any group until Back Office › Copy Group › Clear Staff Lock, view `copy_fills`, `trade_fills.cid` on engine fills. External engine calls run in `tradeapi.asCopy` (trade priority) | `server/trade/copy*.js`, `server/pte/tradeapi.js` (`copyBook`, `copyPositions`, `copyOpenMarkets`, `asCopy`); tests `tools/qa/trade_copy_groups.test.js`, `trade_copy_fanout.test.js` |
 | Tests and Hyperliquid fixtures | `tools/qa/trade_engine.test.js`, `tools/qa/fixtures/hl/` |
+| News and Economic Calendar (server): quiet polling with backoff (`pull.js`), headlines (`news.js`), calendar providers (`econ.js`), public routes `GET /api/trade/news?source=` and `GET /api/trade/calendar` (`feedsapi.js`) | `server/trade/{pull,news,econ,feedsapi}.js`; tests `tools/qa/trade_feeds.test.js`, samples `tools/qa/fixtures/feeds/` |
+| News, Economic Calendar and Trading Hours tabs (after the account tabs in the bottom panel; signed out too; not on the Portfolio screen). Exchange sessions and holiday rules are in `hours-data.js` (browser only) | `web/trade2/src/feeds/`; hook in `web/trade2/src/tables/index.js` |
 
 ## How it fits
 - **Host:** `trade.<base>` is the internal path `/trade` (`server/hosts.js`); `/<MARKET-ID>` opens a market (`/trade/BTC-PERP` inside).
@@ -206,3 +208,39 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
 - Lane: `http://trade.fundedsky.localhost:<port>/` signed out and with a trader cookie; both themes (`fs_theme`), 1440 and 390.
 - `DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test tools/qa/trade_engine.test.js`.
 - The crawler starts on `trade.` for guests and traders.
+
+## News and calendar sources
+Rule: a source is listed only when its terms let us show it. News keeps title, source, link and published time; never article text
+or pictures. **The terms and feed addresses below come from general knowledge: the build sandbox could not reach any of these sites
+(Dec 29 2026), so LEG should read each notice and someone should open each feed before launch.**
+
+| Source | Feed | Basis |
+|---|---|---|
+| Federal Reserve | `federalreserve.gov/feeds/press_all.xml` | US federal government work, public domain (17 U.S.C. 105); the Board asks to be cited |
+| SEC | `sec.gov/news/pressreleases.rss` | US government work; SEC asks automated readers to identify themselves with a contact |
+| CFTC | `cftc.gov/RSS/RSSGP/rssgp.xml` | US government work |
+| BLS (news and release calendar) | `bls.gov/feed/bls_latest.rss`, `bls.gov/schedule/news_release/bls.ics` | US government work; BLS also asks for a contact from automated readers |
+| BEA | `apps.bea.gov/rss/rss.xml` | US government work |
+| EIA | `eia.gov/rss/todayinenergy.xml` | US government work |
+
+Seals and agency logos are not covered and are not used.
+
+**Left out:** CoinDesk, Cointelegraph, The Block, Decrypt (commercial publishers; their terms could not be read here and RSS terms
+of this kind commonly limit commercial reuse: get written permission or a licensed news API), FinancialJuice and X / Twitter
+(need a paid licence or API). After clearance a source is one row in `news.js SOURCES`.
+
+**Calendar:** no free forecast / actual / previous provider with clear display rights is wired in. **A data source decision is
+needed.** Today: the BLS release schedule (US only, dates and times; impact is our own grading, `econ.js IMPACT`) plus an owner
+list in kv `trade.calendar` (no Back Office screen yet), for example
+`{"events":[{"time":"2027-01-27T14:00:00-05:00","impact":"high","currency":"USD","country":"US","event":"FOMC Rate Decision","actual":"","forecast":"","previous":""}]}`.
+The time needs a zone; an owner row with the same name on the same New York day replaces the BLS one. A licensed provider is one
+more object in `econ.js PROVIDERS`.
+
+**Running:** production polls by itself while the trade feed is on (news every 3 minutes per source, calendar every 6 hours,
+failures back off to 1 hour). `FEEDS_OFF=1` stops it; `FEEDS_USER_AGENT` sets the name and contact we send. Elsewhere nothing is
+fetched unless `FEEDS_FETCH=1` or `FEEDS_BASE=http://127.0.0.1:<port>` (a stand-in). Last answers are kept in kv `trade.news` and
+`trade.calendar.bls`.
+
+**Trading Hours:** CME (equity index futures), NYSE (with 04:00-20:00 extended), LSE, Euronext Paris, TSE, HKEX, ASX. Holidays and
+early closes are computed by rule for US, London and Euronext; Tokyo, Hong Kong and Sydney have only New Year / Christmas
+closures (the tab says so). One-off closures are never shown.

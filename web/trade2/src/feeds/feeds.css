@@ -1,0 +1,98 @@
+/* ---------- News, Economic Calendar, Trading Hours (the bottom panel; feeds/index.js) ---------- */
+/* with eight tabs none may squeeze: the strip scrolls instead */
+.tb-tabs [role=tab]{flex:0 0 auto}
+.tb-tabs.fd-xr{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 28px),transparent)}
+.tb-tabs.fd-xl{-webkit-mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to left,#000 calc(100% - 28px),transparent)}
+.tb-tabs.fd-xl.fd-xr{-webkit-mask-image:linear-gradient(to right,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask-image:linear-gradient(to right,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+
+.fd{font-size:var(--fs-cell)}
+.fd-chips{display:flex;flex-wrap:wrap;gap:6px;padding:8px 16px}
+.tb-desk .fd-chips{position:sticky;top:0;z-index:2;background:var(--tb-bg);border-bottom:1px solid var(--ln2)}
+.fd-note{margin:0;padding:8px 16px 12px;font-size:11px;color:var(--mu);line-height:1.5}
+.fd-skel{display:grid;gap:10px;padding:12px 16px}
+.fd-skel i{height:14px;border-radius:4px;background:var(--ln2)}
+
+.fd-news{list-style:none;margin:0;padding:0}
+.fd-news a{display:grid;grid-template-columns:128px minmax(0,1fr) auto;align-items:baseline;gap:4px 12px;padding:8px 16px;border-bottom:1px solid var(--ln2);color:var(--tx);text-decoration:none}
+.fd-news a:hover{background:var(--tb-hover,var(--p1))}
+.fd-news a:focus-visible{outline-offset:-2px}
+.fd-news time{display:flex;gap:8px;color:var(--mu);white-space:nowrap}
+.fd-news time span:first-child{min-width:44px}
+.fd-head{font-weight:550;overflow-wrap:anywhere}
+.fd-src{color:var(--mu);font-size:11px;white-space:nowrap}
+
+/* .fd .fd-cal: stronger than the account tables' own cell rules in tables.css (right aligned, one line, sticky) */
+.fd .fd-cal{width:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-cell)}
+.fd .fd-cal th,.fd .fd-cal td{position:static;background:transparent;height:auto;white-space:normal;text-align:left;border-bottom:1px solid var(--ln2)}
+.fd .fd-cal thead th{font-weight:500;font-size:11px;color:var(--mu);height:28px;padding:0 8px;white-space:nowrap}
+.fd .fd-cal td{padding:6px 8px;height:var(--row-desk);vertical-align:middle}
+.fd .fd-cal th:first-child,.fd .fd-cal td:first-child{padding-left:16px}
+.fd .fd-cal th:last-child,.fd .fd-cal td:last-child{padding-right:16px}
+.fd .fd-cal .fd-date th{padding:10px 16px 4px;font-size:12px;font-weight:600;color:var(--tx)}
+.fd .fd-cal .fd-t,.fd .fd-cal .fd-i,.fd .fd-cal .fd-c{white-space:nowrap;width:1%}
+.fd-c b{font-weight:600}
+.fd-c small{margin-left:6px;color:var(--mu);font-size:11px}
+.fd .fd-cal .fd-e{font-weight:550;overflow-wrap:anywhere}
+.fd .fd-cal th:nth-child(n+5),.fd .fd-cal .fd-v{text-align:right;white-space:nowrap;width:9%}
+.fd .fd-cal .fd-ev.past td{color:var(--mu)}
+.fd .fd-cal .fd-ev.next td:first-child{box-shadow:inset 2px 0 0 var(--sky)}
+.fd-imp{display:inline-flex;align-items:flex-end;gap:2px;height:12px}
+.fd-imp i{width:3px;border-radius:2px;background:var(--ln)}
+.fd-imp i:nth-child(1){height:5px}.fd-imp i:nth-child(2){height:8px}.fd-imp i:nth-child(3){height:12px}
+.fd-imp.low i:nth-child(1),.fd-imp.medium i:nth-child(-n+2),.fd-imp.high i{background:var(--tx)}
+
+.fd-hhead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:8px 16px;color:var(--mu)}
+.fd-hhead b{color:var(--tx);font-weight:600}
+.fd-legend{display:flex;gap:12px}
+.fd-legend>span{display:inline-flex;align-items:center;gap:6px}
+.fd-legend i{width:14px;height:8px;border-radius:3px}
+.fd-legend i.open,.fd-seg.open{background:var(--sky)}
+.fd-legend i.ext,.fd-seg.ext{background:var(--skyt);box-shadow:inset 0 0 0 1px var(--sky)}
+.fd-exlist{list-style:none;margin:0;padding:0}
+.fd-ex,.fd-axis{display:grid;grid-template-columns:168px minmax(0,1fr) 190px;gap:4px 16px;align-items:center;padding:0 16px}
+.fd-ex{min-height:36px;border-bottom:1px solid var(--ln2)}
+.fd-axis{height:18px;font-size:10px;color:var(--mu)}
+.fd-axis>div{grid-column:2;position:relative;height:100%}
+.fd-axis span{position:absolute;top:0;white-space:nowrap}
+.fd-exn{display:flex;align-items:baseline;gap:6px;min-width:0;white-space:nowrap}
+.fd-exn b{font-weight:600;font-size:13px}
+.fd-exn small{color:var(--mu);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.fd-track{position:relative;height:10px;border-radius:5px;background:var(--ln2)}
+.fd-seg{position:absolute;top:0;bottom:0;border-radius:3px}
+.fd-now{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--tx);border-radius:2px}
+.fd-exs{display:flex;flex-direction:column;align-items:flex-end;min-width:0;padding:3px 0;text-align:right;line-height:1.3}
+.fd-exs b{font-weight:600}
+.fd-exs span{font-size:11px;color:var(--mu)}
+.fd-exs.open b{color:var(--skytx)}
+.fd-exs.closed b,.fd-exs.holiday b,.fd-exs.lunch b{color:var(--mu)}
+
+/* phone, and a narrow panel: the headline and the bar get their own line */
+.tb-phone .fd{font-size:13px}
+.tb-phone .fd-chips{padding:8px var(--gutter)}
+.tb-phone .fd-chips .tb-chip{height:32px}
+.tb-phone .fd-news a{grid-template-columns:minmax(0,1fr) auto;padding:10px var(--gutter)}
+.tb-phone .fd-news time{order:1;font-size:12px}
+.tb-phone .fd-src{order:2;justify-self:end}
+.tb-phone .fd-head{order:3;grid-column:1/-1;font-size:14px}
+.tb-phone .fd .fd-cal,.tb-phone .fd-cal tbody,.tb-phone .fd-cal .fd-date,.tb-phone .fd .fd-cal .fd-date th{display:block;width:100%}
+.tb-phone .fd-cal thead{display:none}
+.tb-phone .fd .fd-cal .fd-date th{padding:12px var(--gutter) 4px}
+.tb-phone .fd-ev{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 8px;padding:10px var(--gutter);border-bottom:1px solid var(--ln2)}
+.tb-phone .fd .fd-cal .fd-ev td{display:block;width:auto;height:auto;padding:0;border:0;text-align:left;box-shadow:none}
+.tb-phone .fd-ev.next{box-shadow:inset 2px 0 0 var(--sky)}
+.tb-phone .fd .fd-cal .fd-t{order:1}
+.tb-phone .fd .fd-cal .fd-i{order:2;justify-self:center}
+.tb-phone .fd .fd-cal .fd-c{order:3;justify-self:end}
+.tb-phone .fd .fd-cal .fd-e{order:4;grid-column:1/-1;font-size:14px}
+.tb-phone .fd .fd-cal .fd-v{order:5;font-size:12px}
+.tb-phone .fd-v::before{content:attr(data-l) " ";color:var(--mu);font-family:"Mona Sans",system-ui,sans-serif;font-size:11px}
+.tb-phone .fd-hhead{padding:8px var(--gutter)}
+.tb-phone .fd-ex{grid-template-columns:minmax(0,1fr) auto;padding:8px var(--gutter);gap:8px}
+.tb-phone .fd-exn{order:1}
+.tb-phone .fd-exs{order:2;padding:0}
+.tb-phone .fd-track{order:3;grid-column:1/-1;margin-bottom:4px}
+.tb-phone .fd-axis{grid-template-columns:minmax(0,1fr);padding:0 var(--gutter)}
+.tb-phone .fd-axis>div{grid-column:1}
+/* every other tick on a phone, so the hours never run into each other */
+.tb-phone .fd-axis span:nth-child(even){display:none}
+.tb-phone .fd-note{padding:8px var(--gutter) 16px}

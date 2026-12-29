@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0"><channel><title>Sample Releases</title><link>https://www.federalreserve.gov/</link>
+<!-- <item><title>commented out</title></item> -->
+<item>
+  <title><![CDATA[Sample: Board announces a sample rule & asks for comment]]></title>
+  <link><![CDATA[https://www.federalreserve.gov/newsevents/pressreleases/sample1.htm?utm_source=rss#top]]></link>
+  <description>Sample body that must never be kept.</description>
+  <pubDate>Mon, 28 Dec 2026 16:00:00 GMT</pubDate>
+</item>
+<item><title>Sample: Minutes of a &quot;sample&quot; meeting &#8212; part 2</title><link>http://www.federalreserve.gov/newsevents/sample2.htm</link><pubDate>Tue, 22 Dec 2026 14:00:00 -0500</pubDate></item>
+<item><title>Sample: a link to another site is refused</title><link>https://federalreserve.gov.example.com/x</link><pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Sample: a script address is refused</title><link>javascript:alert(1)</link><pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate></item>
+<item><title>Sample: no date</title><link>https://www.federalreserve.gov/nodate</link></item>
+<item><title>Sample: &lt;b&gt;markup&lt;/b&gt; in a title</title><link>/newsevents/sample3.htm</link><pubDate>Fri, 18 Dec 2026 09:00:00 GMT</pubDate></item>
+</channel></rss>
