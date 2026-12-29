@@ -12,7 +12,7 @@ export const TIPS = {
   slip: 'Estimated difference between the middle price and your average fill, from the order book.',
   fee: 'Taker rate for orders that fill at once, maker rate for orders that wait in the book.',
   max: 'The largest size your available margin allows at this leverage.',
-  mxm: 'The largest market order that fills right now: what the order book holds within 5% of the middle price, less what your orders of the last few seconds took. A bigger market order is not sent; use a limit order for the rest.',
+  mxm: 'The largest market order you can place right now: the smallest of what the order book holds within 5% of the middle price (less what your orders of the last few seconds took), what your margin allows and this account\u2019s position limit.',
   safe: 'An estimate of the largest size that keeps the loss at this Stop Loss within ' + Math.round(RULE_SHARE * 100) + '% of what your Daily Loss and Max Loss leave, for today (UTC) only. It allows for fees, some slippage, funding and what your other positions and orders could lose at their stops. It is not a guarantee: stops trigger on the mark price and fill from the book, so gaps and slippage can go past it. Press to use this size.'
 };
 

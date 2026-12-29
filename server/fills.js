@@ -6,13 +6,14 @@ const kv = async (k) => ((await db.one('SELECT v FROM kv WHERE k=$1', [k]).catch
 async function platLive(platform) { const s = (await kv('store.platforms.settings')) || {}; return !!s['live' + String(platform || '').replace(/\W/g, '')]; }
 // The login sentence in the "ready" and "funded" emails and notifications.
 // SkyX (perps): no login to send; trade_url (trade.<base>, https://trade.fundedsky.com in production), trade_cta and
-// trade_acct ("T<id>", the trade account of FundedSky account fsId, read with c inside the purchase's own transaction).
+// trade_acct (the FundedSky account id the trader sees, like FS-10K-6025; set only when its trade account exists, read with c
+// inside the purchase's own transaction). The link keeps the trade account id (?acct=T<id>).
 async function loginVars(platform, fsId, c) {
   const B = require('./trade/bridge');
   const ta = fsId ? await (c || db).one('SELECT id FROM trade_accounts WHERE fs_account=$1', [String(fsId)]).catch(() => null) : null;
   if (ta || platform === B.PLATFORM) {
-    const acct = ta ? 'T' + ta.id : ''; const pick = acct ? ` and pick account ${acct}` : '';
-    return { trade_url: ta ? B.tradeUrl().replace(/\/$/, '') + '/?acct=' + acct : B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open SkyX${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on SkyX with your FundedSky sign-in.',
+    const acct = ta ? String(fsId) : ''; const pick = acct ? ` and pick account ${acct}` : '';
+    return { trade_url: ta ? B.tradeUrl().replace(/\/$/, '') + '/?acct=T' + ta.id : B.tradeUrl(), trade_cta: B.TRADE_CTA, trade_acct: acct, login_how: `Open SkyX${pick}. You are already signed in with your FundedSky account.`, login_pre: 'Trade it on SkyX with your FundedSky sign-in.',
       login: '', pw: '', server: '', login_note: `Open SkyX${pick} to place your first trade.`, platform_live: true };
   }
   const live = await platLive(platform);

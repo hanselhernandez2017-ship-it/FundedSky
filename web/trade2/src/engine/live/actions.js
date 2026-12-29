@@ -488,7 +488,8 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     /* maxSlip, depthMs: the engine's market-order bound and depth window, for the ticket's Max At Market (our engine only; an
        engine (PTE) account's limits leave them out, so the ticket shows no such line) */
     const maxSlip = +lim.maxSlipPct > 0 ? +lim.maxSlipPct : null;
-    return { leverage: lev, marginMode: 'cross', max, maxSlip, depthMs: maxSlip && +lim.depthWindowMs >= 0 ? +lim.depthWindowMs : null };
+    return { leverage: lev, marginMode: 'cross', max, maxSlip, depthMs: maxSlip && +lim.depthWindowMs >= 0 ? +lim.depthWindowMs : null,
+      oiCap: +lim.oiCap > 0 ? +lim.oiCap : null, oiCapUsd: +lim.oiCapUsd > 0 ? +lim.oiCapUsd : null, maxNotional: +lim.maxNotional > 0 ? +lim.maxNotional : null };
   }
   async function setLeverage({ accountId, market, leverage, marginMode } = {}) {
     const sid = serverId(accountId);
