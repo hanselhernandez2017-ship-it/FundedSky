@@ -15,8 +15,11 @@
 //                            Refused also when the FundedSky account is no longer open (closed, refunded) or its order is not paid.
 // bells()                    the trader's bell, once each (auto_sent, in the same transaction as the notification):
 //                              pte.open.wait.<pte_provision id>   "Your account <id> is being set up" when the opening failed or is late;
-//                              pte.open.ready.<pte_provision id>  "Your account <id> is ready" once it opens, only after a wait bell
-//                                                                  (the purchase already told them it was ready otherwise).
+//                              pte.open.ready.<pte_provision id>  "Your account <id> is ready" once it opens: after a wait bell, or
+//                                                                  for every account bought on the engine (core.fulfilOrder no longer
+//                                                                  says "ready" at purchase for one; it writes the audit row
+//                                                                  pte.ready.deferred, and the purchase's own bell and 'ready' email,
+//                                                                  core.readyNote, go here instead). One key, so exactly one ready.
 // start() / stop()           bells() every minute and shortly after an activation (provision 'active'); server/automations.js.
 
 const db = require('../db');
@@ -133,6 +136,14 @@ async function bellOnce(key, userId, msg, go) {
     return true;
   });
 }
+async function readyOnce(key, userId, fsId) {
+  return db.tx(async (t) => {
+    const got = await t.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', [key]);
+    if (!got) return false;
+    await require('../core').readyNote(t, userId, fsId);
+    return true;
+  });
+}
 let busy = null;
 function bells() {
   if (busy) return busy;
@@ -144,11 +155,13 @@ function bells() {
         AND t.status='provisioning' AND t.fs_account IS NOT NULL AND COALESCE(a.phase,'active')='active'
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) ORDER BY p.id LIMIT 200`, [LATE_MIN]);
     for (const w of waits) if (await bellOnce('pte.open.wait.' + w.id, w.user_id, WAIT(w.fs_account), 'account?acct=' + w.fs_account)) out.wait++;
-    const ready = await db.all(`SELECT p.id, t.fs_account, t.user_id FROM pte_provision p JOIN trade_accounts t ON t.id=p.acct_id
+    const ready = await db.all(`SELECT p.id, t.fs_account, t.user_id, EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account) AS deferred
+      FROM pte_provision p JOIN trade_accounts t ON t.id=p.acct_id
       WHERE p.status='done' AND p.updated_at > now() - make_interval(days => $1) AND t.status IN ('active','paused') AND t.fs_account IS NOT NULL
-        AND EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id)
+        AND (EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) OR EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account))
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.ready.' || p.id) ORDER BY p.id LIMIT 200`, [opts.readyDays]);
-    for (const w of ready) if (await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
+    // deferred at purchase: the purchase's own bell and 'ready' email (core.readyNote); otherwise (bought before the deferral, then late) the short ready bell
+    for (const w of ready) if (w.deferred ? await readyOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
     return out;
   })().finally(() => { busy = null; });
   return busy;

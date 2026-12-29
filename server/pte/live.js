@@ -4,7 +4,8 @@
 // equity, Daily Loss Left and Max Loss Room must come from the engine, as /api/trade does (server/pte/tradeapi.js sumOut): equity is the
 // engine's own figure, else balance + unrealized P&L.
 //
-// read(ta) -> { equity, balance, upnl, positions, at }   the engine's numbers (positions: how many are open)
+// read(ta) -> { equity, balance, upnl, positions, at, status, reason, mode, sod, floor }   the engine's numbers (positions: how many
+//                                                        are open; the rest: parse())
 //           -> null                                      not readable now (engine down, slow, not set up): callers show the numbers as
 //                                                        not live and never fall back to the balance (that would overstate the room)
 // Only an account that can hold positions is read (status active or paused); for the rest the closed balance is the equity.
@@ -12,7 +13,7 @@
 // (null straight away, so a page that reads twice, or many traders at once while the engine is down, do not wait each time).
 // The engine call keeps its own retries; a caller waits at most WAIT_MS for it, then gets null (the call goes on and fills the cache).
 
-const opts = { ttlMs: 5000, waitMs: 3000, call: (...a) => require('./client').call(...a), now: () => Date.now() };
+const opts = { ttlMs: 5000, waitMs: 3000, call: (...a) => require('./client').call(...a), now: () => Date.now(), db: () => require('../db'), alertAt: () => require('./provision').ALERT_AT || 10 };
 const PLATFORM_AS = () => ({ role: 'platform', subject: require('./ids').PLATFORM });
 const CACHE = new Map();
 const FLIGHT = new Map();
@@ -22,7 +23,12 @@ const isPte = (ta) => !!ta && ta.engine === 'pte';
 // an account that can have open positions on the engine
 const canHold = (ta) => isPte(ta) && (ta.status === 'active' || ta.status === 'paused');
 
-// the engine's account object -> our numbers (null when it is not an account we can trust)
+// the engine's account object -> our numbers (null when it is not an account we can trust). Besides the money:
+//   status, reason  the engine's own account status (ACTIVE, FAILED, PASSED, CLOSED, PAYOUT_REVIEW) and its reason code
+//   mode            tradingMode { operator, platform } (OPEN, CLOSE_ONLY, HALT)
+//   sod, floor      the engine's start-of-day equity and max loss line, null until the engine sends them on the account (engine
+//                   question Q-E2 asks for startOfDayEquity and maxDrawdownLevel); while null we use the mirrored day start and our
+//                   own line (server/pte/ingest.js engineLine)
 function parse(acc, now) {
   if (!acc || typeof acc !== 'object' || !Array.isArray(acc.positions)) return null;
   const open = acc.positions.filter((p) => p && num(p.qty));
@@ -30,7 +36,9 @@ function parse(acc, now) {
   let upnl = num(acc.unrealizedPnl);
   if (upnl == null) { upnl = 0; for (const p of open) { const u = num(p.unrealizedPnl); if (u == null) return null; upnl += u; } }
   const equity = num(acc.equity) != null ? num(acc.equity) : balance + upnl;
-  return { equity, balance, upnl, positions: open.length, at: now };
+  const m = acc.tradingMode && typeof acc.tradingMode === 'object' ? acc.tradingMode : {};
+  const str = (v) => (typeof v === 'string' ? v : null);
+  return { equity, balance, upnl, positions: open.length, at: now, status: str(acc.status), reason: str(acc.statusReason) || '', mode: { operator: str(m.operator), platform: str(m.platform) }, sod: num(acc.startOfDayEquity), floor: num(acc.maxDrawdownLevel) };
 }
 
 async function fetchOne(ta) {
@@ -55,11 +63,46 @@ async function read(ta) {
   try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
 }
 
-// { [trade account id]: read(ta) } for every engine account that can hold positions (others are left out), read in parallel
+// { [trade account id]: read(ta) } for every engine account that can hold positions, read in parallel, and { opening } for every engine
+// account still being opened (see openingOf); the rest are left out
 async function many(tas) {
-  const L = (Array.isArray(tas) ? tas : Object.values(tas || {})).filter(canHold);
-  const out = {}; await Promise.all(L.map(async (ta) => { out[ta.id] = await read(ta).catch(() => null); }));
+  const all = Array.isArray(tas) ? tas : Object.values(tas || {}); const L = all.filter(canHold);
+  const out = {}; await Promise.all([...L.map(async (ta) => { out[ta.id] = await read(ta).catch(() => null); }), openingOf(all).then((o) => Object.assign(out, o)).catch(() => {})]);
   return out;
+}
+
+// Engine accounts still being opened (trade_accounts.status 'provisioning', server/pte/provision.js): { [id]: { opening } } where opening is
+//   'opening'  the request is queued or the engine is still opening it (normally under a minute)
+//   'setup'    the engine refused it (pte_provision 'failed'), it is still not open after provision.ALERT_AT tries (staff were alerted
+//              then), or there is no opening request at all (nothing would ever open it). Staff fix it from the Trading Engine page.
+async function openingOf(tas) {
+  const ids = (Array.isArray(tas) ? tas : Object.values(tas || {})).filter((ta) => isPte(ta) && ta.status === 'provisioning').map((ta) => ta.id);
+  if (!ids.length) return {};
+  const rows = await opts.db().all('SELECT acct_id, status, tries FROM pte_provision WHERE acct_id = ANY($1::bigint[])', [ids]);
+  const at = opts.alertAt(); const out = {};
+  for (const id of ids) { const r = rows.find((x) => String(x.acct_id) === String(id)); out[id] = { opening: !r || r.status === 'failed' || Number(r.tries) >= at ? 'setup' : 'opening' }; }
+  return out;
+}
+
+// The status the trader sees, by the same rule as SkyX (server/pte/tradeapi.js effective): our mirrored status wins when it is not
+// active (a risk pause, a breach already mirrored, closed); while it is active the engine's own read wins (a breach, pass or close the
+// journal has not brought yet, a payout under review, a halt or close-only mode). v: read()'s answer (null: not read, ours stands).
+// -> { status, closed_reason, halt, engine } (engine: true when the engine's status replaced ours)
+const HALT = 'HALT';
+function effective(ta, v) {
+  const x = { status: ta.status, closed_reason: ta.closed_reason || null, halt: false, engine: false };
+  if (!isPte(ta) || !v || typeof v !== 'object' || !('status' in v)) return x;
+  const m = v.mode || {}; const halt = [m.operator, m.platform].includes(HALT);
+  if (x.status !== 'active') { if (x.status === 'paused' && halt) x.halt = true; return x; }
+  const st = String(v.status || ''); const why = String(v.reason || '');
+  if (st === 'FAILED') return Object.assign(x, { status: 'breached', engine: true, closed_reason: x.closed_reason || (/DAILY/.test(why) ? 'Daily loss limit' : /DRAWDOWN/.test(why) ? 'Max loss' : /MAINTENANCE/.test(why) ? 'Maintenance margin' : 'a trading rule') });
+  if (st === 'PASSED') return Object.assign(x, { status: 'passed', engine: true });
+  if (st === 'CLOSED') return Object.assign(x, { status: 'closed', engine: true });
+  if (st === 'PAYOUT_REVIEW' && !ta.pay_lock) return Object.assign(x, { status: 'paused', engine: true, closed_reason: 'a payout is being reviewed' });
+  const mode = halt ? HALT : [m.operator, m.platform].find((y) => y && y !== 'OPEN');
+  if (ta.pay_lock && mode !== HALT) return x;
+  if (mode) return Object.assign(x, { status: 'paused', engine: true, closed_reason: mode === HALT ? 'trading is halted' : 'close-only mode', halt: mode === HALT });
+  return x;
 }
 
 // What the dashboard shows for a trade account. P: our engine's positions (trade_positions) for an 'fs' account.
@@ -70,10 +113,10 @@ function view(ta, L) {
   const bal = Number(ta.balance);
   if (!canHold(ta)) return null;
   const v = L ? L[ta.id] : undefined;
-  if (!v) return { eq: bal, live: false, open: false, unknown: true };
+  if (!v || !('equity' in v)) return { eq: bal, live: false, open: false, unknown: true };
   return { eq: v.equity, live: v.positions > 0, open: v.positions > 0, unknown: false };
 }
 
 function reset() { CACHE.clear(); FLIGHT.clear(); }
 
-module.exports = { read, many, view, parse, canHold, reset, _opts: opts, _cache: CACHE };
+module.exports = { read, many, view, parse, canHold, effective, openingOf, reset, _opts: opts, _cache: CACHE };

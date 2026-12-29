@@ -56,32 +56,60 @@ function liveEquity(ta, P, L) {
 }
 // The price-dependent part of the overlay: equity, the day's base, the rule lines and room, today's loss and whether the room is
 // tight (Careful). Shared by perpsOverlay (the page) and live() (its refresh), so both show the same numbers. null without a snapshot.
+// Engine (PTE) accounts, so the dashboard shows what the engine holds:
+//   state     'opening' / 'setup' while the engine account is not open yet (live.openingOf): no equity read, no room, no target progress
+//   eff       the status to show (live.effective: the engine's read wins over a mirror that still says active, as in SkyX)
+//   dayStale  the day's base is not today's: the engine's DAY_ROLLED for this UTC day has not reached us (ingest sets day_start_at),
+//             so Daily Loss Left and loss used today are not shown rather than worked out from yesterday's base. The engine's own
+//             startOfDayEquity on the account, once it sends one, is used instead and is never stale.
+//   floorSrc  'engine' when the engine sent its max loss line on the account (maxDrawdownLevel), else 'calculated' (our line from its
+//             config, ingest.engineLine). Shown to staff only.
 function perpsLive(cat, a, ta, P, L) {
-  const S = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S) return null;
+  const S0 = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S0) return null;
+  const LV = require('./pte/live'); const pte = ta.engine === 'pte';
+  const state = pte && ta.status === 'provisioning' ? (((L || {})[ta.id] || {}).opening || 'opening') : null;
   const { eq, live, open, unknown } = liveEquity(ta, P, L);
-  const dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
-  const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: open != null ? open : P.length > 0, status: ta.status });
-  if (unknown) ck.left = Object.assign({}, ck.left, { daily: null, max: null });
-  const used = Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
+  const rd = pte && L && L[ta.id] && 'equity' in L[ta.id] ? L[ta.id] : null; const eff = LV.effective(ta, rd);
+  let S = S0; let floorSrc = null;
+  if (pte) { floorSrc = rd && rd.floor != null ? 'engine' : 'calculated'; if (floorSrc === 'engine') S = Object.assign({}, S0, { lines: Object.assign({}, S0.lines || {}, { max: rd.floor }) }); }
+  let dse; let dayStale = false;
+  if (rd && rd.sod != null) dse = rd.sod;
+  else {
+    dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
+    dayStale = pte && LV.canHold(ta) && !(ta.day_start_at && new Date(ta.day_start_at) >= R.utcMidnight(new Date()));
+  }
+  const ck = R.perpsCheck(S, { equity: eq, dayStartEquity: dse, open: open != null ? open : P.length > 0, status: eff.status });
+  if (unknown || state) ck.left = Object.assign({}, ck.left, { daily: null, max: null });
+  if (state) ck.left.target = null;
+  if (dayStale) ck.left = Object.assign({}, ck.left, { daily: null });
+  const used = dayStale || state ? 0 : Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
   const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
-  return { S, eq, live, open, unknown, dse, ck, used, dll, ml, tight };
+  return { S, eq, live, open, unknown, dse, ck, used, dll, ml, tight, state, eff, dayStale, floorSrc };
 }
 function perpsOverlay(cat, a, x, r, q, ta, C) {
   const P = (C.tpos || {})[ta.id] || [];
   const v = perpsLive(cat, a, ta, P, C.plive); if (!v) return;
-  const { S, eq, live, unknown, dse, ck, used, dll, ml } = v;
-  let reason = ''; try { reason = require('./trade/api').reasonOf(ta) || ''; } catch (e) { reason = ''; }
-  if (x.breach && ta.status === 'breached') reason = x.breach;
-  const nm = { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[ta.status] || 'Active';
+  const { S, eq, live, unknown, dse, ck, used, dll, ml, state, eff, dayStale, floorSrc } = v; const tst = state ? 'provisioning' : eff.status;
+  let reason = ''; try { reason = require('./trade/api').reasonOf(Object.assign({}, ta, { status: eff.status, closed_reason: eff.closed_reason })) || ''; } catch (e) { reason = ''; }
+  if (x.breach && tst === 'breached' && ta.status === 'breached') reason = x.breach;
+  // an engine account being opened: 'Opening', or 'Setup Problem' when opening it failed or is stuck (live.openingOf)
+  if (state) reason = state === 'setup' ? 'We could not finish opening this account on the trading platform. Our team has been alerted and is fixing it.' : 'This account is being opened on the trading platform. It usually takes under a minute.';
+  const nm = state ? (state === 'setup' ? 'Setup Problem' : 'Opening') : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active';
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
-  x.perps = { tid: 'T' + ta.id, tstatus: ta.status, tname: nm, reason: ta.status === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, lines: ck.lines, left: ck.left,
+  x.perps = { tid: 'T' + ta.id, tstatus: tst, tname: nm, state: state || null, reason: tst === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, dayStale, floorSrc, lines: ck.lines, left: ck.left,
     dll, maxLoss: ml, target: S.target > 0 ? Number(S.target) : 0, lev: S.lev || {}, top10: S.top10 || [], oiPct: S.oiPct, kind: S.kind,
     payout: pay ? { split: pay.split, capFirstPct: pay.capFirstPct, capLaterPct: pay.capLaterPct, capFirstN: pay.capFirstN, firstDays: pay.firstDays, profDayPct: pay.profDayPct, winDayMin: pay.winDayMin, bestDayPct: bestPctOf(pay.bestDayPct), newDay: pay.newDay !== false, payoutMin: pay.payoutMin, feeBack: !!pay.feeBack } : null,
     quote: tq ? { requestable: Number(tq.requestable) || 0, trader, feeRefund: fee, total: round2(trader + fee), cap: Number(tq.cap) || 0, seq: tq.seq, profit: Number(tq.profit) || 0, profitableDays: tq.profitableDays, requiredDays: tq.requiredDays, bestShare: tq.bestDayShare, bestLimit: tq.bestDayLimit, windowStart: tq.windowStart, newDayRequired: !!tq.newDayRequired, newDays: tq.daysSinceLastPayout, gapNext: (tq.reasonsBlocked || []).some((y) => y.code === 'payout_gap') ? tq.nextPayoutDay : null, monthPaid: tq.monthPaid != null ? Number(tq.monthPaid) : null, monthLeft: tq.monthLeft != null ? Number(tq.monthLeft) : null, maxLine: tq.maxLine != null ? Number(tq.maxLine) : null, limitBy: tq.limitBy || null, blocked: (tq.reasonsBlocked || []).map((y) => ({ code: y.code, msg: y.message })) } : null };
   // trailing max loss (funded): the highest closed balance, the level the line stops at, and when it locked (null: still trailing)
   if (R.isTrail(S)) { const T = S.trail || {}; x.perps.trail = { high: round2(Number(T.high) || Number(S.start)), lock: round2(Number(T.lock) || Number(S.start)), locked: T.locked || null }; }
-  x.platform = 'SkyX'; x.tid = x.perps.tid; x.tstatus = ta.status;
+  x.platform = 'SkyX'; x.tid = x.perps.tid; x.tstatus = tst;
+  // an evaluation's profit target: the line in the account's own rule snapshot (what was sold and sent to the engine), never the
+  // catalog's value today. Progress is on the closed balance, the basis the engine passes on (target reached and no open position).
+  if (a.kind === 'evaluation' && ck.lines.target != null) {
+    x.target = ck.lines.target; x.goal = round2(ck.lines.target - x.start); x.perps.targetBasis = 'closed';
+    if (x.checks && x.checks.target) x.checks.target = { ok: Number(a.balance) >= ck.lines.target, have: round2(Number(a.balance) - x.start), need: x.goal };
+  }
   x.floor = ck.lines.max != null ? ck.lines.max : x.floor; x.ddAmt = ml || x.ddAmt; x.ddLabel = R.mlLabel(S); x.ddType = R.isTrail(S) ? R.TRAIL : 'static'; x.dll = dll; x.dllOff = !(dll > 0); x.dllUsed = used; x.dllMode = 'breach';
   x.ct = 0; x.ctMax = 0; x.scaling = false; x.minDays = 0; x.activation = 0; x.freeResets = 0; x.resetAddon = false; x.resetPrice = 0; x.idleDays = 0;
   x.cons = pay && pay.bestDayPct ? bestPctOf(pay.bestDayPct) : 0; x.consOff = !x.cons; x.consNow = 0;
@@ -90,16 +118,16 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
     const cp = q ? Number(q.cycleProfit) || 0 : 0; x.consNow = tq && tq.bestDayShare != null ? Math.round(tq.bestDayShare * 100) : cp > 0 ? Math.round(((Number(q.best) || 0) / cp) * 100) : 0;
     x.lifetime = null; x.target = x.start; x.goal = 0;
   }
-  if (ta.status !== 'active') { x.status = nm; x.st = ta.status === 'passed' ? 'ok' : ta.status === 'paused' ? 'wa' : ta.status === 'breached' ? 'no' : 'sk'; }
+  if (tst !== 'active') { x.status = nm; x.st = tst === 'passed' ? 'ok' : tst === 'paused' ? 'wa' : tst === 'breached' || state === 'setup' ? 'no' : 'sk'; }
   else if (x.status === 'Careful' || x.status === 'On Track') { x.status = v.tight ? 'Careful' : 'Active'; x.st = v.tight ? 'no' : 'ok'; }
   // the trader's own lock (Risk Settings, trade/personal.js): the account stays Active, new trades are locked until a UTC time
-  const prow = ta.status === 'active' && (C.plocks || {})[ta.id];
+  const prow = tst === 'active' && (C.plocks || {})[ta.id];
   if (prow) {
     const PS = require('./trade/personal'); const now = new Date(); const L = PS.lockOf(PS.effective(prow, now), now);
     if (L) x.perps.lock = { title: L.why === 'out' ? 'Lock Me Out Is On' : 'Locked By ' + (PS.TITLE[L.why] || 'Your Risk Settings'), until: PS.whenText(L.until, now) };
   }
   const url = (() => { try { return require('./trade/bridge').tradeUrl(); } catch (e) { return 'https://trade.fundedsky.com'; } })();
-  x.perps.url = ta.status === 'active' || ta.status === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;
+  x.perps.url = tst === 'active' || tst === 'paused' ? url + (url.endsWith('/') ? '' : '/') + '?acct=' + x.perps.tid : url;
 }
 // Rule and close dates on a perps account are UTC days, as the rules are (the futures catalog keeps New York, util.shortDate)
 const utcShort = (d) => (d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '');
@@ -414,7 +442,7 @@ async function live(user) {
   for (const ta of tas) {
     const a = A.find((x) => x.id === ta.fs_account); if (!a || !R.isPerps(cat, a)) continue;
     const v = perpsLive(cat, a, ta, P.filter((p) => String(p.acct_id) === String(ta.id)), L); if (!v) continue;
-    out.push({ id: a.id, tstatus: ta.status, eq: round2(v.eq), live: v.live, unknown: !!v.unknown, dayStart: round2(v.dse), lines: v.ck.lines, left: v.ck.left, dllUsed: v.used, tight: !!v.tight });
+    out.push({ id: a.id, tstatus: v.state ? 'provisioning' : v.eff.status, state: v.state || null, eq: round2(v.eq), live: v.live, unknown: !!v.unknown, dayStart: round2(v.dse), dayStale: !!v.dayStale, lines: v.ck.lines, left: v.ck.left, dllUsed: v.used, tight: !!v.tight });
   }
   return { accounts: out, at: Date.now() };
 }

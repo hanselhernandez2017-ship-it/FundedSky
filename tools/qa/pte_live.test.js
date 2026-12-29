@@ -27,7 +27,9 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- unit ----------
 test('parse: engine equity first, else balance + unrealized; open positions counted; untrusted shapes refused', () => {
-  assert.deepEqual(LIVE.parse({ balance: '25000', equity: '24685.5', unrealizedPnl: '-314.5', positions: [{ qty: '0.05' }, { qty: '0' }] }, 1), { equity: 24685.5, balance: 25000, upnl: -314.5, positions: 1, at: 1 });
+  assert.deepEqual(LIVE.parse({ balance: '25000', equity: '24685.5', unrealizedPnl: '-314.5', positions: [{ qty: '0.05' }, { qty: '0' }] }, 1), { equity: 24685.5, balance: 25000, upnl: -314.5, positions: 1, at: 1, status: null, reason: '', mode: { operator: null, platform: null }, sod: null, floor: null });
+  const full = LIVE.parse({ balance: '25000', equity: '25000', positions: [], status: 'FAILED', statusReason: 'MAX_DRAWDOWN', tradingMode: { operator: 'OPEN', platform: 'HALT' }, startOfDayEquity: '25100.5', maxDrawdownLevel: '23000' }, 1);
+  assert.deepEqual([full.status, full.reason, full.mode, full.sod, full.floor], ['FAILED', 'MAX_DRAWDOWN', { operator: 'OPEN', platform: 'HALT' }, 25100.5, 23000], 'the engine status, mode, day start and max loss line when it sends them');
   assert.equal(LIVE.parse({ balance: '25000', unrealizedPnl: '-300', positions: [{ qty: '1' }] }, 1).equity, 24700);
   assert.equal(LIVE.parse({ balance: '25000', positions: [{ qty: '1', unrealizedPnl: '-120' }, { qty: '-2', unrealizedPnl: '20' }] }, 1).equity, 24900);
   assert.equal(LIVE.parse({ balance: '25000', positions: [{ qty: '1' }] }, 1), null, 'an open position without its P&L is not guessed');
@@ -64,6 +66,76 @@ test('read: cached for ttlMs, failures too; one call shared; waitMs gives up wit
     assert.deepEqual(LIVE.view(ta, undefined), { eq: 25000, live: false, open: false, unknown: true }, 'a caller that did not read -> unknown');
     assert.equal(LIVE.view(Object.assign({}, ta, { status: 'passed' }), {}), null, 'a passed account uses its closed balance');
   } finally { Object.assign(o, keep); LIVE.reset(); }
+});
+
+test('effective: the engine wins while our copy is active, as SkyX (tradeapi.effective); ours wins otherwise', () => {
+  const ta = { engine: 'pte', status: 'active', closed_reason: null, pay_lock: null };
+  const v = (status, reason, mode) => ({ equity: 1, status, reason: reason || '', mode: mode || { operator: 'OPEN', platform: 'OPEN' } });
+  const E = (t, r) => { const x = LIVE.effective(t, r); return [x.status, x.closed_reason, x.halt, x.engine]; };
+  assert.deepEqual(E(ta, v('ACTIVE')), ['active', null, false, false]);
+  assert.deepEqual(E(ta, v('FAILED', 'DAILY_LOSS')), ['breached', 'Daily loss limit', false, true]);
+  assert.deepEqual(E(ta, v('FAILED', 'MAX_DRAWDOWN')), ['breached', 'Max loss', false, true]);
+  assert.deepEqual(E(ta, v('FAILED', 'SOMETHING')), ['breached', 'a trading rule', false, true]);
+  assert.deepEqual(E(ta, v('PASSED')), ['passed', null, false, true]);
+  assert.deepEqual(E(ta, v('CLOSED', 'staff')), ['closed', null, false, true]);
+  assert.deepEqual(E(ta, v('PAYOUT_REVIEW')), ['paused', 'a payout is being reviewed', false, true]);
+  assert.deepEqual(E(Object.assign({}, ta, { pay_lock: 'PO-1' }), v('PAYOUT_REVIEW')), ['active', null, false, false], 'our payout lock keeps its own message');
+  assert.deepEqual(E(ta, v('ACTIVE', '', { operator: 'HALT', platform: 'OPEN' })), ['paused', 'trading is halted', true, true]);
+  assert.deepEqual(E(ta, v('ACTIVE', '', { operator: 'OPEN', platform: 'CLOSE_ONLY' })), ['paused', 'close-only mode', false, true]);
+  assert.deepEqual(E(Object.assign({}, ta, { pay_lock: 'PO-1' }), v('ACTIVE', '', { operator: 'OPEN', platform: 'CLOSE_ONLY' })), ['active', null, false, false]);
+  assert.deepEqual(E(Object.assign({}, ta, { pay_lock: 'PO-1' }), v('ACTIVE', '', { operator: 'HALT', platform: 'CLOSE_ONLY' })), ['paused', 'trading is halted', true, true], 'only a halt is stronger than a payout lock');
+  assert.deepEqual(E(Object.assign({}, ta, { status: 'paused', closed_reason: 'Paused by FundedSky' }), v('FAILED')), ['paused', 'Paused by FundedSky', false, false], 'ours wins when it is not active');
+  assert.deepEqual(E(Object.assign({}, ta, { status: 'paused' }), v('ACTIVE', '', { operator: 'HALT', platform: 'OPEN' })), ['paused', null, true, false]);
+  assert.deepEqual(E(ta, null), ['active', null, false, false], 'not read: ours stands');
+  assert.deepEqual(E(ta, { opening: 'setup' }), ['active', null, false, false], 'an opening marker is not an engine read');
+  assert.deepEqual(E(Object.assign({}, ta, { engine: 'fs' }), v('FAILED')), ['active', null, false, false], 'our engine: never');
+});
+
+test('openingOf: queued or pending -> opening; refused, stuck past ALERT_AT tries or no request -> setup', async () => {
+  const o = LIVE._opts; const keep = Object.assign({}, o); let q = null;
+  o.db = () => ({ all: async (sql, args) => { q = args[0]; return [{ acct_id: '1', status: 'queued', tries: 0 }, { acct_id: '2', status: 'pending', tries: 3 }, { acct_id: '3', status: 'failed', tries: 1 }, { acct_id: '4', status: 'queued', tries: 10 }]; } });
+  o.alertAt = () => 10;
+  try {
+    const T = (id, x) => Object.assign({ id, engine: 'pte', status: 'provisioning' }, x);
+    const r = await LIVE.openingOf([T(1), T(2), T(3), T(4), T(5), T(6, { status: 'active' }), T(7, { engine: 'fs' })]);
+    assert.deepEqual(q, [1, 2, 3, 4, 5], 'only engine accounts being opened are looked up');
+    assert.deepEqual(r, { 1: { opening: 'opening' }, 2: { opening: 'opening' }, 3: { opening: 'setup' }, 4: { opening: 'setup' }, 5: { opening: 'setup' } });
+    q = null; assert.deepEqual(await LIVE.openingOf([T(6, { status: 'active' })]), {}); assert.equal(q, null, 'no query when nothing is being opened');
+  } finally { Object.assign(o, keep); }
+});
+
+// trader.perpsLive on a snapshot (no database): the figures the cards, the account page and /api/trader/live show
+test('perpsLive: opening has no room; a stale day start hides the daily figures; the engine day start and line win when sent', () => {
+  const TR = require('../../server/trader'); const R0 = require('../../server/rules');
+  const S = { v: 1, mode: 'perps', kind: 'eval', start: 25000, target: 2000, dll: 1000, maxLoss: 2000, ddType: 'static', lines: { max: 23000, target: 27000 } };
+  const today = R0.utcMidnight(new Date()); const yday = R0.utcMidnight(new Date(), -1);
+  const base = { id: 77, engine: 'pte', status: 'active', ext_id: 'fs-X', balance: '25000', rules: S, day_start_equity: '25000', day_start_at: today.toISOString() };
+  const read = (x) => ({ 77: Object.assign({ equity: 24800, balance: 25000, upnl: -200, positions: 1, at: 1, status: 'ACTIVE', reason: '', mode: { operator: 'OPEN', platform: 'OPEN' }, sod: null, floor: null }, x) });
+  // live and fresh
+  let v = TR.perpsLive(null, {}, base, [], read());
+  assert.equal(v.state, null); assert.equal(v.dayStale, false); assert.equal(v.floorSrc, 'calculated'); assert.equal(v.eff.status, 'active');
+  assert.deepEqual(v.ck.left, { daily: 800, max: 1800, target: 2200 }); assert.equal(v.used, 200);
+  // the engine's own day start and max loss line, once it sends them
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { day_start_at: yday.toISOString() }), [], read({ sod: 25300, floor: 23100 }));
+  assert.equal(v.dayStale, false, 'the engine day start is never stale'); assert.equal(v.dse, 25300); assert.equal(v.ck.left.daily, 24800 - 24300);
+  assert.equal(v.floorSrc, 'engine'); assert.equal(v.ck.lines.max, 23100); assert.equal(v.ck.left.max, 1700);
+  // yesterday's base, no engine day start: Updating
+  for (const at of [yday.toISOString(), null, new Date(today.getTime() - 1).toISOString()]) {
+    v = TR.perpsLive(null, {}, Object.assign({}, base, { day_start_at: at }), [], read());
+    assert.equal(v.dayStale, true, 'stale: ' + at); assert.equal(v.ck.left.daily, null); assert.equal(v.used, 0); assert.equal(v.ck.left.max, 1800, 'max loss room still shown');
+  }
+  // a passed or breached account is not judged for today's loss
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { status: 'passed', day_start_at: yday.toISOString() }), [], {}); assert.equal(v.dayStale, false);
+  // our engine never: fs accounts keep their own day
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { engine: 'fs', day_start_at: yday.toISOString() }), [], undefined); assert.equal(v.dayStale, false); assert.equal(v.floorSrc, null);
+  // the engine says FAILED before the journal brought it: shown as breached
+  v = TR.perpsLive(null, {}, base, [], read({ status: 'FAILED', reason: 'MAX_DRAWDOWN' })); assert.equal(v.eff.status, 'breached'); assert.equal(v.eff.closed_reason, 'Max loss');
+  // being opened: no room, no target progress, nothing used
+  for (const st of ['opening', 'setup']) {
+    v = TR.perpsLive(null, {}, Object.assign({}, base, { status: 'provisioning', day_start_at: null }), [], { 77: { opening: st } });
+    assert.equal(v.state, st); assert.deepEqual(v.ck.left, { daily: null, max: null, target: null }); assert.equal(v.used, 0); assert.equal(v.dayStale, false); assert.equal(v.tight, false);
+  }
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { status: 'provisioning' }), [], undefined); assert.equal(v.state, 'opening', 'a caller that did not look: opening');
 });
 
 // ---------- against the fake engine ----------
@@ -140,4 +212,65 @@ T2('an engine evaluation with an open position at a loss: dashboard, Back Office
     assert.equal(y.perps.unknown, true); assert.equal(y.perps.live, false); assert.equal(y.perps.left.max, null); assert.equal(y.perps.left.daily, null);
     const e2 = await PW.engineView(id); assert.equal(e2.equity, null); assert.equal(e2.stale, true); assert.equal(e2.positions, null);
   } finally { FAKE = await require(path.join(__dirname, '..', 'dev', 'pte-fake', 'server')).start({ port: 0, delayMs: 0, walk: 0 }); }
+});
+
+// Engine accounts on the dashboard, every state, through trader.boot (cards and account page), trader.live (the 2 s refresh) and the
+// Back Office view (trader.acctView): Opening, Setup Problem, a stale day start, the engine's status winning, the snapshot's target.
+T2('engine account states: Opening, Setup Problem, daily Updating, engine status wins, target from the snapshot', async () => {
+  process.env.PTE_BASE = String(FAKE.url).replace(/\/+$/, ''); LIVE.reset(); // the test before restarts the fake on a new port
+  const tag = crypto.randomBytes(4).toString('hex');
+  const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,role,verified,status) VALUES($1,$2,'x','PTE States','trader',true,'active') RETURNING *", ['T-PS' + tag, 'ptestates-' + tag + '@qa.fundedsky.test']); USERS.push(u.id);
+  const od = await db.one("INSERT INTO orders(code,user_id,kind,items,subtotal,total,status,paid_at) VALUES($1,$2,'evaluation',$3,219,219,'paid',now()) RETURNING id", ['FS-ORD-PS' + tag.toUpperCase(), u.id, JSON.stringify([{ plan: 'classic', size: 25000, qty: 1, unit: 219, addons: [] }])]); ORDERS.push(od.id);
+  const id = await db.tx((c) => core.createAccount(c, { userId: u.id, plan: 'classic', size: 25000, orderId: od.id, platform: 'FundedSky Trade', addons: [] })); FSIDS.push(id);
+  const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); let ta = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
+  const rq = await PV.requestFor(db, a, ta.rules); const ext = rq.body.accountId;
+  // the snapshot's target differs from the catalog's on purpose: the dashboard must follow the snapshot
+  const S = Object.assign({}, ta.rules, { lines: Object.assign({}, ta.rules.lines, { target: Number(ta.rules.start) + 1234 }) });
+  await db.q("UPDATE trade_accounts SET engine='pte', ext_id=$2, status='provisioning', rules=$3, day_start_at=NULL WHERE id=$1", [ta.id, ext, JSON.stringify(S)]); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [id]);
+  await db.q("INSERT INTO pte_provision(acct_id,ext_id,body,status,tries) VALUES($1,$2,$3,'queued',0)", [ta.id, ext, JSON.stringify(rq.body)]);
+  const cat = await core.catalog();
+  const card = async () => (await trader.boot(u, null, 'app.fundedsky.localhost')).ACC.find((y) => y.id === id);
+  const liveOf = async () => (await trader.live(u)).accounts.find((y) => y.id === id);
+  const bo = async () => { const t = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]); const a2 = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); return trader.acctView(cat, a2, { tas: { [id]: t }, tpos: {}, plive: await LIVE.many([t]), pays: [], ordById: {}, cbOrders: [], accts: [a2], compsAll: [], today: '', dd: [], trs: [] }); };
+
+  // 1. Opening: no room, no progress, no SkyX link with an account in it
+  let x = await card();
+  assert.equal(x.status, 'Opening'); assert.equal(x.st, 'sk'); assert.equal(x.perps.state, 'opening'); assert.equal(x.perps.tstatus, 'provisioning'); assert.equal(x.perps.tname, 'Opening');
+  assert.deepEqual(x.perps.left, { daily: null, max: null, target: null }); assert.equal(x.dllUsed, 0); assert.ok(!/\?acct=/.test(x.perps.url), 'no Open In SkyX link');
+  assert.match(x.perps.reason, /being opened/);
+  let lv = await liveOf(); assert.equal(lv.tstatus, 'provisioning'); assert.equal(lv.state, 'opening'); assert.deepEqual(lv.left, x.perps.left);
+  assert.equal((await bo()).perps.state, 'opening', 'Back Office sees the same state');
+  // 2. Setup Problem: refused, or stuck past ALERT_AT tries
+  await db.q("UPDATE pte_provision SET status='failed', last_error='422 test' WHERE acct_id=$1", [ta.id]);
+  x = await card(); assert.equal(x.status, 'Setup Problem'); assert.equal(x.st, 'no'); assert.equal(x.perps.state, 'setup'); assert.deepEqual(x.perps.left, { daily: null, max: null, target: null });
+  assert.match(x.perps.reason, /Our team has been alerted/);
+  await db.q("UPDATE pte_provision SET status='pending', tries=$2 WHERE acct_id=$1", [ta.id, PV.ALERT_AT]);
+  x = await card(); assert.equal(x.perps.state, 'setup', 'stuck past the staff alert'); lv = await liveOf(); assert.equal(lv.state, 'setup');
+
+  // 3. Opened on the engine, as provisioning does (activate: day start today)
+  await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
+  await PV.activate(ext, { via: 'create' });
+  ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]); assert.equal(ta.status, 'active');
+  x = await card();
+  assert.equal(x.perps.state, null); assert.equal(x.perps.tstatus, 'active'); assert.equal(x.perps.dayStale, false); assert.equal(x.perps.floorSrc, 'calculated');
+  assert.notEqual(x.perps.left.daily, null); assert.notEqual(x.perps.left.max, null); assert.match(x.perps.url, /\?acct=T/);
+  // the profit target from the snapshot, not the catalog; progress on the closed balance
+  assert.equal(x.target, Number(S.start) + 1234); assert.equal(x.goal, 1234); assert.equal(x.perps.targetBasis, 'closed'); assert.equal(x.checks.target.need, 1234);
+  assert.notEqual(R.rulesFor(cat, a).target, 1234, 'the catalog says something else');
+  const b1 = await bo(); assert.equal(b1.target, x.target); assert.equal(b1.perps.floorSrc, 'calculated');
+
+  // 4. No day roll for today yet: the daily figures are Updating, max loss room stays
+  await db.q("UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1", [ta.id, R.utcMidnight(new Date(), -1)]);
+  x = await card(); assert.equal(x.perps.dayStale, true); assert.equal(x.perps.left.daily, null); assert.equal(x.dllUsed, 0); assert.notEqual(x.perps.left.max, null);
+  lv = await liveOf(); assert.equal(lv.dayStale, true); assert.equal(lv.left.daily, null); assert.equal(lv.dllUsed, 0);
+  assert.equal((await bo()).perps.dayStale, true);
+  await db.q("UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1", [ta.id, R.utcMidnight(new Date())]);
+  x = await card(); assert.equal(x.perps.dayStale, false); assert.notEqual(x.perps.left.daily, null);
+
+  // 5. The engine closes it before our copy hears: the engine's status wins on the card, the refresh and Back Office
+  await C.call('POST', `/v1/accounts/${ext}/close`, { as: PLAT, body: { reason: 'qa close' }, read: false });
+  assert.equal((await db.one('SELECT status FROM trade_accounts WHERE id=$1', [ta.id])).status, 'active', 'our copy has not heard yet');
+  x = await card(); assert.equal(x.perps.tstatus, 'closed'); assert.equal(x.perps.tname, 'Closed'); assert.equal(x.status, 'Closed'); assert.ok(!/\?acct=/.test(x.perps.url));
+  lv = await liveOf(); assert.equal(lv.tstatus, 'closed', 'the refresh agrees, so the page does not reload in a loop');
+  assert.equal((await bo()).perps.tstatus, 'closed');
 });

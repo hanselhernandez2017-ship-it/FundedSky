@@ -412,6 +412,19 @@ async function audit(actorId, action, target, meta) {
   await db.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId || null, action, target || '', meta || {}]);
 }
 
+// "Your account <id> is ready": the bell and the 'ready' email of a newly bought account (fulfilOrder; for an engine account,
+// server/pte/opening.js once the engine has opened it). In c; the email is queued by mail.t as before.
+async function readyNote(c, userId, id, cat) {
+  cat = cat || await catalog();
+  const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); if (!ac) return false;
+  const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (SkyX: open it)
+  await notify(c, userId, `Your account ${id} is ready`, `${lv.platform_live && !lv.trade_acct ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
+  const two = ac.kind === 'evaluation' && R.isTwoStep(cat, { plan: ac.plan, size: ac.size }); const CA = require('./catalog');
+  // a 2-Step evaluation is named ("Your $50K Classic 2-Step evaluation") and says Phase 2 opens on its own after Phase 1
+  M('ready', userId, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : two ? CA.displayName(ac.plan, { cat }) + ' evaluation' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : two ? 'This is Phase 1. Pass it and your Phase 2 account opens on its own. Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: two ? CA.displayName(ac.plan, { cat }) : await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', balance: money(ac.size), url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
+  return true;
+}
+
 // Fulfil a paid order (idempotent). The order row is locked for the whole transaction and meta.fulfilled is set in it, so two callers
 // at once (the payment path and the automations sweep, payments.sweepUnfulfilled) fulfil it once. Only a paid order is fulfilled.
 // already: true when this call did nothing (fulfilled before, or not paid), so the caller skips the receipt and alerts.
@@ -425,11 +438,13 @@ async function fulfilOrder(orderId) {
       for (const it of o.items) for (let i = 0; i < it.qty; i++) {
         made.push(await createAccount(c, { userId: o.user_id, orderId: o.id, plan: it.plan, size: it.size, platform: it.platform, addons: it.addons, fees: it.unit != null && it.activation != null ? { price: Number(it.unit), activation: Number(it.activation), reset: Number(it.reset) } : undefined }));
       }
-      for (const id of made) { const ac = await c.one('SELECT plan, size, platform, kind FROM accounts WHERE id=$1', [id]); const lv = await require('./fills').loginVars(ac.platform, id, c); // while the platform connection is not live, the login comes later by email (SkyX: open it)
-        await notify(c, o.user_id, `Your account ${id} is ready`, `${lv.platform_live && !lv.trade_acct ? 'Log in to your platform and place your first trade.' : lv.login_note} Your rules are on the account page.`, 'account?acct=' + id);
-        const two = ac.kind === 'evaluation' && R.isTwoStep(cat, { plan: ac.plan, size: ac.size }); const CA = require('./catalog');
-        // a 2-Step evaluation is named ("Your $50K Classic 2-Step evaluation") and says Phase 2 opens on its own after Phase 1
-        M('ready', o.user_id, Object.assign({ acct_kind: ac.kind === 'funded' ? 'Instant account' : two ? CA.displayName(ac.plan, { cat }) + ' evaluation' : 'evaluation', rules_line: ac.kind === 'funded' ? 'Your rules are on your dashboard.' : two ? 'This is Phase 1. Pass it and your Phase 2 account opens on its own. Your rules are on your dashboard.' : 'Your rules are on your dashboard and stay the same until you pass.', account: id, plan: two ? CA.displayName(ac.plan, { cat }) : await pName(ac.plan), size: kLabel(ac.size), platform: ac.platform, login: id, server: 'FundedSky Simulated Feed', balance: money(ac.size), url: require('./auth').BASE() + '/app#account?acct=' + id }, lv)); }
+      // "Your account is ready" (bell and email, readyNote). An engine (PTE) account is not open yet at purchase: its bell and email
+      // go when the engine has opened it (server/pte/opening.js bells, marked here by the audit row pte.ready.deferred)
+      for (const id of made) {
+        const eng = await c.one('SELECT engine FROM accounts WHERE id=$1', [id]);
+        if (eng && eng.engine === 'pte') { await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.ready.deferred', id, JSON.stringify({ order: o.code })]); continue; }
+        await readyNote(c, o.user_id, id, cat);
+      }
     } else if (o.kind === 'reset') {
       await resetAccount(c, o.meta.account, o.user_id, o.total, o.meta.addons);
       made.push(o.meta.account);
@@ -1187,4 +1202,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
+module.exports = { readyNote, engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
