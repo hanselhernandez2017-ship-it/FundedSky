@@ -421,6 +421,15 @@ function mount(app, { h, limit }) {
     const off = N.offList(sent); await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ bellOff: off })]); return { ok: true, off }; }));
   app.post('/api/trade/reset', U(10, 3600e3, 'trade-reset', 100), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
+  // Portfolio > Analytics (server/analytics.js), the same figures and CSV the dashboard's /api/trader route gives. :id is this
+  // trade account (123 or T123) or its FundedSky id; analytics.load reads only the signed-in trader's own, so anything else is a 404
+  const anId = (v) => { const id = parseAcct(v); return id ? 'T' + id : clean(v, 40); };
+  app.get('/api/trade/accounts/:id/analytics', U(60, 60000, 'trade-analytics'), h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); return require('../analytics').view(req.user, anId(req.params.id)); }));
+  app.get('/api/trade/accounts/:id/analytics.csv', U(20, 60000, 'trade-analytics-csv'), async (req, res) => {
+    try { signedIn(req); const f = await require('../analytics').csv(req.user, anId(req.params.id), req.query.what, req.query.range); res.set('Cache-Control', 'no-store'); res.attachment(f.name); res.type('text/csv; charset=utf-8').send(f.body); }
+    catch (e) { if (!e.status) console.error('[trade] analytics csv', e.message); res.status(e.status || 500).json({ error: e.status ? e.message : 'Could not make the file' }); }
+  });
+
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
   require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf });
   // Copy Trading between the trader's own accounts (server/trade/copyapi.js, copygroups.js)

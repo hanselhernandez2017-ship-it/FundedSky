@@ -102,6 +102,8 @@ export function createLiveEngine(opts = {}) {
     setPositionTpSl: acc.setPositionTpSl,
     resetPractice: acc.resetPractice,
     getEquityHistory: acc.getEquityHistory,
+    /* optional: Portfolio > Analytics (server/analytics.js), for evaluation, funded and competition accounts */
+    getAnalytics: (accountId) => get('/api/trade/accounts/' + encodeURIComponent(serverId(accountId)) + '/analytics'),
 
     /* optional (not in METHODS): the status bar and the saved keyboard shortcuts */
     async ping() {

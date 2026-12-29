@@ -87,6 +87,18 @@ html.t2-phone .pf-seg button{height:44px}
 .pf-two h3{margin:0 0 8px;font-size:11px;font-weight:600;color:var(--mu)}
 .pf-none{margin:0;padding:8px 0;font-size:12px;border-top:1px solid var(--ln2)}
 
+/* the section tabs, and the Trades and Orders tables */
+.pf-secs{display:flex;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--ln2)}
+.pf-secs button{height:40px;padding:0 16px;color:var(--mu);font-weight:600;font-size:13px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.pf-secs button:hover{color:var(--tx)}
+.pf-secs button[aria-selected=true]{color:var(--tx);border-bottom-color:var(--tx)}
+.t2[data-layout=phone] .pf-secs{margin:0 0 12px;padding:0 8px}
+.t2[data-layout=phone] .pf-secs button{flex:1;height:var(--touch)}
+.pf-tables{padding:0;overflow:hidden}
+.pf-tables.tb{height:auto}
+.pf-tables .tb-body{flex:0 0 auto;min-height:200px;max-height:none;overflow-x:auto;overflow-y:visible}
+.t2[data-layout=phone] .pf-tables .tb-body{overflow-x:hidden}
+
 /* desktop: the screen under the top bar */
 .t2.pf-open .t2-top{z-index:31}
 .pf-screen{position:fixed;left:0;right:0;top:var(--top-h);bottom:0;z-index:30;overflow:auto;overscroll-behavior:contain;background:var(--bg);outline:none}

@@ -77,7 +77,7 @@ async function start(setup) {
     layout: 'desktop', theme: 'dark', screen: 'trade', market: engine.info.defaultMarket || 'BTC-USD',
     accountId: engine.info.defaultAccountId || null, accounts: [], markets: [], tf: '15m', phoneTab: 'chart',
     ticketSide: 'buy', ticketPrice: null, favs, panes: null, conn: null,
-    session: { signedIn: false, user: null }, chartReload: 0, prefs: { orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, oneClickAcct: null, oneClickMax: 1, tradeKeys: false, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false,
+    session: { signedIn: false, user: null }, folio: { section: 'analytics', tab: 'overview', range: 'all' }, chartReload: 0, prefs: { orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, oneClickAcct: null, oneClickMax: 1, tradeKeys: false, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false,
       hidePnl: false, themeSystem: false, skipCancelConfirm: false, skipReverseConfirm: false, persistSize: false, persistPct: false, meters: { target: true, drawdown: true, daily: true } },
     templates: [], alerts: [], tourDone: false
   }, ['accountId', 'tf', 'favs', 'panes', 'phoneTab', 'market', 'prefs', 'templates', 'alerts', 'tourDone']);
@@ -95,7 +95,15 @@ async function start(setup) {
 
   const session = await engine.getSession();
   const accounts = await engine.getAccounts();
-  const accQ = forced.accountId || accountQ;
+  /* a link names an account by its SkyX id (T123 or 123) or its FundedSky one (FS-25K-1234) */
+  const findAccount = (list, raw) => {
+    const k = String(raw || '').toUpperCase();
+    const a = list.find((x) => x.id === k || x.id === 'T' + k || (x.fsAccount && String(x.fsAccount.id).toUpperCase() === k));
+    return a ? a.id : null;
+  };
+  const linked = forced.accountId || accountQ;
+  const accQ = findAccount(accounts, linked) || linked;
+  const unknown = (raw) => { if (raw && session.signedIn && !findAccount(accounts, raw)) toast({ title: 'Account Not Found', body: 'That trading account is not on your login.', tone: 'wa' }); };
   let accountId = accQ && accounts.some((a) => a.id === accQ) ? accQ : store.get().accountId;
   if (!accounts.some((a) => a.id === accountId)) accountId = accounts.length ? (accounts.find((a) => a.id === engine.info.defaultAccountId) || accounts[0]).id : null;
   /* the account's own engine can have its own markets (engine.useAccount), so the account is chosen before they are read */
@@ -132,7 +140,9 @@ async function start(setup) {
   }
   if (forced.market && location.hash.indexOf('#/trade/') === 0) location.hash = '#/trade/' + forced.market;
 
-  const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home, aliasOf });
+  const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home, aliasOf,
+    pickAccount: (raw) => { unknown(raw); return findAccount(store.get().accounts, raw); } });
+  if (linked && !forced.accountId) unknown(linked);
 
   /* A market an account still holds that the list leaves out (SkyX no longer offers it, Dec 28 2026: positions and orders can
      still be closed and cancelled). Until its row is read once (engine.getMarket), a stand-in from its id keeps the tables,

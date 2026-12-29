@@ -42,19 +42,27 @@ const NOUN = { positions: 'Positions', orders: 'Orders', history: 'Order History
 /* kept across re-mounts (screen or layout changes) for the length of the visit */
 const view = { tab: 'positions', sub: 'history', range: '30', sort: {}, limit: PAGE };
 
+/* the Portfolio's Trades and Orders sections: their own tabs, and their own tab and range for the visit */
+const SECTION_TABS = { trades: [['positions', 'Positions'], ['fills', 'Trade History'], ['funding', 'Funding']], orders: [['orders', 'Open Orders'], ['history', 'Order History']] };
+const SECTION_VIEWS = { trades: { tab: 'positions', sub: 'fills', range: '30', sort: {}, limit: PAGE }, orders: { tab: 'orders', sub: 'history', range: '30', sort: {}, limit: PAGE } };
+
 const keyOf = (tab, r) => (tab === 'positions' ? r.market : r.id);
 const timeOf = (r) => r.time || r.updatedAt || r.createdAt || r.openedAt || 0;
 
 function mountTables(el, ctx, opts) {
   const phone = opts.variant === 'phone' || opts.variant === 'portfolio';
-  const portfolio = opts.variant === 'portfolio';
+  const sec = SECTION_TABS[opts.section] ? opts.section : '';
+  const st = sec ? SECTION_VIEWS[sec] : view;
+  /* all markets, and the page scrolls rather than the panel */
+  const portfolio = opts.variant === 'portfolio' || !!sec;
   /* News, Economic Calendar and Trading Hours (feeds/) sit after the account's tabs; not on the Portfolio screen */
-  const tabs = portfolio ? PHONE_TABS : phone ? PHONE_TABS.concat(FEED_PHONE_TABS) : TABS.concat(FEED_TABS);
+  const tabs = sec ? SECTION_TABS[sec] : portfolio ? PHONE_TABS : phone ? PHONE_TABS.concat(FEED_PHONE_TABS) : TABS.concat(FEED_TABS);
   el.classList.add('tb', phone ? 'tb-phone' : 'tb-desk');
   el.dataset.tour = 'positions';
   const status = {};
   let menu = null;
   if (portfolio) el.classList.add('tb-port');
+  if (sec) el.classList.add('tb-sec');
   let data = {};
   let loaded = {};
   let failed = {};
@@ -71,9 +79,9 @@ function mountTables(el, ctx, opts) {
   /* the phone trade screen links on to the Portfolio screen from the end of the tab row (design A, no bottom menu) */
   const more = phone && !portfolio ? '<a class="tb-pf" href="#/portfolio">Portfolio ' + ICON.chev + '</a>' : '';
   el.innerHTML = '<div class="tb-bar"><div class="tb-tabs" role="tablist" aria-label="Positions and orders">' + tabs.map(([k, l]) => '<button role="tab" data-tab="' + k + '">' + l + (k === 'positions' || k === 'orders' ? ' <span data-n="' + k + '"></span>' : '') + '</button>').join('') + '</div>' + more
-    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-csv" data-act="export" hidden>Export CSV</button><button class="btn sm tb-red tb-all" data-act="all" hidden>Cancel All</button><button class="btn sm tb-red tb-all" data-act="closeall" title="Cancel all orders and close all positions on this account" hidden>Close All</button></div>')
+    + (phone ? '' : '<div class="tb-tools">' + ranges + '<label class="tb-check"' + (sec ? ' hidden' : '') + '><input type="checkbox" data-only>This Market Only</label><button class="btn sm tb-csv" data-act="export" hidden>Export CSV</button><button class="btn sm tb-red tb-all" data-act="all" hidden>Cancel All</button><button class="btn sm tb-red tb-all" data-act="closeall" title="Cancel all orders and close all positions on this account" hidden>Close All</button></div>')
     + '</div>'
-    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + SUB_TABS.map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '<button class="btn sm tb-csv" data-act="export">Export CSV</button></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<span class="tb-bulkbtns"><button class="btn sm tb-red" data-act="all">Cancel All</button><button class="btn sm tb-red" data-act="closeall">Close All</button></span></div>' : '')
+    + (phone ? '<div class="tb-sub" hidden><span class="tb-subtabs">' + (sec ? [] : SUB_TABS).map(([k, l]) => '<button class="tb-chip" data-sub="' + k + '">' + l + '</button>').join('') + '</span>' + ranges + '<button class="btn sm tb-csv" data-act="export">Export CSV</button></div><div class="tb-bulk" hidden>' + (portfolio ? '' : '<span class="tb-scope" role="group" aria-label="Markets shown"><button class="tb-chip" data-scope="">All Markets</button><button class="tb-chip" data-scope="1"></button></span>') + '<span class="tb-bulkbtns"><button class="btn sm tb-red" data-act="all">Cancel All</button><button class="btn sm tb-red" data-act="closeall">Close All</button></span></div>' : '')
     + '<div class="tb-body"></div>'
     + (phone ? '' : '<div class="tb-total-row" hidden><span>Unrealized PnL <b data-t-pnl></b></span><span>Margin Used <b data-t-margin></b></span><span>Account Leverage <b data-t-lev></b></span></div>');
   const body = el.querySelector('.tb-body');
@@ -92,8 +100,9 @@ function mountTables(el, ctx, opts) {
     return { canClose: !!(a && a.canClose), canCancel: !!a && a.status !== 'breached' && a.status !== 'passed', env: env() };
   };
   const current = () => {
-    if (isFeed(view.tab)) return portfolio ? 'positions' : view.tab;
-    return phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab;
+    if (sec) return st.tab;
+    if (isFeed(st.tab)) return portfolio ? 'positions' : st.tab;
+    return phone ? (st.tab === 'positions' || st.tab === 'orders' ? st.tab : st.sub) : st.tab;
   };
 
   /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
@@ -105,10 +114,10 @@ function mountTables(el, ctx, opts) {
     let rows = data[tab] || [];
     if (onlyThis()) rows = rows.filter((r) => r.market === ctx.store.get().market);
     if (PAST.includes(tab)) {
-      const from = ctx.now() - Number(view.range) * 86400e3;
+      const from = ctx.now() - Number(st.range) * 86400e3;
       rows = rows.filter((r) => timeOf(r) >= from);
     }
-    const sort = view.sort[tab];
+    const sort = st.sort[tab];
     const c = sort && cols && cols.find((x) => x.id === sort.id);
     const get = c ? c.sort : timeOf;
     const dir = c && sort.dir === 'asc' ? 1 : -1;
@@ -116,13 +125,14 @@ function mountTables(el, ctx, opts) {
   }
 
   function chrome(tab) {
-    el.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === (phone && PAST.includes(tab) ? 'history' : tab))));
+    el.querySelectorAll('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === (phone && !sec && PAST.includes(tab) ? 'history' : tab))));
     for (const k of ['positions', 'orders']) {
       const n = el.querySelector('[data-n="' + k + '"]');
+      if (!n) continue;
       setText(n, loaded[k] ? String(data[k].length) : '');
       n.classList.toggle('zero', !!loaded[k] && !data[k].length);
     }
-    el.querySelectorAll('[data-days]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.days === view.range)));
+    el.querySelectorAll('[data-days]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.days === st.range)));
     const past = PAST.includes(tab);
     const signedIn = ctx.store.get().session.signedIn;
     const p = perms();
@@ -150,7 +160,7 @@ function mountTables(el, ctx, opts) {
     }
     const other = isFeed(tab);
     if (phone) { if (other) el.querySelector('.tb-bulk').hidden = true; }
-    else el.querySelector('.tb-check').hidden = other;
+    else el.querySelector('.tb-check').hidden = other || !!sec;
   }
 
   /* the account line under the positions: shown while the rows leave room for it */
@@ -160,7 +170,7 @@ function mountTables(el, ctx, opts) {
     const list = data.positions || [];
     const table = body.querySelector('table[data-t=positions]');
     const room = el.clientHeight - el.querySelector('.tb-bar').offsetHeight;
-    const show = !!a && !!table && !isFeed(current()) && list.length > 0 && table.offsetHeight + 32 <= room;
+    const show = !sec && !!a && !!table && !isFeed(current()) && list.length > 0 && table.offsetHeight + 32 <= room;
     foot.hidden = !show;
     if (!show) return;
     const pnl = foot.querySelector('[data-t-pnl]');
@@ -220,7 +230,7 @@ function mountTables(el, ctx, opts) {
     el.classList.toggle('tb-slim', nar);
     const cols = phone ? null : columns(ctx, tab, p, nar, tight());
     const rows = rowsOf(tab, cols);
-    const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
+    const more = PAST.includes(tab) && (data[tab] || []).length >= st.limit;
     if (!rows.length) {
       const all = (data[tab] || []).length;
       const filtered = onlyThis() && all ? ['No ' + NOUN[tab] + ' On ' + pairName(ctx.store.get().market), 'Turn off This Market Only to see the other markets.']
@@ -229,7 +239,7 @@ function mountTables(el, ctx, opts) {
       const cta = onlyThis() && all ? '<button class="btn sm" data-act="allmarkets">Show All Markets</button>' : PAST.includes(tab) && all ? '' : tab === 'funding' ? '' : tradeCta();
       return message('empty:' + tab + filtered[0] + cta.length, emptyHtml(tab, filtered[0], filtered[1], cta));
     }
-    const sort = view.sort[tab];
+    const sort = st.sort[tab];
     const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + cols.map((c) => c.id + c.head).join() + ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : '')) + (tab === 'history' && hasCopyColumn(ctx) ? ':cp' : '');
     if (sig !== shape) {
       shape = sig;
@@ -347,7 +357,7 @@ function mountTables(el, ctx, opts) {
     const get = { history: 'getOrderHistory', fills: 'getFills', funding: 'getFundingHistory' };
     await Promise.all(PAST.map(async (k) => {
       try {
-        const rows = await ctx.engine[get[k]](id, { limit: view.limit });
+        const rows = await ctx.engine[get[k]](id, { limit: st.limit });
         if (g !== gen) return;
         data[k] = rows;
         loaded[k] = true;
@@ -391,7 +401,7 @@ function mountTables(el, ctx, opts) {
     data = { positions: [], orders: [], history: [], fills: [], funding: [] };
     loaded = {};
     failed = {};
-    view.limit = PAGE;
+    st.limit = PAGE;
     shape = '';
     cache.clear();
     inline = null;
@@ -525,8 +535,8 @@ function mountTables(el, ctx, opts) {
     else if (name === 'inlinex') endInline(true);
     else if (name === 'all' || name === 'cancelall') cancelListed();
     else if (name === 'closeall') { closeEditor(); flattenAll(ctx, { onlyThis: onlyThis() }); }
-    else if (name === 'export') { closeEditor(); openExport(ctx, { kind: current(), days: Number(view.range) }); }
-    else if (name === 'more') { view.limit += PAGE; loadPast(); }
+    else if (name === 'export') { closeEditor(); openExport(ctx, { kind: current(), days: Number(st.range) }); }
+    else if (name === 'more') { st.limit += PAGE; loadPast(); }
     else if (name === 'retry') watch();
     else if (name === 'copy') copyId(btn.textContent);
     else if (name === 'copyres' && key) { toggleCopyRow(key); paint(true); }
@@ -604,18 +614,18 @@ function mountTables(el, ctx, opts) {
   const setOnly = (v) => ctx.store.set({ prefs: { ...ctx.store.get().prefs, tbThisMarket: v } });
   const offs = [
     on(el, 'click', '[data-tab]', (e, b) => {
-      view.tab = b.dataset.tab;
-      if (phone && view.tab !== 'positions' && view.tab !== 'orders' && !isFeed(view.tab)) view.tab = view.sub;
+      st.tab = b.dataset.tab;
+      if (phone && !sec && st.tab !== 'positions' && st.tab !== 'orders' && !isFeed(st.tab)) st.tab = st.sub;
       closeEditor();
       body.scrollLeft = 0;
       body.scrollTop = 0;
       paint();
     }),
-    on(el, 'click', '[data-sub]', (e, b) => { view.sub = view.tab = b.dataset.sub; paint(); }),
+    on(el, 'click', '[data-sub]', (e, b) => { st.sub = st.tab = b.dataset.sub; paint(); }),
     on(el, 'click', '[data-sort]', (e, b) => {
       const tab = current();
-      const cur = view.sort[tab];
-      view.sort[tab] = { id: b.dataset.sort, dir: cur && cur.id === b.dataset.sort && cur.dir === 'desc' ? 'asc' : 'desc' };
+      const cur = st.sort[tab];
+      st.sort[tab] = { id: b.dataset.sort, dir: cur && cur.id === b.dataset.sort && cur.dir === 'desc' ? 'asc' : 'desc' };
       paint();
       const again = body.querySelector('[data-sort="' + b.dataset.sort + '"]');
       if (again) again.focus({ preventScroll: true });
@@ -630,7 +640,7 @@ function mountTables(el, ctx, opts) {
     on(el, 'keydown', '.tb-inline', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endInline(true); } }),
     on(el, 'change', '[data-only]', (e, c) => setOnly(c.checked)),
     on(el, 'click', '[data-scope]', (e, b) => setOnly(!!b.dataset.scope)),
-    on(el, 'click', '[data-days]', (e, b) => { view.range = b.dataset.days; paint(); }),
+    on(el, 'click', '[data-days]', (e, b) => { st.range = b.dataset.days; paint(); }),
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
     ctx.store.watch(['accountId', 'session'], watch),
     /* the Breach Price and Pass Price header tips */
@@ -640,9 +650,10 @@ function mountTables(el, ctx, opts) {
     ctx.store.watch(['copyRev'], () => paint()),
     /* the Copy Trading toast's "View In Order History" */
     ctx.store.watch(['copyShow'], (s) => {
+      if (sec) return;
       openAction(ctx, data.history || [], s.copyShow.action);
-      view.tab = 'history';
-      view.sub = 'history';
+      st.tab = 'history';
+      st.sub = 'history';
       paint(true);
       el.scrollIntoView({ block: 'nearest' });
     }),

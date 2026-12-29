@@ -1,6 +1,5 @@
-/* The Portfolio screen (#/portfolio). The content is portfolio/view.js; this file places it.
-   - Phone: the curve, tiles and gauges go in the shell's [data-portfolio] slot, the performance cards after the positions
-     tables, so open positions stay near the top.
+/* The Portfolio screen (#/portfolio/analytics, /trades, /orders). The content is portfolio/view.js; this file places it.
+   - Phone: it goes in the shell's [data-portfolio] slot.
    - Desktop: a wide screen under the top bar, over the trade screen (which is inert meanwhile). It is opened from
      "Portfolio" in the top navigation, or the wallet button where the navigation is hidden (1180px and under), both drawn by
      shell.js. Back, Escape,
@@ -34,7 +33,7 @@ function initDesktop(root, ctx) {
     undo = () => {};
     const signedIn = ctx.store.get().session.signedIn;
     panel.innerHTML = '<div class="pf-wrap"><header class="pf-title"><h1>Portfolio</h1><span class="mu" data-acct></span>' + (signedIn ? '<button type="button" class="btn sm" data-pf-export>Export CSV</button>' : '') + '<button type="button" class="btn sm" data-pf-close>Back To Trade</button></header>'
-      + (signedIn ? '<div class="pf-page"><div class="t2-port pf-top-part"></div><div class="t2-port pf-perf"></div></div>'
+      + (signedIn ? '<div data-pf-body></div>'
         : '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button type="button" class="btn pri" data-act="signin">Sign In To Trade</button></div>')
       + '</div>';
     if (!signedIn) return;
@@ -44,7 +43,7 @@ function initDesktop(root, ctx) {
     };
     name();
     const offName = ctx.store.watch('accountId', name);
-    const offView = mountPortfolioView(panel.querySelector('.pf-top-part'), panel.querySelector('.pf-perf'), ctx);
+    const offView = mountPortfolioView(panel.querySelector('[data-pf-body]'), ctx);
     undo = () => { offName(); offView(); };
   }
 
@@ -78,9 +77,5 @@ export function initPortfolio(root, ctx) {
   if (ctx.store.get().layout !== 'phone') return initDesktop(root, ctx);
   const el = root.querySelector('[data-portfolio]');
   if (!el) return () => {};
-  const perf = document.createElement('div');
-  perf.className = 't2-port pf-perf';
-  el.parentElement.appendChild(perf);
-  const undo = mountPortfolioView(el, perf, ctx);
-  return () => { undo(); perf.remove(); };
+  return mountPortfolioView(el, ctx);
 }

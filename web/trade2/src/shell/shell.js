@@ -110,8 +110,7 @@ function phoneScreen(s, has, disclosure) {
   if (s.screen === 'markets') return '<section class="t2-full" data-mount="market-picker" data-variant="page"></section>';
   if (s.screen === 'portfolio') {
     return backHead('Portfolio') + '<div class="t2-pscroll">'
-      + (inn ? '<div class="t2-inset" data-mount="account-switcher" data-variant="phone"></div><div class="t2-port" data-portfolio></div><div class="t2-inset" data-mount="portfolio-summary"></div>' : signIn)
-      + '<section class="t2-card" data-mount="tables" data-variant="portfolio"></section></div>';
+      + (inn ? '<div class="t2-inset" data-mount="account-switcher" data-variant="phone"></div><div data-portfolio></div>' : signIn) + '</div>';
   }
   if (s.screen === 'account') return backHead('Account') + '<div class="t2-pscroll" data-account></div>';
   const tab = PHONE_TABS.some((t) => t[0] === s.phoneTab) ? s.phoneTab : 'chart';

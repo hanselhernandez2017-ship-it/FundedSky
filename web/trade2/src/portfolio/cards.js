@@ -16,6 +16,7 @@ const dash = '\u2013';
 const money = (v) => (v == null ? dash : usd(v, { sign: true }));
 /* "+212", "−1.2K": what fits in a calendar cell */
 function short(v) {
+  if (isHidden()) return '\u2022\u2022';
   const a = Math.abs(v);
   const s = a >= 1000 ? (a / 1000).toFixed(a >= 10000 ? 0 : 1) + 'K' : a >= 1 ? a.toFixed(0) : a.toFixed(2);
   return (v > 0 ? '+' : v < 0 ? '\u2212' : '') + s;
@@ -32,7 +33,7 @@ function ring(frac) {
 
 const stat = (label, value, cls, sub) => '<div><span>' + label + '</span><b class="fig ' + (cls || '') + '">' + value + '</b>' + (sub ? '<small class="mu">' + sub + '</small>' : '') + '</div>';
 
-export function initCards(el, ctx) {
+export function initCards(el, ctx, opts = {}) {
   let data = null;
 
   const icon = (id) => coinIcon(ctx.market(id) || id, 20);
@@ -133,7 +134,8 @@ export function initCards(el, ctx) {
       return;
     }
     const s = summary(trades(data.fills), data.fills, data.funding);
-    el.innerHTML = head + statsHtml(s) + calendarHtml(byDay(data.fills)) + marketsHtml() + rankHtml(s);
+    const all = !opts.only;
+    el.innerHTML = head + (all ? statsHtml(s) : '') + calendarHtml(byDay(data.fills)) + (all ? marketsHtml() : '') + rankHtml(s);
     if (sel) { const b = el.querySelector(sel); if (b) b.focus({ preventScroll: true }); }
   }
 

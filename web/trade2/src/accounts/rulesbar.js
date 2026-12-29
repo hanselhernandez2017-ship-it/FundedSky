@@ -7,7 +7,6 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { usd, countdown, lossPct, usedPct } from '../core/format.js';
 import { bindTips } from '../markets/tip.js';
-import { siteBase } from '../shell/links.js';
 import { sizeText, ruleRows, lossTone, whole, acctNo } from './parts.js';
 import { watchRules } from './rulewatch.js';
 import { NAMES, pkeys, pmodel, isFinal, finalHtml } from './rulemeter.js';
@@ -22,13 +21,9 @@ const kindWord = (a) => (a.kind === 'practice' ? 'Practice' : a.kind === 'funded
 /* the end of the account number: FS-5K-2353 reads #2353 */
 const shortId = (a) => '#' + String(acctNo(a)).replace(/^T(?=\d)/, '').split('-').pop();
 
-/* only a FundedSky account (evaluation, funded, competition) has an analytics page: Practice has none. Off a FundedSky host
-   (the single-file preview) Stats goes to the Portfolio */
-const hasStats = (a) => !siteBase('app') || (a.kind !== 'practice' && !!(a.fsAccount && a.fsAccount.id));
-function statsHref(a) {
-  const app = siteBase('app');
-  return app ? app + '/accounts/' + encodeURIComponent(acctNo(a)) + '/analytics' : '#/portfolio';
-}
+/* Stats: the Portfolio's analytics for the account. Practice has none */
+const hasStats = (a) => a.kind !== 'practice' && !!(a.fsAccount && a.fsAccount.id);
+const statsHref = (a) => '#/portfolio/analytics?acct=' + encodeURIComponent(a.id);
 
 /* which meters this account has, less the ones the trader hid */
 function meterKeys(a, prefs) {
