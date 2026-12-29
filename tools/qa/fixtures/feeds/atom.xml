@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Sample Atom</title>
+<entry><title type="html">Sample: Weekly energy note</title><link rel="self" href="https://www.eia.gov/self"/><link rel="alternate" type="text/html" href="https://www.eia.gov/todayinenergy/detail.php?id=1&amp;utm_medium=feed"/><updated>2026-12-28T13:00:00Z</updated><summary>Never kept.</summary></entry>
+<entry><title>Sample: Second energy note</title><link href="https://www.eia.gov/todayinenergy/detail.php?id=2"/><published>2026-12-27T13:00:00-05:00</published></entry>
+</feed>
