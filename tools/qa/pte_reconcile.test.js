@@ -1,5 +1,8 @@
 #!/usr/bin/env node
-// Tests for server/pte/reconcile.js (plan lane 18): nightly report, ingest lag alert, stuck payouts / provisioning, the 5-minute tick.
+// Tests for server/pte/reconcile.js (plan lane 18; engine parity lane B): nightly report and Run Check Now (config, bases and lines, day
+// start, stats, dashboard copy, severity and alerts, run lease, request pace), ingest lag alert, stuck payouts / provisioning, the tick.
+// The fake engine has no /stats: the client is wrapped here so GET /v1/accounts/{id}/stats is worked out from the fake's own fills and
+// journal (fills, fees, funding, gross profit/loss, trading days); every other call goes to the fake over HTTP.
 // Against the fake engine (tools/dev/pte-fake, in-process on a free port) and the lane database; accounts are mirrored by the real
 // ingester (catchUp) so "no differences" is checked on a real mirror before each difference is made by hand.
 //
@@ -25,24 +28,53 @@ const bridge = require(path.join(ROOT, 'server', 'trade', 'bridge'));
 const FAKE = require(path.join(ROOT, 'tools', 'dev', 'pte-fake', 'server'));
 
 const TAG = 'PTERC' + process.pid.toString(36).toUpperCase();
-let fake; let uid; let sample; const made = []; const alerts = []; const payIds = []; let cidN = 0;
+let fake; let uid; let sample; let rules25; const made = []; const alerts = []; const payIds = []; let cidN = 0;
 const CFG = { phase: 'funded', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', payoutsEnabled: true, profitShareRate: '1', schedule: { timezone: 'UTC', dayStartMinute: 0 } };
+// an evaluation as configFor sends it (rule rates, documented defaults spelled out)
+const EVAL_CFG = { phase: 'challenge', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false }, payoutsEnabled: false,
+  dailyLossRate: '0.04', dailyLossAction: 'FAIL_ACCOUNT', maxDrawdownRate: '0.1', drawdownType: 'STATIC', profitTargetRate: '0.08', maxPositionNotional: '5000000', maxDepthShare: '1' };
+// the client as reconcile sees it: /stats from the fake's state (statsPatch overrides fields; onStats runs first), the rest over HTTP
+const calls = []; const statsPatch = new Map(); let onStats = null;
+const r8 = (v) => String(Math.round(Number(v) * 1e8) / 1e8);
+function fakeStats(a) {
+  const real = a.fills.map((f) => Number(f.realizedPnl) || 0);
+  return { fills: a.fills.length, closedTrades: real.filter((x) => x).length, winningTrades: real.filter((x) => x > 0).length, losingTrades: real.filter((x) => x < 0).length, winRate: null,
+    grossProfit: r8(real.filter((x) => x > 0).reduce((s, x) => s + x, 0)), grossLoss: r8(-real.filter((x) => x < 0).reduce((s, x) => s + x, 0)), profitFactor: null,
+    fees: r8(a.fills.reduce((s, f) => s + Number(f.fee), 0)), funding: r8(a.journal.filter((e) => e.type === 'FUNDING_APPLIED').reduce((s, e) => s + Number(e.data.amount), 0)),
+    volume: r8(a.fills.reduce((s, f) => s + Number(f.qty) * Number(f.avgPrice), 0)), tradingDays: a.days.size, bestDay: null, worstDay: null, maxDrawdown: null };
+}
+const wrapped = Object.assign(Object.create(client), {
+  call: async (m, p, o) => {
+    calls.push({ m, p: String(p).split('?')[0], prio: o && o.prio, t: Date.now() });
+    const ms = /^\/v1\/accounts\/([^/?]+)\/stats$/.exec(p);
+    if (m === 'GET' && ms) {
+      const a = fake.state.account(decodeURIComponent(ms[1]));
+      if (!a) throw Object.assign(new Error('no such account'), { status: 404, code: 'NOT_FOUND' });
+      if (onStats) await onStats(a);
+      return { status: 200, data: Object.assign(fakeStats(a), statsPatch.get(a.accountId) || {}) };
+    }
+    return client.call(m, p, o);
+  }
+});
 const until = async (fn, ms = 4000, what = 'condition') => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out waiting for ' + what); await new Promise((r) => setTimeout(r, 25)); } };
 
 async function makeAccount(n, o = {}) {
   const fsId = TAG + '-' + n; const ext = 'fs-' + fsId;
+  const cfg = o.cfg || CFG;
   await db.q(`INSERT INTO accounts SELECT (jsonb_populate_record(NULL::accounts, to_jsonb(a) || jsonb_build_object('id', $1::text, 'user_id', $2::int, 'phase', 'active', 'parent_id', NULL, 'order_id', NULL,
-    'balance', 25000, 'size', 25000, 'stage', 1, 'breached_at', NULL, 'passed_at', NULL, 'closed_at', NULL, 'breach_reason', NULL, 'comp', NULL, 'steps', '{}'::jsonb, 'days_traded', 0))).* FROM accounts a WHERE a.id=$3`, [fsId, uid, sample.fs]);
-  const ta = await db.one(`INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, rules, engine, ext_id, ext_seq)
-    VALUES($1,'eval',$2,'provisioning',25000,25000,$3,'pte',$4,0) RETURNING *`, [uid, fsId, JSON.stringify(sample.rules), ext]);
+    'balance', 25000, 'size', 25000, 'stage', 1, 'breached_at', NULL, 'passed_at', NULL, 'closed_at', NULL, 'breach_reason', NULL, 'comp', NULL, 'steps', '{}'::jsonb, 'days_traded', 0, 'floor', 22500))).* FROM accounts a WHERE a.id=$3`, [fsId, uid, sample.fs]);
+  const ta = await db.one(`INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, rules, engine, ext_id, ext_seq, ext_cfg)
+    VALUES($1,'eval',$2,'provisioning',25000,25000,$3,'pte',$4,0,$5) RETURNING *`, [uid, fsId, JSON.stringify(rules25), ext, JSON.stringify(cfg)]);
   made.push({ fsId, taId: ta.id, ext });
-  if (!o.noEngine) fake.state.createAccount({ accountId: ext, traderId: 'u' + uid, initialBalance: '25000', config: CFG });
+  if (!o.noEngine) fake.state.createAccount({ accountId: ext, traderId: 'u' + uid, initialBalance: '25000', config: JSON.parse(JSON.stringify(cfg)) });
   return { fsId, ext, taId: ta.id };
 }
 const acct = (ext) => fake.state.account(ext);
 const order = (a, side, qty) => fake.state.placeOrder(acct(a.ext), { clientOrderId: 'rccid' + process.pid + 'x' + (++cidN), instrumentId: 'BTCUSDT-PERP', side, type: 'MARKET', qty: String(qty) });
 const mirror = async (a) => { await I.catchUp(a.ext); return db.one('SELECT * FROM trade_accounts WHERE id=$1', [a.taId]); };
 const whats = (rep) => rep.diffs.map((d) => (d.ext ? d.ext + ' ' : '') + d.what);
+const fields = (rep) => rep.diffs.map((d) => (d.ext ? d.ext + ' ' : '') + d.field + ' ' + d.severity);
+const of = (rep, a) => rep.diffs.filter((d) => d.ext === a.ext).map((d) => d.field + ' ' + d.severity).sort();
 
 test.before(async () => {
   fake = await FAKE.start({ port: 0, delayMs: 0, walkMs: 0 });
@@ -51,10 +83,12 @@ test.before(async () => {
   uid = (await db.one("SELECT id FROM users WHERE email='qa-trader1@example.test'")).id;
   sample = await db.one("SELECT a.id AS fs, t.rules FROM accounts a JOIN trade_accounts t ON t.fs_account=a.id WHERE a.kind='evaluation' AND t.kind='eval' ORDER BY a.created_at DESC LIMIT 1");
   assert.ok(sample, 'a perps evaluation to copy');
+  // the sample's rules at $25,000: max loss line 22,500 (10%), target 27,000 (8%)
+  rules25 = Object.assign({}, sample.rules, { start: 25000, maxLoss: 2500, target: 2000, dll: 1000, lines: { max: 22500, target: 27000 } });
   assert.equal((await db.one("SELECT count(*)::int n FROM trade_accounts WHERE engine='pte'")).n, 0, 'the lane database has no other PTE accounts');
   I.configure({ alert: async () => {}, bridge: () => ({ mirror: bridge.mirror, kick: () => {} }), log: () => {}, warn: () => {}, gapWaitMs: 50 });
   I._lead(true);
-  RC.configure({ alert: async (t) => { alerts.push(t); }, lagGraceMs: 150 });
+  RC.configure({ alert: async (t) => { alerts.push(t); }, lagGraceMs: 150, client: () => wrapped, nightlyRps: 1000 });
 });
 
 test.after(async () => {
@@ -70,7 +104,7 @@ test.after(async () => {
     await db.q('DELETE FROM accounts WHERE id=$1', [m.fsId]);
   }
   await db.q("DELETE FROM auto_sent WHERE key LIKE 'pte.stuck.%' OR key LIKE 'pte.lag.%' OR key LIKE 'pte.reconcile.%'");
-  await db.q("DELETE FROM kv WHERE k = ANY($1)", [[RC.REPORT_KEY, RC.LEASE_KEY]]);
+  await db.q("DELETE FROM kv WHERE k = ANY($1)", [[RC.REPORT_KEY, RC.LEASE_KEY, RC.RUN_KEY]]);
   await db.q("DELETE FROM audit WHERE action='pte.reconcile'");
   fake.stop();
   await db.end();
@@ -81,6 +115,18 @@ test('without PTE accounts the tick does nothing (no lease, no engine call)', as
   const r = await RC.tick();
   assert.deepEqual(r, { skipped: 'no engine accounts' });
   assert.equal(await db.one('SELECT 1 FROM kv WHERE k=$1', [RC.LEASE_KEY]), null);
+});
+
+test('Run Check Now with no engine account: no engine call, a report with accounts 0 stored and audited, lease given back', async () => {
+  calls.length = 0; alerts.length = 0;
+  const r = await RC.runNow({ by: uid });
+  assert.equal(r.ran, true);
+  assert.equal(r.report.accounts, 0); assert.equal(r.report.engineAccounts, null); assert.equal(r.report.ok, true); assert.equal(r.report.trigger, 'manual'); assert.equal(r.report.by, uid);
+  assert.deepEqual(r.report.diffs, []); assert.match(r.report.notes[0], /engine was not read/);
+  assert.equal(calls.length, 0, 'nothing read from the engine'); assert.equal(alerts.length, 0);
+  assert.equal((await RC.report()).at, r.report.at);
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.reconcile' AND actor_id=$1 AND meta->>'trigger'='manual' AND meta->>'accounts'='0'", [uid]));
+  assert.equal(await db.one('SELECT 1 FROM kv WHERE k=$1', [RC.RUN_KEY]), null);
 });
 
 test('a clean mirror: nightly report has no differences, is stored in kv and audited, and raises no alert', async () => {
@@ -108,8 +154,14 @@ test('differences: balance, fills count, status, phase, unknown engine account; 
   let rep = await RC.nightly();
   const w = whats(rep);
   for (const x of [A.ext + ' balance', A.ext + ' fills count', B.ext + ' status', B.ext + ' account phase', TAG + '-stray on the engine but not at FundedSky']) assert.ok(w.includes(x), 'has ' + x + ' in ' + JSON.stringify(w));
+  // the same edits also show where the dashboard and the engine's stats see them: the dashboard's balance is the mirror's before the
+  // edit, and the deleted fill's fee and realized P&L are missing from our sums
+  const f = fields(rep);
+  for (const x of [A.ext + ' dashboard.balance money', A.ext + ' fees money', A.ext + ' realized money', A.ext + ' balance money', B.ext + ' status rule']) assert.ok(f.includes(x), 'has ' + x + ' in ' + JSON.stringify(f));
+  assert.equal(rep.severity.money + rep.severity.rule, 8); assert.equal(rep.severity.info, 0);
+  assert.equal(rep.diffs[0].severity, 'money', 'money differences first');
   assert.equal(rep.ok, false); assert.equal(alerts.length, 1);
-  assert.match(alerts[0], /Trading Engine nightly check: 5 differences/); assert.match(alerts[0], /Nothing was changed automatically/);
+  assert.match(alerts[0], /Trading Engine nightly check: 8 differences/); assert.match(alerts[0], /Nothing was changed automatically/);
   assert.doesNotMatch(alerts[0], /@/);
   // put ours back, then let the engine move on: A is behind (not compared), no difference for it
   await mirror(A);
@@ -164,10 +216,14 @@ test('lag: behind for longer than the grace -> one alert per account and cursor,
   r = await RC.lagCheck();
   assert.equal(r.behind, 0); assert.equal(alerts.length, 1);
   // caught up during the grace: no alert
+  // (a longer grace here: the catch-up below must land inside it, and a loaded machine can take more than 150 ms)
   order(A, 'SELL', 0.01);
-  const p = RC.lagCheck();
-  await new Promise((res) => setTimeout(res, 30)); await mirror(A);
-  r = await p;
+  RC.configure({ lagGraceMs: 800 });
+  try {
+    const p = RC.lagCheck();
+    await new Promise((res) => setTimeout(res, 30)); await mirror(A);
+    r = await p;
+  } finally { RC.configure({ lagGraceMs: 150 }); }
   assert.equal(r.behind, 1); assert.equal(r.lagging, 0); assert.equal(alerts.length, 1);
 });
 
@@ -267,6 +323,172 @@ test('payouts match the engine by id once real: REQUESTED <-> review, APPROVED <
   rep = await RC.nightly();
   assert.ok(whats(rep).some((x) => x.includes(`payout ${p2.ext} on the engine but not at FundedSky`)));
   assert.ok(whats(rep).some((x) => x.includes(`pending payout ${p2.ext} not requested by FundedSky`)));
+});
+
+// ---------- engine parity (lane B): a clean slate with a funded-config account D and an evaluation E ----------
+let D; let E;
+const ta = (a) => db.one('SELECT * FROM trade_accounts WHERE id=$1', [a.taId]);
+test('parity: D (funding, day roll, adjustment after it) and E (rule rates, engine omits defaults) compare clean; stats and events at bulk priority', async () => {
+  for (const m of [A, B]) { await db.q('DELETE FROM pte_payouts WHERE acct_id=$1', [m.taId]); await db.q('DELETE FROM trade_accounts WHERE id=$1', [m.taId]); fake.state.accounts.delete(m.ext); }
+  D = await makeAccount(4); E = await makeAccount(5, { cfg: EVAL_CFG });
+  // the engine records a config with default values omitted (AccountConfigRecord); the journal keeps what was sent
+  const ea = acct(E.ext); ea.config = Object.assign({}, ea.config, { schedule: { timezone: 'UTC' } }); delete ea.config.drawdownType; delete ea.config.dailyLossAction; delete ea.config.payoutsEnabled;
+  order(D, 'BUY', 0.1); await until(() => acct(D.ext).positions.size === 1, 2000, 'D position');
+  fake.state.funding(acct(D.ext), 'BTCUSDT-PERP', 0.0001);
+  order(D, 'SELL', 0.1); await until(() => acct(D.ext).positions.size === 0, 2000, 'D flat');
+  fake.state.rollDay(acct(D.ext));
+  fake.state.adjust(acct(D.ext), { adjustmentId: 'rc-d-adj', amount: '500', mode: 'COUNT_AS_PROFIT', reason: 'test' });
+  order(D, 'BUY', 0.05); await until(() => acct(D.ext).positions.size === 1, 2000, 'D position 2');
+  order(D, 'SELL', 0.05); await until(() => acct(D.ext).positions.size === 0, 2000, 'D flat 2');
+  order(E, 'BUY', 0.02); await until(() => acct(E.ext).positions.size === 1, 2000, 'E position');
+  order(E, 'SELL', 0.02); await until(() => acct(E.ext).positions.size === 0, 2000, 'E flat');
+  const td = await mirror(D); const te = await mirror(E);
+  assert.equal(Number(td.ext_seq), acct(D.ext).journal.length);
+  assert.ok(acct(D.ext).journal.some((e) => e.type === 'FUNDING_APPLIED'));
+  assert.equal(Number(te.rules.lines.max), 22500); assert.equal(Number(te.rules.pte.limitBase), 25000);
+  assert.ok(Math.abs(Number(td.day_start_equity) - (Number(acct(D.ext).journal.find((e) => e.type === 'DAY_ROLLED').data.startOfDayBalance) + 500)) < 1e-6, 'our day base = roll + adjustment after it');
+  calls.length = 0; alerts.length = 0;
+  const rep = await RC.nightly();
+  assert.deepEqual(rep.diffs, [], JSON.stringify(rep.diffs)); assert.deepEqual(rep.errors, []);
+  assert.equal(rep.ok, true); assert.equal(rep.compared, 2); assert.deepEqual(rep.severity, { money: 0, rule: 0, info: 0 }); assert.equal(rep.trigger, 'nightly');
+  assert.equal(alerts.length, 0);
+  for (const a of [D, E]) for (const pth of ['/stats', '/events']) assert.ok(calls.some((c) => c.p === '/v1/accounts/' + a.ext + pth && c.prio === 'bulk'), a.ext + pth + ' read at bulk priority');
+  assert.ok(calls.every((c) => c.m === 'GET'), 'reads only');
+});
+
+test('parity: every difference kind is reported with field, ours, engine and severity', async () => {
+  const keep = { d: await ta(D), e: await ta(E), fd: await db.one('SELECT balance, floor, days_traded FROM accounts WHERE id=$1', [D.fsId]), fe: await db.one('SELECT balance, floor, days_traded FROM accounts WHERE id=$1', [E.fsId]) };
+  // trade_fills rows cannot be changed: an extra mirrored fill (fee 1, realized 2) is added and removed afterwards
+  const dFill = await db.one(`INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,ext_seq,created_at)
+    SELECT acct_id,epoch,market,side,px,sz,1,liquidity,kind,2,balance_after,999999,created_at FROM trade_fills WHERE acct_id=$1 ORDER BY id LIMIT 1 RETURNING id`, [D.taId]);
+  const dDay = await db.one('SELECT day, funding, trades FROM trade_days WHERE acct_id=$1 AND trades > 0 ORDER BY day LIMIT 1', [D.taId]);
+  const ecfg = acct(E.ext).config;
+  try {
+    await db.q('UPDATE trade_accounts SET ext_cfg = ext_cfg || $2::jsonb, rules = jsonb_set(rules, \'{pte,limitBase}\', \'26000\'), day_start_equity = day_start_equity + 5 WHERE id=$1', [D.taId, JSON.stringify({ takerFeeRate: '0.0005' })]);
+    acct(E.ext).config = Object.assign({}, ecfg, { inactivityDays: 30 });
+    await db.q('UPDATE trade_days SET funding = funding + 1, trades = 0 WHERE acct_id=$1 AND day=$2', [D.taId, dDay.day]);
+    await db.q(`UPDATE trade_accounts SET rules = jsonb_set(jsonb_set(rules, '{lines,target}', '27100'), '{lines,max}', '22400'), day_start_at = now() - interval '1 day' WHERE id=$1`, [E.taId]);
+    await db.q('UPDATE accounts SET balance = balance + 3, days_traded = days_traded + 1 WHERE id=$1', [E.fsId]);
+    alerts.length = 0;
+    const rep = await RC.nightly();
+    assert.deepEqual(of(rep, D), ['config.takerFeeRate money', 'dashboard.tradingDays info', 'dayStartEquity rule', 'fees money', 'fills money', 'funding money', 'limitBase rule', 'realized money', 'tradingDays info'], JSON.stringify(rep.diffs));
+    assert.deepEqual(of(rep, E), ['config.inactivityDays rule', 'dashboard.balance money', 'dashboard.floor rule', 'dashboard.tradingDays info', 'dayStartAt rule', 'lines.max rule', 'lines.target rule'], JSON.stringify(rep.diffs));
+    const get = (a, field) => rep.diffs.find((d) => d.ext === a.ext && d.field === field);
+    assert.deepEqual([get(D, 'config.takerFeeRate').ours, get(D, 'config.takerFeeRate').engine], ['0.0005', '0.00045']);
+    assert.match(get(E, 'config.inactivityDays').what, /not sent by FundedSky/); assert.equal(get(E, 'config.inactivityDays').engine, 30);
+    assert.deepEqual([get(D, 'limitBase').ours, get(D, 'limitBase').engine], [26000, 25000]);
+    assert.deepEqual([get(E, 'lines.target').ours, get(E, 'lines.target').engine], [27100, 27000]);
+    assert.deepEqual([get(E, 'lines.max').ours, get(E, 'lines.max').engine], [22400, 22500]);
+    assert.deepEqual([get(E, 'dashboard.floor').ours, get(E, 'dashboard.floor').engine], [22500, 22400]);
+    assert.ok(Math.abs(get(D, 'fees').ours - get(D, 'fees').engine - 1) < 1e-6); assert.ok(Math.abs(get(D, 'realized').ours - get(D, 'realized').engine - 2) < 1e-6);
+    assert.ok(Math.abs(get(D, 'funding').ours - get(D, 'funding').engine - 1) < 1e-6);
+    assert.deepEqual([get(D, 'tradingDays').ours, get(D, 'tradingDays').engine], [1, 2]);
+    assert.ok(Math.abs(get(D, 'dayStartEquity').ours - get(D, 'dayStartEquity').engine - 5) < 1e-6);
+    assert.ok(get(E, 'dayStartAt').ours < new Date(Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00Z')).toISOString());
+    for (const d of rep.diffs) for (const k of ['ext', 'fs', 'field', 'severity', 'what', 'ours', 'engine']) assert.ok(k in d, k + ' in every difference');
+    assert.deepEqual(rep.severity, { money: 6, rule: 7, info: 3 });
+    assert.equal(alerts.length, 1); assert.match(alerts[0], /nightly check: 13 differences/); assert.match(alerts[0], /\[money\]/); assert.doesNotMatch(alerts[0], /trading days/);
+  } finally {
+    acct(E.ext).config = ecfg;
+    await db.q('UPDATE trade_accounts SET ext_cfg=$2, rules=$3, day_start_equity=$4, day_start_at=$5 WHERE id=$1', [D.taId, JSON.stringify(keep.d.ext_cfg), JSON.stringify(keep.d.rules), keep.d.day_start_equity, keep.d.day_start_at]);
+    await db.q('UPDATE trade_accounts SET rules=$2, day_start_at=$3 WHERE id=$1', [E.taId, JSON.stringify(keep.e.rules), keep.e.day_start_at]);
+    await db.q('DELETE FROM trade_fills WHERE id=$1', [dFill.id]);
+    await db.q('UPDATE trade_days SET funding=$3, trades=$4 WHERE acct_id=$1 AND day=$2', [D.taId, dDay.day, dDay.funding, dDay.trades]);
+    await db.q('UPDATE accounts SET balance=$2, days_traded=$3 WHERE id=$1', [E.fsId, keep.fe.balance, keep.fe.days_traded]);
+  }
+  assert.deepEqual((await RC.nightly()).diffs, [], 'clean again once put back');
+});
+
+test('parity: info alone is reported, not alerted; a minimum-days rule makes trading days a rule; money alerts once a day per set, Run Check Now included', async () => {
+  alerts.length = 0;
+  statsPatch.set(D.ext, { tradingDays: 7 });
+  try {
+    let rep = await RC.nightly();
+    assert.deepEqual(of(rep, D), ['tradingDays info']); assert.equal(rep.ok, true); assert.equal(rep.diffCount, 1); assert.equal(alerts.length, 0);
+    await db.q("UPDATE trade_accounts SET ext_cfg = ext_cfg || '{\"minTradingDays\": 3}'::jsonb WHERE id=$1", [D.taId]);
+    rep = await RC.nightly();
+    assert.deepEqual(of(rep, D), ['config.minTradingDays rule', 'tradingDays rule']); assert.equal(alerts.length, 1);
+    await db.q("UPDATE trade_accounts SET ext_cfg = ext_cfg - 'minTradingDays' WHERE id=$1", [D.taId]);
+    statsPatch.set(D.ext, { fees: '999' });
+    rep = await RC.nightly(); assert.deepEqual(of(rep, D), ['fees money']); assert.equal(alerts.length, 2);
+    rep = await RC.nightly(); assert.equal(alerts.length, 2, 'the same set is not alerted twice in a day');
+    let r = await RC.runNow({ by: uid }); assert.equal(r.ran, true); assert.deepEqual(of(r.report, D), ['fees money']); assert.equal(alerts.length, 2);
+    statsPatch.set(D.ext, { fees: '998' });
+    r = await RC.runNow({ by: uid }); assert.equal(alerts.length, 3); assert.match(alerts[2], /Trading Engine check \(Run Check Now\): 1 difference/);
+    assert.equal((await RC.report()).trigger, 'manual');
+  } finally { statsPatch.clear(); await db.q("UPDATE trade_accounts SET ext_cfg = ext_cfg - 'minTradingDays' WHERE id=$1", [D.taId]); }
+});
+
+test('parity: an account that trades while it is being checked is "behind" (moved), not a difference', async () => {
+  statsPatch.set(D.ext, { fees: '999', tradingDays: 9 });
+  onStats = async (a) => { if (a.accountId === D.ext) { order(D, 'BUY', 0.01); await until(() => acct(D.ext).positions.size === 1, 2000, 'D moved'); } };
+  try {
+    const rep = await RC.nightly();
+    assert.deepEqual(of(rep, D), [], JSON.stringify(rep.diffs));
+    assert.deepEqual(rep.behind.map((b) => [b.ext, !!b.moved]), [[D.ext, true]]); assert.equal(rep.compared, 1);
+  } finally { onStats = null; statsPatch.clear(); }
+  order(D, 'SELL', 0.01); await until(() => acct(D.ext).positions.size === 0, 2000, 'D flat'); await mirror(D);
+  assert.deepEqual((await RC.nightly()).diffs, []);
+});
+
+test('parity: an account that no longer trades here must be flat on the engine with equity = the closed balance', async () => {
+  order(E, 'BUY', 0.01); await until(() => acct(E.ext).positions.size === 1, 2000, 'E position'); await mirror(E);
+  await db.q("UPDATE trade_accounts SET status='breached' WHERE id=$1", [E.taId]);
+  try {
+    let rep = await RC.nightly();
+    assert.ok(of(rep, E).includes('positions money'), JSON.stringify(of(rep, E)));
+    assert.equal(rep.diffs.find((d) => d.ext === E.ext && d.field === 'positions').engine, 1);
+    order(E, 'SELL', 0.01); await until(() => acct(E.ext).positions.size === 0, 2000, 'E flat'); await mirror(E);
+    rep = await RC.nightly();
+    assert.deepEqual(of(rep, E), ['status rule'], 'flat, equity = balance: only the status we set by hand');
+  } finally { await db.q("UPDATE trade_accounts SET status='active' WHERE id=$1", [E.taId]); }
+  assert.deepEqual((await RC.nightly()).diffs, []);
+});
+
+test('run lease: while a run holds it, Run Check Now is busy (last report back), nightly is skipped and the tick gives the day back; two at once: one runs', async () => {
+  const Lm = require(path.join(ROOT, 'server', 'lease'));
+  const last = await RC.report();
+  const held = await Lm.acquire(RC.RUN_KEY, { staleSec: 60 });
+  assert.ok(held);
+  try {
+    calls.length = 0;
+    const r = await RC.runNow({ by: uid });
+    assert.equal(r.ran, false); assert.equal(r.busy, true); assert.equal(r.report.at, last.at);
+    assert.deepEqual(await RC.nightly(), { skipped: 'running elsewhere' });
+    assert.equal(calls.length, 0, 'a refused run reads nothing');
+    RC.configure({ nightlyHourUtc: 0 });
+    const day = 'pte.reconcile.' + new Date().toISOString().slice(0, 10);
+    await db.q('DELETE FROM auto_sent WHERE key=$1', [day]); await db.q('DELETE FROM kv WHERE k=$1', [RC.LEASE_KEY]);
+    const t = await RC.tick();
+    assert.deepEqual(t.nightly, { skipped: 'running elsewhere' });
+    assert.equal(await db.one('SELECT 1 FROM auto_sent WHERE key=$1', [day]), null, 'the day is given back for the next tick');
+  } finally { await held.release(); RC.configure({ nightlyHourUtc: 3 }); await db.q('DELETE FROM kv WHERE k=$1', [RC.LEASE_KEY]); }
+  const both = await Promise.all([RC.runNow(), RC.runNow()]);
+  assert.deepEqual(both.map((x) => x.ran).sort(), [false, true]);
+  assert.equal(await db.one('SELECT 1 FROM kv WHERE k=$1', [RC.RUN_KEY]), null, 'given back after the run');
+});
+
+test('pace: nightly engine reads go at most nightlyRps a second', async () => {
+  RC.configure({ nightlyRps: 20 });
+  try {
+    calls.length = 0;
+    const r = await RC.runNow();
+    assert.equal(r.ran, true);
+    const bulk = calls.filter((c) => c.prio === 'bulk');
+    assert.ok(bulk.length >= 8, 'reads: ' + bulk.length);
+    // each read has its own 50 ms slot (a late timer can bring two reads closer, never more of them into a second)
+    for (let i = 1; i < bulk.length; i++) assert.ok(bulk[i].t - bulk[0].t >= i * 50 - 30, `read ${i} at ${bulk[i].t - bulk[0].t} ms`);
+  } finally { RC.configure({ nightlyRps: 1000 }); }
+});
+
+test('dayBaseFrom and sameCfg (pure)', () => {
+  const ev = (type, data, seq) => ({ type, data, sequence: seq, tsUs: 1767000000000000 + seq });
+  assert.deepEqual(RC._dayBaseFrom([ev('ACCOUNT_CREATED', { initialBalance: '25000' }, 1), ev('FILLED', { balanceAfter: '24990' }, 2), ev('BALANCE_ADJUSTED', { amount: '100', balanceAfter: '25090' }, 3)]).value, 25100);
+  assert.equal(RC._dayBaseFrom([ev('DAY_ROLLED', { startOfDayEquity: '25050', startOfDayBalance: '25000' }, 9), ev('FUNDING_APPLIED', { amount: '-2' }, 10), ev('PAYOUT_APPROVED', { balanceAfter: '24498' }, 11)]).value, 25050 - 500);
+  assert.equal(RC._dayBaseFrom([ev('FILLED', { balanceAfter: '1' }, 5)]), null);
+  assert.equal(RC._sameCfg('0.030', '0.03'), true); assert.equal(RC._sameCfg(undefined, 'STATIC', 'STATIC'), true); assert.equal(RC._sameCfg(false, undefined), true);
+  assert.equal(RC._sameCfg({ timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false }, { timezone: 'UTC' }), true);
+  assert.equal(RC._sameCfg({ timezone: 'UTC' }, { timezone: 'America/New_York' }), false); assert.equal(RC._sameCfg(undefined, 30), false); assert.equal(RC._sameCfg('0.1', '0.10000001'), false);
 });
 
 test('tick: one runner (lease kept for its interval), nightly claimed once per UTC day after the hour', async () => {
