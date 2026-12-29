@@ -105,6 +105,21 @@ CREATE TABLE IF NOT EXISTS pte_provision (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS pte_provision_due ON pte_provision(next_at) WHERE status IN ('queued', 'pending');
+-- Read-back after the account is open (status 'done'): provision.js reads GET /v1/accounts/{id} and compares the engine's record
+-- with body (alert only, never changes the account; owner Q2). A row stays due until verify is set, so a crash between the
+-- activation and the read-back only delays it. pte_provision is written by provision.js alone (not a hot table).
+--   verify          NULL: not read back yet | 'ok' | 'mismatch' (differs, or the engine holds a rule we did not send) | 'unread'
+--                   (gave up after the retries; the nightly reconciliation still compares the config)
+--   held            the engine's record at the read-back: { traderId, initialBalance, phase, config, readAt } (dashboard, Back Office)
+--   verify_diff     { diffs: [{ field, sent, held }], extra: [{ field, held }], omitted: [field] }
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verify TEXT CHECK (verify IN ('ok', 'mismatch', 'unread'));
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verify_tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verify_next_at TIMESTAMPTZ NOT NULL DEFAULT now();
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verify_error TEXT;
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS held JSONB;
+ALTER TABLE pte_provision ADD COLUMN IF NOT EXISTS verify_diff JSONB;
+CREATE INDEX IF NOT EXISTS pte_provision_verify_due ON pte_provision(verify_next_at) WHERE status = 'done' AND verify IS NULL;
 
 -- Payouts sent to PTE (server/pte/payouts.js): one row per FundedSky payout on a PTE account. ext_payout_id 'fs-pay-<payouts.id>';
 -- body is the exact request, so a retry repeats the same id and body (replayed: true) and never makes a second payout.

@@ -11,6 +11,10 @@
 //   - funded accounts never open on PTE (owner decision 6): not new in mode all or staff, not inherited from a PTE evaluation (audited
 //     pte.funded_on_fs); a snapshot with an engine-config rule marked block stays on our engine
 //   - bridge.withFs / payLockSync / payLockSweep on a PTE row go through server/pte/payouts.js, never through our engine
+//   - read-back after opening (gap G4, owner Q2 alert only): the engine's record matches -> 'ok' + held snapshot, silent; a field differs
+//     or the engine holds a rule we did not send -> 'mismatch', audit + one risk alert, account stays active, nothing changed; read
+//     failure -> retried (account already active), alert at VERIFY_ALERT_AT, 'unread' at VERIFY_MAX; the journal path and a crash
+//     after the claim are read back once; compare() rules (decimals, unset defaults, omitted off-values)
 //
 //   DATABASE_URL=postgres://postgres@localhost:5433/fs_<lane> node --test --test-concurrency=1 tools/qa/pte_provision.test.js
 //
@@ -306,4 +310,98 @@ T2('payLockSync / payLockSweep on a PTE account: through server/pte/payouts.js, 
   await assert.rejects(B.withPte('FS-NOPE-' + tag(), async () => 1), /no trade account/);
   const fsAcct = (await db.one("SELECT fs_account FROM trade_accounts WHERE engine='fs' AND user_id = ANY($1) LIMIT 1", [USERS])).fs_account;
   await assert.rejects(B.withPte(fsAcct, async () => 1), /does not trade on the new trading engine/);
+});
+
+// ---------- read-back of the engine's record (gap G4) ----------
+const held = (ext) => FAKE.state.account(ext);
+const audits = (action, id) => db.all('SELECT meta FROM audit WHERE action=$1 AND target=$2', [action, id]);
+const vdue = (acctId) => db.q('UPDATE pte_provision SET verify_next_at=now() WHERE acct_id=$1', [acctId]);
+const faultGet = (ext, status = 404) => fake('/_fake/next', { status, method: 'GET', path: '/v1/accounts/' + ext, code: status === 404 ? 'NOT_FOUND' : undefined });
+
+T2('read-back: the engine holds what we sent -> ok, the record is kept, audited once, no alert, never read again', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id);
+  ALERTS.length = 0; const r = await PV.run();
+  assert.ok(r.active >= 1 && r.verify && r.verify.ok >= 1, JSON.stringify(r));
+  const p = await prov(t.id); assert.equal(p.verify, 'ok'); assert.ok(p.verified_at); assert.equal(p.verify_error, null);
+  assert.deepEqual(p.verify_diff, { diffs: [], extra: [], omitted: [] });
+  assert.equal(p.held.traderId, 'u' + st); assert.equal(Number(p.held.initialBalance), Number(t.start_balance)); assert.deepEqual(p.held.config, p.body.config);
+  assert.equal((await audits('pte.provision.verified', id)).length, 1); assert.equal((await audits('pte.provision.config_mismatch', id)).length, 0);
+  assert.ok(!ALERTS.some((x) => x.text.includes('fs-' + id)), 'silent when it matches');
+  const c = await PV.checkOf(t.id); assert.equal(c.state, 'ok'); assert.deepEqual(c.held.config, p.body.config);
+  await vdue(t.id); assert.equal((await PV.verify()).checked, 0, 'a verified row is never claimed again');
+  assert.equal((await audits('pte.provision.verified', id)).length, 1);
+});
+
+T2('read-back: a field differs and the engine holds rules we did not send -> mismatch, audit, one alert; account stays active, nothing changed', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id); const ext = 'fs-' + id;
+  // the read right after the creation fails (404: not readable yet), so the engine's record can be changed before the read-back
+  await faultGet(ext); ALERTS.length = 0; const r = await PV.run();
+  assert.equal((await ta(id)).status, 'active', 'the trader is never held back by the read-back'); assert.equal(r.verify.retry, 1, JSON.stringify(r));
+  let p = await prov(t.id); assert.equal(p.verify, null); assert.match(p.verify_error, /NOT_FOUND/); assert.ok(new Date(p.verify_next_at) > new Date(), 'backed off');
+  assert.equal((await PV.checkOf(t.id)).state, 'checking');
+  const a = held(ext); const sentLev = p.body.config.maxLeverage;
+  a.config = Object.assign({}, a.config, { maxLeverage: sentLev + 5, takerFeeRate: '0.000450000', inactivityDays: 30, consistencyRate: '0.4', minTradingDays: 0, newsBlackoutSeconds: null, shortHold: { seconds: 0 } });
+  await vdue(t.id); const r2 = await PV.verify(); assert.equal(r2.mismatch, 1, JSON.stringify(r2));
+  p = await prov(t.id); assert.equal(p.verify, 'mismatch');
+  assert.deepEqual(p.verify_diff.diffs, [{ field: 'config.maxLeverage', sent: sentLev, held: sentLev + 5 }], 'decimal-equal fees are the same');
+  assert.deepEqual(p.verify_diff.extra.map((x) => x.field).sort(), ['config.consistencyRate', 'config.inactivityDays'], 'unset defaults (0, null, {seconds:0}) are not flagged');
+  assert.equal(p.held.config.inactivityDays, 30);
+  const au = await audits('pte.provision.config_mismatch', id); assert.equal(au.length, 1); assert.equal(au[0].meta.diffs[0].field, 'config.maxLeverage');
+  const al = ALERTS.filter((x) => x.text.includes(ext)); assert.equal(al.length, 1); assert.equal(al[0].kind, 'risk');
+  assert.match(al[0].text, /config\.maxLeverage is \d+ \(we sent \d+\)/); assert.match(al[0].text, /config\.inactivityDays is 30 \(we sent nothing\)/); assert.match(al[0].text, /stays open and nothing was changed/);
+  // alert only: our account and request are untouched, the engine's record is not overwritten
+  const t2 = await ta(id); assert.equal(t2.status, 'active'); assert.deepEqual(t2.ext_cfg, p.body.config); assert.equal(held(ext).config.maxLeverage, sentLev + 5);
+  await vdue(t.id); assert.equal((await PV.verify()).checked, 0); assert.equal(ALERTS.filter((x) => x.text.includes(ext)).length, 1, 'never alerted twice');
+});
+
+T2('read-back: only an extra rule the engine set (nothing we sent differs) is still a mismatch', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id); const ext = 'fs-' + id;
+  await faultGet(ext); await PV.run();
+  const a = held(ext); a.config = Object.assign({}, a.config, { shortHold: { seconds: 30, action: 'FLAG' } });
+  ALERTS.length = 0; await vdue(t.id); await PV.verify();
+  const p = await prov(t.id); assert.equal(p.verify, 'mismatch'); assert.deepEqual(p.verify_diff.diffs, []);
+  assert.deepEqual(p.verify_diff.extra, [{ field: 'config.shortHold', held: { seconds: 30, action: 'FLAG' } }]);
+  assert.equal(ALERTS.filter((x) => x.text.includes(ext)).length, 1); assert.equal((await ta(id)).status, 'active');
+});
+
+T2('read-back: unreadable -> retried, one alert at VERIFY_ALERT_AT, unread at VERIFY_MAX (audited, alert); the account trades throughout', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id); const ext = 'fs-' + id;
+  await faultGet(ext, 500); await faultGet(ext, 500); await faultGet(ext, 500); ALERTS.length = 0; await PV.run();
+  assert.equal((await ta(id)).status, 'active'); assert.equal((await prov(t.id)).verify, null); assert.equal(ALERTS.filter((x) => x.text.includes(ext)).length, 0, 'no alert on the first failures');
+  await db.q('UPDATE pte_provision SET verify_tries=$2, verify_next_at=now() WHERE acct_id=$1', [t.id, PV.VERIFY_ALERT_AT - 1]);
+  await faultGet(ext); await PV.verify();
+  assert.equal((await audits('pte.provision.verify_stuck', id)).length, 1);
+  let al = ALERTS.filter((x) => x.text.includes(ext)); assert.equal(al.length, 1); assert.match(al[0].text, /can trade it; we keep trying/);
+  await vdue(t.id); await faultGet(ext); await PV.verify(); assert.equal(ALERTS.filter((x) => x.text.includes(ext)).length, 1, 'the stuck alert is sent once');
+  await db.q('UPDATE pte_provision SET verify_tries=$2, verify_next_at=now() WHERE acct_id=$1', [t.id, PV.VERIFY_MAX - 1]);
+  await faultGet(ext); const r = await PV.verify(); assert.equal(r.unread, 1, JSON.stringify(r));
+  const p = await prov(t.id); assert.equal(p.verify, 'unread'); assert.match(p.verify_error, /NOT_FOUND/); assert.equal(p.held, null);
+  assert.equal((await audits('pte.provision.verify_gave_up', id)).length, 1);
+  al = ALERTS.filter((x) => x.text.includes(ext)); assert.equal(al.length, 2); assert.match(al[1].text, /nightly reconciliation/);
+  assert.equal((await ta(id)).status, 'active'); await vdue(t.id); assert.equal((await PV.verify()).checked, 0, 'given up: not claimed again');
+});
+
+T2('read-back: an account opened by the journal (ACCOUNT_CREATED), and one whose read-back was claimed before a crash, are read back once', async () => {
+  await setMode('staff'); const st = await mkUser('support'); const { id } = await buy(st); const t = await ta(id); const ext = 'fs-' + id;
+  // the engine opened it (our POST answer lost); the journal's ACCOUNT_CREATED activates it in the ingester's transaction
+  const p0 = await prov(t.id); await C.call('POST', '/v1/accounts', { as: PLAT, body: p0.body, read: false });
+  const act = await db.tx((x) => PV.created(x, ext, { sequence: 1 })); assert.ok(act); assert.equal((await prov(t.id)).status, 'done');
+  // a pass claims the read-back and the process dies before the GET: the lease (60 s) holds it, then it is due again
+  await db.q("UPDATE pte_provision SET verify_tries=verify_tries+1, verify_next_at=now() + interval '60 seconds' WHERE acct_id=$1", [t.id]);
+  assert.equal((await PV.verify()).checked, 0, 'held by the lease');
+  await vdue(t.id); const [r1, r2] = await Promise.all([PV.verify(), PV.verify()]);
+  assert.equal(r1, r2, 'one pass at a time in a process'); assert.equal(r1.ok, 1, JSON.stringify(r1));
+  assert.equal((await prov(t.id)).verify, 'ok'); assert.equal((await audits('pte.provision.verified', id)).length, 1);
+});
+
+test('compare: decimals as numbers, nested fields, set vs unset extras, off-values the record leaves out', () => {
+  const PVp = require('../../server/pte/provision');
+  const body = { accountId: 'fs-A', traderId: 'u1', initialBalance: '50000', config: { phase: 'challenge', maxLeverage: 10, takerFeeRate: '0.00045', payoutsEnabled: false, schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false } } };
+  const same = PVp.compare(body, { traderId: 'u1', initialBalance: '50000.00', config: { phase: 'challenge', maxLeverage: 10, takerFeeRate: '0.000450', schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false, holidays: [] }, inactivityDays: 0, consistencyRate: '0.0', shortHold: null } });
+  assert.deepEqual(same, { diffs: [], extra: [], omitted: ['config.payoutsEnabled'] });
+  const d = PVp.compare(body, { traderId: 'u1', initialBalance: '40000', config: { phase: 'challenge-1', maxLeverage: 10, takerFeeRate: '0.0005', payoutsEnabled: true, schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: true }, minTradingDays: 5 } });
+  assert.deepEqual(d.diffs.map((x) => x.field), ['initialBalance', 'config.phase', 'config.takerFeeRate', 'config.payoutsEnabled', 'config.schedule.weekdaysOnly']);
+  assert.deepEqual(d.extra, [{ field: 'config.minTradingDays', held: 5 }]);
+  assert.deepEqual(PVp.compare(body, null).diffs.map((x) => x.field).slice(0, 3), ['traderId', 'initialBalance', 'config.phase']);
+  assert.deepEqual(PVp.compare(body, { traderId: 'u1', initialBalance: '50000', config: { phase: 'challenge', takerFeeRate: '0.00045', schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false } } }).diffs, [{ field: 'config.maxLeverage', sent: 10, held: null }], 'a sent rule the engine does not hold');
 });
