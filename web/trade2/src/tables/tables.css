@@ -290,3 +290,5 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-phone:not(.tb-port) .tb-bulk{flex-wrap:wrap}
 /* the one-market choice in the Close All confirm */
 .t2-only{display:flex;align-items:center;gap:8px;min-height:44px;margin-bottom:4px}
+/* Breach / Pass Price headers explain themselves on hover, focus and tap */
+.tb-th.tb-tip{text-decoration:underline dotted var(--mu);text-underline-offset:3px;cursor:help}

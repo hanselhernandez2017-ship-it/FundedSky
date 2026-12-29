@@ -9,6 +9,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { size, price, usd, tone, pairName } from '../core/format.js';
 import { columns, cardParts } from './rows.js';
+import { bindTips } from '../markets/tip.js';
 import { openEditor, tpslForm, closeLimitForm, orderForm, closeConfirm, parseNum, report, send } from './editors.js';
 import { createSwipe } from './swipe.js';
 import { openMenu } from './quick.js';
@@ -90,6 +91,7 @@ function mountTables(el, ctx, opts) {
   /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
   /* the desktop panel is narrow below about 1100px (screens under about 1420px wide): see columns() in rows.js */
   const narrow = () => !phone && el.clientWidth > 0 && el.clientWidth < 1100;
+  const tight = () => !phone && el.clientWidth > 0 && el.clientWidth < 1350;
 
   function rowsOf(tab, cols) {
     let rows = data[tab] || [];
@@ -191,7 +193,7 @@ function mountTables(el, ctx, opts) {
     const p = perms();
     const nar = narrow();
     el.classList.toggle('tb-slim', nar);
-    const cols = phone ? null : columns(ctx, tab, p, nar);
+    const cols = phone ? null : columns(ctx, tab, p, nar, tight());
     const rows = rowsOf(tab, cols);
     const more = PAST.includes(tab) && (data[tab] || []).length >= view.limit;
     if (!rows.length) {
@@ -203,7 +205,7 @@ function mountTables(el, ctx, opts) {
       return message('empty:' + tab + filtered[0] + cta.length, emptyHtml(tab, filtered[0], filtered[1], cta));
     }
     const sort = view.sort[tab];
-    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : '')) + (tab === 'history' && hasCopyColumn(ctx) ? ':cp' : '');
+    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + cols.map((c) => c.id + c.head).join() + ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : '')) + (tab === 'history' && hasCopyColumn(ctx) ? ':cp' : '');
     if (sig !== shape) {
       shape = sig;
       force = true;
@@ -603,6 +605,8 @@ function mountTables(el, ctx, opts) {
     on(el, 'click', '[data-days]', (e, b) => { view.range = b.dataset.days; paint(); }),
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
     ctx.store.watch(['accountId', 'session'], watch),
+    /* the Breach Price and Pass Price header tips */
+    bindTips(el),
     /* heldAt: a held market's row arrived (boot.js heldMarket), so its decimals and name replace the stand-in */
     ctx.store.watch(['accounts', 'heldAt'], () => paint()),
     ctx.store.watch(['copyRev'], () => paint()),
@@ -638,7 +642,8 @@ function mountTables(el, ctx, opts) {
   body.addEventListener('pointerleave', leave);
   body.addEventListener('scroll', scrolled, { passive: true });
   let wasNarrow = narrow();
-  const ro = window.ResizeObserver ? new ResizeObserver(() => { if (narrow() !== wasNarrow) { wasNarrow = narrow(); paint(true); } totals(); fades(); }) : null;
+  let wasTight = tight();
+  const ro = window.ResizeObserver ? new ResizeObserver(() => { if (narrow() !== wasNarrow || tight() !== wasTight) { wasNarrow = narrow(); wasTight = tight(); paint(true); } totals(); fades(); }) : null;
   if (ro) { ro.observe(body); ro.observe(el); }
   watch();
 

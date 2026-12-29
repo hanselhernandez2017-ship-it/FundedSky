@@ -1,36 +1,35 @@
-/* The account section under the ticket (design A), the full rules for the phone sheet and Account tab (variant 'page':
-   equity card with gauges (no graphs: owner, Dec 28 2026), then each rule written out), and the phone rules strip. Values update in place, so an open
+/* The account card under the ticket (acctview.js), the full rules for the phone sheet and Account tab (variant 'page':
+   the same card, then each rule written out; no graphs: owner, Dec 28 2026), and the phone rules strip. Values update in place, so an open
    tooltip and focus survive ticks. */
 
 import { esc, on, setText } from '../core/dom.js';
-import { usd, countdown, tone } from '../core/format.js';
+import { usd, countdown } from '../core/format.js';
 import { bindTips } from '../markets/tip.js';
-import { phaseLabel, statusPill, ruleRows, whole, gaugeHtml, paintGauge, WARN_AT } from './parts.js';
+import { phaseLabel, statusPill, ruleRows, whole, WARN_AT } from './parts.js';
+import { valueHtml, rangeHtml, ruleKvHtml, marginKvHtml, ruleValue, paintValues, paintRuleKv } from './acctview.js';
 import { confirmReset } from './switcher.js';
 
 const TONE_TEXT = { sk: 'sk', ok: 'up', wa: 'wa', no: 'dn', '': '' };
 const width = (frac) => (Math.max(0, Math.min(1, frac || 0)) * 100).toFixed(1) + '%';
-const daysText = (a) => (a.minTradingDays ? a.tradingDays + ' / ' + a.minTradingDays : a.tradingDays + ' \u00b7 No Minimum');
+const daysText = (a) => (a.tradingDays == null ? '\u2014' : a.minTradingDays ? a.tradingDays + ' / ' + a.minTradingDays : a.tradingDays + ' \u00b7 No Minimum');
 
 const idRow = (a) => '<div class="ac-id-row"><span class="pill sk">' + phaseLabel(a) + '</span><span class="ac-an mu">' + esc(a.label) + '</span>' + statusPill(a) + '</div>';
-const eqRow = '<div class="ac-eqrow"><b data-k="eq"></b><span><span data-k="today"></span> Today</span></div>';
 const practice = '<div class="ac-prac"><span>Practice \u00b7 No Rules</span><button type="button" class="btn sm" data-act="reset">Reset</button></div>';
 const resetLine = '<p class="ac-reset mu">Daily Reset In <span data-k="reset"></span></p>';
-
-/* the loss rules show the room left; the target shows progress / target */
-const figure = (r) => '<b data-u></b>' + (r.key === 'target' ? ' <span class="mu">/ <span data-l></span></span>' : '');
+const daysRow = '<div class="ac-kv ac-days"><span class="mu">Trading Days</span><b class="num" data-k="days"></b></div>';
 
 function compact(a) {
-  if (!a.rules) return idRow(a) + eqRow + practice;
-  const rows = ruleRows(a).map((r) => '<div class="ac-row" data-r="' + r.key + '" tabindex="0" data-tip=""><span>' + r.head + '</span><span class="ac-bar"><i></i></span><span class="ac-val">' + figure(r) + '</span>' + (r.key === 'target' ? '' : '<small class="ac-why-row mu" data-left></small>') + '</div>').join('');
-  return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + (a.rules.dailyLoss ? resetLine : '');
+  const head = idRow(a) + valueHtml() + rangeHtml(a);
+  if (!a.rules) return head + '<div class="ac-kvs">' + marginKvHtml() + '</div>' + practice;
+  return head + '<div class="ac-kvs">' + ruleKvHtml(a) + marginKvHtml() + daysRow + '</div>';
 }
 
+/* the phone Account sheet: the same card, then each rule written out */
 function full(a) {
-  const rows = ruleRows(a);
-  const hero = '<div class="ac-hero">' + idRow(a) + eqRow + '<span class="ac-sub mu" data-k="sub"></span>' + (a.rules ? '<div class="ac-gs">' + rows.map((r) => gaugeHtml(r)).join('') + '</div>' : '') + '</div>';
+  const hero = '<div class="ac-hero">' + idRow(a) + valueHtml() + rangeHtml(a) + '<div class="ac-kvs">' + marginKvHtml() + '</div><span class="ac-sub mu" data-k="sub"></span></div>';
   if (!a.rules) return hero + practice + '<p class="ac-why" data-k="why" hidden></p>';
-  const rules = rows.map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + r.head + '</b><span>' + figure(r) + '</span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left' + (r.key === 'target' ? '' : ' mu') + '" data-left></b><p class="mu" data-tx></p></section>').join('');
+  const head = { target: 'Profit Target', daily: 'Daily Loss', max: 'Drawdown Used' };
+  const rules = ruleRows(a).map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + head[r.key] + '</b><span><b data-u></b></span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left' + (r.key === 'target' ? '' : ' mu') + '" data-left></b><p class="mu" data-tx></p></section>').join('');
   return hero + '<p class="ac-why" data-k="why" hidden></p>' + rules + '<section class="ac-rule"><div class="ac-rh"><span>Trading Days</span><b data-k="days"></b></div><p class="mu">Days on which you traded.</p></section>' + (a.rules.dailyLoss ? resetLine : '');
 }
 
@@ -81,35 +80,25 @@ export function mountRulesCard(el, ctx, opts) {
     }
     if (!a) { queueFit(); return; }
     const q = (k) => el.querySelector('[data-k="' + k + '"]');
-    setText(q('eq'), usd(a.equity));
-    const today = q('today');
-    setText(today, usd(a.todayPnl, { sign: true }));
-    today.className = tone(a.todayPnl);
-    setText(q('sub'), 'Balance ' + usd(a.balance) + ' \u00b7 Available ' + usd(a.available));
-    if (a.rules && a.rules.dailyLoss) setText(q('reset'), countdown(a.rules.dailyLoss.resetsAt - ctx.now()));
-    for (const r of ruleRows(a)) {
-      paintGauge(el.querySelector('[data-g="' + r.key + '"]'), r);
-      const row = el.querySelector('[data-r="' + r.key + '"]');
+    paintValues(el, a);
+    if (q('sub')) setText(q('sub'), 'Balance ' + usd(a.balance) + ' \u00b7 Available ' + usd(a.available));
+    if (q('reset') && a.rules && a.rules.dailyLoss) setText(q('reset'), countdown(a.rules.dailyLoss.resetsAt - ctx.now()));
+    if (!page) paintRuleKv(el, a);
+    else for (const r of ruleRows(a)) {
+      const row = el.querySelector('section[data-r="' + r.key + '"]');
       if (!row) continue;
+      const v = ruleValue(a, r);
       const u = row.querySelector('[data-u]');
-      setText(u, r.value);
-      u.className = r.tone === 'sk' ? '' : TONE_TEXT[r.tone] || '';
-      const lim = row.querySelector('[data-l]');
-      if (lim) setText(lim, r.limit);
+      setText(u, v.text);
+      u.className = v.tone;
       const bar = row.querySelector('.ac-bar');
       bar.classList.remove('sk', 'ok', 'wa', 'no');
       if (r.tone) bar.classList.add(r.tone);
       bar.firstElementChild.style.width = width(r.frac);
-      if (!page) {
-        const why = row.querySelector('[data-left]');
-        if (why) setText(why, r.left);
-        row.setAttribute('data-tip', (r.key === 'target' ? r.label + ' ' + r.value + ' of ' + r.limit : r.head + ' ' + r.value) + '. ' + r.tip + ' ' + r.left + '.');
-        continue;
-      }
-      setText(row.querySelector('[data-left]'), r.left);
+      setText(row.querySelector('[data-left]'), r.key === 'target' ? r.left : r.value + ' Left \u00b7 ' + r.left);
       setText(row.querySelector('[data-tx]'), r.tip);
     }
-    if (a.rules) setText(q('days'), daysText(a));
+    if (a.rules && q('days')) setText(q('days'), daysText(a));
     const why = q('why');
     if (why) {
       why.hidden = a.status === 'active' || !a.statusReason;
