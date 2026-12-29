@@ -324,11 +324,12 @@ test('engine account: opposite limits stacked against a position count as filled
     assert.equal(await posOf(), 15);
     // modify: the 15 to 25 (with the other 20: short 30, $15,000 at its price, past 3x and $10,000) is refused; to 10 (short 15) fits
     const id2 = s2.json.order.id;
-    // a modify that only lowers what is left to fill skips the size and cap gates, even when the account is over a cap at the new
-    // price: the 15 to 14 moved to 900 (worst case short 19, $17,100 at 900, past 3x the equity) used to be refused, so a trader
-    // over a cap could not even shrink an order
-    const m0 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 14, price: 900 }); assert.equal(m0.status, 200, JSON.stringify(m0.json));
-    assert.equal(m0.json.order.px, 900); assert.equal(m0.json.order.sz, 14);
+    // a modify that lowers neither what is left to fill nor its value skips the size and cap gates: the 15 to 14 at the same 500 passes
+    // with no cap check. Moved to 900 (worth more: worst case short 19, $17,100 at 900, past 3x the equity) it gets the full checks and
+    // is refused, so a smaller sell limit moved up cannot fill past a cap
+    const m0 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 14 }); assert.equal(m0.status, 200, JSON.stringify(m0.json));
+    assert.equal(m0.json.order.px, 500); assert.equal(m0.json.order.sz, 14);
+    const m0b = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 14, price: 900 }); assert.equal(m0b.status, 400, JSON.stringify(m0b.json)); assert.equal(m0b.json.code, 'position_limit');
     const m1 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 25 }); assert.equal(m1.status, 400, JSON.stringify(m1.json)); assert.equal(m1.json.code, 'position_limit');
     const m2 = await post('/api/trade/modify?acct=' + A, U.tok, { orderId: id2, size: 10 }); assert.equal(m2.status, 200, JSON.stringify(m2.json));
     // a close takes the position to flat: the sells left (20 + 10: short 30 if both fill) no longer fit, so the newest is cancelled
