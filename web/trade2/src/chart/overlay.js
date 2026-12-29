@@ -45,6 +45,10 @@ export function createOverlay(o) {
   markTag.className = 'ch-tag ch-mark';
   markTag.hidden = true;
   layer.appendChild(markTag);
+  const volTag = document.createElement('div');
+  volTag.className = 'ch-tag ch-volt';
+  volTag.hidden = true;
+  layer.appendChild(volTag);
   const livePt = document.createElement('i');
   livePt.className = 'ch-lpt';
   livePt.hidden = true;
@@ -277,6 +281,7 @@ export function createOverlay(o) {
       drag.ghostEl.style.width = pw + 'px';
     }
     lastTagLayout(ph, tags);
+    volLayout(ph, tags);
     markLayout(ph, tags);
     livePoint(pw, ph);
     placeTags(tags, ph, pw, psw);
@@ -549,10 +554,21 @@ export function createOverlay(o) {
     const col = o.lastColor();
     if (lastTag._c !== col) { lastTag._c = col; lastTag.style.setProperty('--c', col); }
     lastTag.classList.toggle('nocd', !sh.countdown);
-    setText(lastTag.firstChild, fp(v));
+    setText(lastTag.firstChild, o.axisText ? o.axisText(v) : fp(v));
     setText(lastTag.lastChild, cd);
     lastTag.title = cd ? 'Candle Closes In ' + cd : '';
     tags.push({ el: lastTag, y: Math.round(y), h: sh.countdown ? 36 : TAG_H, off: TAG_H / 2, pri: 1 });
+  }
+
+  /* the Volume label on the price scale, level with the last volume bar's top */
+  function volLayout(ph, tags) {
+    const v = o.volume ? o.volume() : null;
+    const y = v ? v.series.priceToCoordinate(v.value) : null;
+    if (y == null || y < 0 || y > ph) { if (!volTag.hidden) volTag.hidden = true; return; }
+    if (volTag._c !== v.color) { volTag._c = v.color; volTag.style.setProperty('--c', v.color); }
+    setText(volTag, v.text);
+    volTag.title = 'Volume';
+    tags.push({ el: volTag, y: Math.round(y), h: TAG_H, pri: 2.8 });
   }
 
   function markLayout(ph, tags) {
