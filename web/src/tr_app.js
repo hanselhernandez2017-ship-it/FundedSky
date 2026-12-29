@@ -30,7 +30,7 @@
     { g: 'You', items: [['packs', 'Packs', () => (FS.PACKS && FS.PACKS.waiting.length ? FS.PACKS.waiting.length + ' New' : null), 'n'], ['rewards', 'Rewards'], ['competitions', 'Competitions', () => (COMPS.some((c) => c.st === 'running' || c.st === 'live') ? 'Live' : null), 'n'], ['affiliates', 'Affiliates']] },
     { g: 'Learn', items: [['education', 'Education', () => { const n = COURSES.filter((c) => c.done < c.l).length; return n ? String(n) : null; }], ['resources', 'Resources'], ['support', 'Support', () => { const n = TICKETS.filter((t) => t.st !== 'solved').length; return n ? String(n) : null; }], ['settings', 'Settings']] },
   ];
-  const TITLES = { empty: 'Accounts', accounts: 'Accounts', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', packs: 'Packs', competitions: 'Competitions', support: 'Support', settings: 'Settings', account: 'Account', notfound: 'Page Not Found' };
+  const TITLES = { empty: 'Accounts', accounts: 'Accounts', analytics: 'Analytics', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', packs: 'Packs', competitions: 'Competitions', support: 'Support', settings: 'Settings', account: 'Account', notfound: 'Page Not Found' };
   const LIGHT = () => S.theme === 'light';
   // on app.fundedsky.com the dashboard lives at the root (/journal); elsewhere under /app
   const APPB = /^app\./.test(location.hostname) ? '' : '/app';
@@ -46,7 +46,7 @@
   root.classList.toggle('norw', !FLAG('rewards')); // rewards switched off: every link to Rewards is hidden (tr_fix.css)
   PAGES.forEach((g) => { g.items = g.items.filter((x) => FLAG(x[0]) && (x[0] !== 'packs' || !!FS.PACKS)); });
   if (!FS.PACKS) delete TITLES.packs;
-  const navItem = ([id, label, bf, cls]) => { const bdg = NEWT && id !== 'competitions' && id !== 'education' ? null : bf ? bf() : null; const on = S.page === id || (id === 'accounts' && (S.page === 'account' || S.page === 'empty'));
+  const navItem = ([id, label, bf, cls]) => { const bdg = NEWT && id !== 'competitions' && id !== 'education' ? null : bf ? bf() : null; const on = S.page === id || (id === 'accounts' && (S.page === 'account' || S.page === 'analytics' || S.page === 'empty'));
     const al = label + (bdg ? ', ' + String(bdg).replace(/<[^>]*>/g, '') : ''); return `<a class="ni${on ? ' on' : ''}" href="${go(id)}"${on ? ' aria-current="page"' : ''} aria-label="${esc(al)}" data-tip="${esc(label)}">${ico(id)}<span class="lb">${label}</span>${bdg ? `<em class="${cls || ''}"><span class="bn">${bdg}</span></em>` : ''}</a>`; };
   // Market holidays from the server's calendar (FS.CAL, Eastern Time): the same list the engine uses to decide if the market is open
   const CALX = (FS.CAL || []); const isoAdd = (iso, n) => new Date(new Date(iso + 'T12:00:00Z').getTime() + n * 864e5).toISOString().slice(0, 10);

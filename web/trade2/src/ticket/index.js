@@ -8,7 +8,7 @@
 import { paintCopyTicket, copyTicketAct } from '../copy/ticket.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { num, price as fmtPrice, size as fmtSize, usd, pairName } from '../core/format.js';
+import { num, price as fmtPrice, size as fmtSize, usd, orderUsd, pairName } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
 import { floorStep, parseNum, grouped, walkBook, split, maxOpen, flipFrees, estLiq, pctToPrice, priceToPct, depthAt } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
@@ -308,10 +308,10 @@ function mountTicket(el, ctx, opts) {
   /* One sentence for the confirm and the line: what the stop could cost against today's room. */
   function safeWarnText(s) {
     if (!s || !s.warn || s.loss == null) return '';
-    const left = usd(s.info.room, { d: 0 });
+    const left = orderUsd(s.info.room, { d: 0 });
     return s.over > 0
-      ? 'At your Stop Loss this order would lose about ' + usd(s.loss, { d: 0 }) + ' with fees and some slippage, ' + usd(s.over, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today. A gap can make it more.'
-      : 'At your Stop Loss this order would lose about ' + usd(s.loss, { d: 0 }) + ' with fees and some slippage, of the ' + left + ' your loss limits leave today. A gap can make it more.';
+      ? 'At your Stop Loss this order would lose about ' + orderUsd(s.loss, { d: 0 }) + ' with fees and some slippage, ' + orderUsd(s.over, { d: 0 }) + ' more than the ' + left + ' your loss limits leave today. A gap can make it more.'
+      : 'At your Stop Loss this order would lose about ' + orderUsd(s.loss, { d: 0 }) + ' with fees and some slippage, of the ' + left + ' your loss limits leave today. A gap can make it more.';
   }
 
   function tpslPrice(d, kind) {
@@ -428,11 +428,11 @@ function mountTicket(el, ctx, opts) {
     if (d.risk && !d.riskStop) return { ...out, label: 'Add A Stop Loss', help: { size: 'Sizing by risk needs a Stop Loss price.' } };
     if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
     if (!d.qty) return { ...out, label: 'Below Minimum Size', help: { size: 'The smallest size is ' + num(m.sizeStep, m.sizeDecimals) + ' ' + m.base + '.' } };
-    if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + usd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.' } };
+    if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + orderUsd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + orderUsd(m.minNotional, { d: 0 }) + '.' } };
     /* the account's position limit: the server refuses a bigger position, so say so before it is sent */
     if (d.capMax != null && d.sp.increase > 0 && d.qty > d.capMax + m.sizeStep / 2) {
       const lim = st.lev || {};
-      const most = lim.oiCapUsd && !lim.oiCap ? usd(lim.oiCapUsd, { d: 0 }) + ' of value' : fmtSize(floorStep(d.cap, m.sizeStep), m) + ' ' + m.base;
+      const most = lim.oiCapUsd && !lim.oiCap ? orderUsd(lim.oiCapUsd, { d: 0 }) + ' of value' : fmtSize(floorStep(d.cap, m.sizeStep), m) + ' ' + m.base;
       return { ...out, label: 'Above Position Limit', help: { size: 'A position in ' + m.base + ' can be at most ' + most + ' on this account. This order can be up to ' + fmtSize(d.capMax, m) + ' ' + m.base + ' with your open position and waiting orders.' } };
     }
     /* the same refusal as the server's (engine.js maxAtMarketMsg): a market order that opens or adds, bigger than the book holds */
@@ -547,11 +547,11 @@ function mountTicket(el, ctx, opts) {
     const under = r.help.size;
     const he = q('[data-help="size"]');
     put('sizelabel', d.risk ? 'Risk' : 'Size');
-    let alt = d.qty && st.unit === 'usd' ? '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base : d.qty && phone ? '\u2248 ' + usd(d.qty * d.ref) : '';
+    let alt = d.qty && st.unit === 'usd' ? '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base : d.qty && phone ? '\u2248 ' + orderUsd(d.qty * d.ref) : '';
     if (d.risk && d.qty) {
       const value = d.qty * d.ref;
       const need = d.a && d.a.available > 0 ? Math.max(1, Math.ceil(value / d.a.available * 10) / 10) : null;
-      alt = '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base + ' · ' + usd(value, { d: 0 }) + (need ? ' · needs ' + num(need, need < 10 && need % 1 ? 1 : 0) + '\u00d7 leverage' : '');
+      alt = '\u2248 ' + fmtSize(d.qty, m) + ' ' + m.base + ' · ' + orderUsd(value, { d: 0 }) + (need ? ' · needs ' + num(need, need < 10 && need % 1 ? 1 : 0) + '\u00d7 leverage' : '');
     }
     setText(he, under || alt);
     he.classList.toggle('no', !!under);
@@ -583,9 +583,9 @@ function mountTicket(el, ctx, opts) {
     const le = q('[data-k="liq"]');
     setText(le, liq ? fmtPrice(liq, m) : DASH);
     le.classList.toggle('wa', !!liq);
-    put('value', sized ? usd(d.qty * d.ref) : DASH);
-    put('margin', sized ? usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev) : DASH);
-    put('fee', sized ? usd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' (' + (d.maker ? 'Maker ' : 'Taker ') + num(d.feeRate * 100, 3) + '%)') : (phone ? DASH : num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%'));
+    put('value', sized ? orderUsd(d.qty * d.ref) : DASH);
+    put('margin', sized ? orderUsd(d.ro ? 0 : d.sp.increase * d.ref / d.lev) : DASH);
+    put('fee', sized ? orderUsd(d.qty * d.ref * d.feeRate) + (phone ? '' : ' (' + (d.maker ? 'Maker ' : 'Taker ') + num(d.feeRate * 100, 3) + '%)') : (phone ? DASH : num(m.takerFee * 100, 3) + '% / ' + num(m.makerFee * 100, 3) + '%'));
     const slip = sized && d.walk && book ? Math.abs(d.walk.avg - book.mid) / book.mid : null;
     const slipText = slip == null ? DASH : (d.walk.full ? '' : '> ') + num(slip * 100, 3) + '%';
     const maxText = d.max > 0 && !r.dim ? fmtSize(d.max, m) + ' ' + m.base : DASH;
@@ -667,7 +667,7 @@ function mountTicket(el, ctx, opts) {
     else {
       act = i.size > 0 ? 'fill' : '';
       html = 'Max Size Inside Limits <b class="num">' + fmtSize(i.size, d.m) + ' ' + esc(d.m.base) + '</b>';
-      if (s.warn) html += ' · ' + (s.over > 0 ? usd(s.over, { d: 0 }) + ' over at your Stop Loss' : 'within ' + usd(-s.over, { d: 0 }) + ' of your limit at your Stop Loss');
+      if (s.warn) html += ' · ' + (s.over > 0 ? orderUsd(s.over, { d: 0 }) + ' over at your Stop Loss' : 'within ' + orderUsd(-s.over, { d: 0 }) + ' of your limit at your Stop Loss');
       else if (i.reason) html += ' · ' + esc(i.why);
     }
     if (btn.dataset.html !== html) { btn.innerHTML = html; btn.dataset.html = html; }
@@ -876,15 +876,15 @@ function mountTicket(el, ctx, opts) {
     const rows = [];
     if (req.triggerPrice != null) rows.push(['Trigger (Mark ' + (d.long ? '\u2265' : '\u2264') + ')', fmtPrice(req.triggerPrice, m)]);
     rows.push(['Price', req.price != null ? fmtPrice(req.price, m) : 'Market \u2248 ' + fmtPrice(d.fill, m)]);
-    rows.push(['Size', fmtSize(req.size, m) + ' ' + esc(m.base) + ' · ' + usd(req.size * d.ref)]);
-    rows.push(['Margin', usd(d.ro ? 0 : d.sp.increase * d.ref / d.lev)]);
+    rows.push(['Size', fmtSize(req.size, m) + ' ' + esc(m.base) + ' · ' + orderUsd(req.size * d.ref)]);
+    rows.push(['Margin', orderUsd(d.ro ? 0 : d.sp.increase * d.ref / d.lev)]);
     if (req.tps) rows.push(['Take Profit Levels', '<span class="up">' + esc(levelsText(req.tps, m)) + '</span>']);
     if (req.tps && (req.beAfterTp1 || req.trailAfterTp1)) rows.push(['After TP1', esc(afterText(req, m))]);
     if (req.tp != null || req.sl != null || req.trail) rows.push(['Take Profit / Stop Loss', '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : req.tps ? 'Levels' : DASH) + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? fmtPrice(req.sl, m) : DASH) + '</span>']);
     if (req.trail) rows.push(['Trailing Stop', esc(trailText(req.trail, m)) + (d.trail.start ? ' · starts ' + (d.t === 'market' ? 'near ' : 'at ') + fmtPrice(d.trail.start, m) : '') + (req.trail.activation ? ' · trails from ' + fmtPrice(req.trail.activation, m) : '')]);
     const liq = shownLiq(estLiq({ market: m, account: d.a, pos: d.pos, side: st.side, qty: req.size, fill: d.t === 'market' ? d.fill : d.ref, lev: d.lev, mode: st.lev.marginMode, feeRate: d.feeRate }), d.mark || d.ref);
     rows.push(['Est. Liquidation', liq ? '<span class="wa">' + fmtPrice(liq, m) + '</span>' : DASH]);
-    rows.push(['Fee (' + (d.maker ? 'Maker' : 'Taker') + ')', usd(req.size * d.ref * d.feeRate)]);
+    rows.push(['Fee (' + (d.maker ? 'Maker' : 'Taker') + ')', orderUsd(req.size * d.ref * d.feeRate)]);
     return rows;
   }
 

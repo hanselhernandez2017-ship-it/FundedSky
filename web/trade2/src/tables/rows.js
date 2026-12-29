@@ -11,6 +11,7 @@ import { deskClose, phoneQuick } from './quick.js';
 import { shareButton } from '../share/index.js';
 import { isClosing } from '../share/data.js';
 import { shownLiq } from '../core/risk.js';
+import { ruleCols, ruleKv } from './rulecols.js';
 
 export const PENCIL = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
 
@@ -95,7 +96,7 @@ const shareTrade = (r) => shareButton(pairName(r.market) + ' ' + (r.direction ? 
 const marketBtn = (r) => '<button class="tb-mkt" data-act="goto" data-mkt="' + esc(r.market) + '" title="Show ' + esc(pairName(r.market)) + '">' + coinIcon(r.market, 16) + esc(pairName(r.market)) + '</button>';
 const sidePill = (long, text) => '<span class="pill tb-side ' + (long ? 'ok' : 'no') + '">' + esc(text) + '</span>';
 
-export function columns(ctx, tab, perms, narrow) {
+export function columns(ctx, tab, perms, narrow, tight) {
   const M = (r) => ctx.market(r.market);
   const market = (sticky) => col('market', 'Market', (r) => r.market, marketBtn, { left: true, stick: sticky });
   const time = (key) => col('time', 'Time (UTC)', (r) => r[key], (r) => when(r[key]), { left: true });
@@ -118,12 +119,15 @@ export function columns(ctx, tab, perms, narrow) {
     const marketCol = (stack) => col('market', 'Market', (r) => r.market, (r) => (stack ? '<span class="tb-mstack">' : '') + marketBtn(r) + ' ' + (stack ? '<span class="sh-row">' : '') + sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r) + (stack ? '</span></span>' : ''), { left: true, stick: true });
     /* A narrow panel (about 1024-1279px wide screens): Mark sits under Entry and the market's pill under its
        name, and PnL moves next to the prices, so PnL is always in view next to the sticky Close column without scrolling. */
-    if (narrow) return [
+    /* Breach Price / Pass Price; with them a panel under ~1350px also stacks Entry over Mark (see tables/index.js) */
+    const prop = ruleCols(ctx, M, narrow);
+    if (narrow || (tight && prop.length)) return [
       marketCol(true),
       sizeCol,
       col('entry', 'Entry / Mark', (r) => r.entryPrice, (r) => two(num(price(r.entryPrice, M(r))), num(price(r.markPrice, M(r))))),
       pnl,
       liq,
+      ...prop,
       margin,
       tpsl,
       close
@@ -134,6 +138,7 @@ export function columns(ctx, tab, perms, narrow) {
       col('entry', 'Entry', (r) => r.entryPrice, (r) => num(price(r.entryPrice, M(r)))),
       col('mark', 'Mark', (r) => r.markPrice, (r) => num(price(r.markPrice, M(r)))),
       liq,
+      ...prop,
       margin,
       pnl,
       tpsl,
@@ -249,7 +254,7 @@ export function cardParts(ctx, tab, r, perms, compact) {
         ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + shareTrade(r))],
         ['tb-cpnl', '<b class="num ' + t + '" title="' + esc(fundNote(r)) + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b><span class="num ' + t + '">' + pct(r.roe) + '</span>'],
         ['tb-line', span(num(size(r.size, m) + ' ' + m.base, sideCls(r.side))) + span('Entry ' + num(price(r.entryPrice, m))) + span('Liq. ' + liqHtml(r, m))],
-        ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
+        ['tb-xtra', '<div class="tb-grid">' + kv([['Mark', num(price(r.markPrice, m))], ['Liq. Price', liqHtml(r, m)], ...ruleKv(ctx, r, m), ['Margin', num(usd(r.margin)) + ' <span class="mu">' + (r.marginMode === 'cross' ? 'Cross' : 'Isolated') + '</span>'], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]]) + '</div>'],
         ['tb-xtra tb-qk', perms.canClose ? phoneQuick(ctx, perms.env, r) + '<div class="tb-act">' + btn('tpsl', 'TP / SL') + btn('closelim', 'Close At Limit') + '</div>' : '']
       ],
       swipe: perms.canClose ? [['tpsl', 'TP / SL', 'sk', PENCIL], ['closemkt', 'Close', 'no', ICON.close]] : []
@@ -262,7 +267,7 @@ export function cardParts(ctx, tab, r, perms, compact) {
         ['tb-hd', headRow(r.market, sidePill(r.side === 'long', posWord(r.side) + ' ' + r.leverage + '\u00d7') + pill(r.marginMode === 'cross' ? 'Cross' : 'Isolated') + shareTrade(r))],
         ['tb-hero', '<div title="' + esc(fundNote(r)) + '"><span class="mu">Unrealized PnL</span><b class="num ' + t + '">' + usd(r.unrealizedPnl, { sign: true }) + '</b></div><span class="pill tb-roe num ' + (t === 'dn' ? 'no' : t === 'up' ? 'ok' : '') + '">ROE ' + pct(r.roe) + '</span>'],
         ['tb-grid', kv([['Size', num(size(r.size, m) + ' ' + m.base, sideCls(r.side))], ['Entry', num(price(r.entryPrice, m))], ['Mark', num(price(r.markPrice, m))],
-          ['Liq. Price', liqHtml(r, m)], ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
+          ['Liq. Price', liqHtml(r, m)], ...ruleKv(ctx, r, m), ['Margin', num(usd(r.margin))], ['Value', num(usd(r.notional))], ['TP / SL', num(tpslText(r, m))]])],
         ['tb-quickwrap', perms.canClose ? phoneQuick(ctx, perms.env, r) : ''],
         ['tb-act', perms.canClose ? btn('tpsl', 'TP / SL') + btn('closelim', 'Close At Limit') : '']
       ],

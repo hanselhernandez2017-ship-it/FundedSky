@@ -50,6 +50,9 @@ The UI hides a feature the adapter's `capabilities` leave out, for example isola
 | | `setPositionTpSl({ accountId, market, tp?, sl?, trail? })` | `{ ok }`. `null` removes one; leaving it out keeps it. `trail: { by: 'px' \| 'pct', value, activation? }` sets a trailing stop as the stop loss (only when `capabilities.trailingStop`); Position.slTrail / Order.trail / Order.slTrail describe it (`{ by, value, activation, from, best, active }`). |
 | | `placeOrder({ …, tps?, beAfterTp1?, trailAfterTp1? })` | Take profit levels (only when `capabilities.tpLevels`): `tps: [{ price, pct }]` (up to 3, TP1 nearest, the last share is the rest) instead of `tp`; Position.tps `[{ id, no, price, size, filled }]`, Order.leg `{ no, pct }`, Order.then `{ breakEven, trail }`, a resting entry's Order.tps `[{ no, price, pct }]`. |
 | | `resetPractice({ accountId })` | `{ ok }`. Practice accounts only. |
+| | Optional: `getPositioning(market)` | `{ market, funded, eval }`, each `{ enough: false }` or `{ enough: true, traders: { long, short }, notional: { long, short } \| null }`. Totals only; signed in only; nothing under 10 traders a side. The book's Info tab and Market Info show it. |
+| | Optional: `getCaps(accountId)` | `{ marketId: usd \| null }`: the most one position may be worth (market list, Position Cap). |
+| | Optional: `getSiteStatus()` | `{ system: 'ok' \| 'degraded' \| null, online: number \| null }` (desktop footer; `online` is null under 10). |
 
 ## Channels
 | Channel | Params | `cb` receives | Mock cadence |

@@ -7,6 +7,7 @@ import { createRouter } from './core/router.js';
 import { bindTheme } from './core/theme.js';
 import { createMounts } from './core/mounts.js';
 import * as fmt from './core/format.js';
+import { setHidden } from './core/format.js';
 import { assertEngine } from './engine/adapter.js';
 import { mountShell } from './shell/shell.js';
 import { openSheet, openConfirm } from './shell/sheet.js';
@@ -76,9 +77,20 @@ async function start(setup) {
     layout: 'desktop', theme: 'dark', screen: 'trade', market: engine.info.defaultMarket || 'BTC-USD',
     accountId: engine.info.defaultAccountId || null, accounts: [], markets: [], tf: '15m', phoneTab: 'chart',
     ticketSide: 'buy', ticketPrice: null, favs, panes: null, conn: null,
-    session: { signedIn: false, user: null }, chartReload: 0, prefs: { orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, oneClickAcct: null, oneClickMax: 1, tradeKeys: false, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false },
+    session: { signedIn: false, user: null }, chartReload: 0, prefs: { orderLines: true, flash: true, sizeUnit: 'coin', oneClick: false, oneClickAcct: null, oneClickMax: 1, tradeKeys: false, sound: { on: true, fill: true, tpsl: true, rule: true, alert: true }, systemNotify: false,
+      hidePnl: false, themeSystem: false, skipCancelConfirm: false, skipReverseConfirm: false, persistSize: false, persistPct: false, meters: { target: true, drawdown: true, daily: true } },
     templates: [], alerts: [], tourDone: false
   }, ['accountId', 'tf', 'favs', 'panes', 'phoneTab', 'market', 'prefs', 'templates', 'alerts', 'tourDone']);
+  /* prefs saved before a setting existed: the rule meters start on */
+  const saved = store.get().prefs || {};
+  store.set({ prefs: { ...saved, meters: { target: true, drawdown: true, daily: true, ...(saved.meters || {}) } } });
+  /* Hide P&L Values: set before any area draws, and on a change give the accounts a new list so every figure repaints */
+  setHidden(store.get().prefs.hidePnl);
+  store.watch('prefs', (s, prev) => {
+    if (!!(s.prefs || {}).hidePnl === !!(prev.prefs || {}).hidePnl) return;
+    setHidden(s.prefs.hidePnl);
+    store.set({ accounts: s.accounts.slice() });
+  });
   bindTheme(store, q.get('theme'));
 
   const session = await engine.getSession();

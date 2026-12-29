@@ -6,6 +6,7 @@
    Trading results); link: { label, onClick }, a text button under them. An action (Undo) is a button that runs once
    and closes the toast; such a toast stays 8s. Neither it nor an error times out while the pointer or the focus is on it. */
 
+import { scrub } from '../core/format.js';
 import { esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 
@@ -74,6 +75,9 @@ export function clearErrors() {
 const detail = (s) => String(s).split(/((?<![A-Za-z0-9])[+\u2212-]?\$?\d+(?:[.,]\d+)*%?(?![A-Za-z0-9]))/).map((x, i) => (i % 2 ? '<span class="num">' + esc(x) + '</span>' : esc(x))).join('');
 
 export function toast({ title, body = '', tone = '', ms, key = '', action = null, lines = null, note = '', link = null } = {}) {
+  title = scrub(title);
+  body = scrub(body);
+  note = scrub(note);
   hosts();
   if (key) host.querySelectorAll('[data-key="' + CSS.escape(key) + '"]').forEach((x) => x.remove());
   const el = document.createElement('div');

@@ -23,6 +23,8 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-ib[data-more]{min-width:20px;padding:0 var(--sp-2)}
 .ch-ib[data-more] svg{width:12px;height:12px}
 .ch-tfdd{display:none;gap:var(--sp-4);padding:0 var(--sp-8);color:var(--tx);font-weight:600}
+.ch-tfdd.solo{display:inline-flex;font-weight:550}
+.ch-tfdd.solo svg{display:none}
 .ch-tfdd svg{width:12px;height:12px;color:var(--mu)}
 .ch-div{width:1px;height:20px;background:var(--ln2);margin:0 var(--sp-6);flex:0 0 auto}
 .ch-sp{flex:1 1 auto;min-width:8px}
@@ -61,23 +63,27 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 
 /* legend: one line, Mona 12px, values coloured by the candle; a surface-coloured halo so candles never cut through it */
 .ch-legend,.ch-plegs{text-shadow:0 0 2px var(--chsf),0 0 2px var(--chsf),0 0 3px var(--chsf),0 0 4px var(--chsf)}
-.ch-legend{position:absolute;z-index:4;left:var(--sp-12);top:var(--sp-8);right:calc(var(--psw,72px) + 8px);pointer-events:none;font-size:12px;line-height:20px;color:var(--mu);font-variant-numeric:normal}
+.ch-legend{position:absolute;z-index:4;left:var(--sp-12);top:var(--sp-8);right:calc(var(--psw,72px) + 8px);pointer-events:none;font-size:13px;line-height:20px;color:var(--t2);font-variant-numeric:normal}
 .ch-l1{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch-l1 i,.ch-lv i{font-style:normal}
-.ch-l1 i{margin-right:var(--sp-8)}
-.ch-lsym{color:var(--tx);font-weight:600}
-.ch-l1>.coin-ic{margin-right:var(--sp-6);vertical-align:-3px}
-.ch-ldot{display:inline-block;width:6px;height:6px;margin:0 var(--sp-12) 0 var(--sp-8)!important;vertical-align:middle;border-radius:50%;background:var(--fa)}
+.ch-l1 i{margin-right:4px}
+.ch-lsym{color:var(--tx);font-size:14px;font-weight:500}
+.ch-ldot{display:inline-block;width:8px;height:8px;margin:0 var(--sp-8) 0 var(--sp-6)!important;vertical-align:middle;border-radius:50%;background:var(--fa)}
 .ch-ldot[data-state=live]{background:var(--ok);box-shadow:0 0 0 3px var(--okt)}
 .ch-ldot[data-state=reconnecting],.ch-ldot[data-state=paused]{background:var(--wa);box-shadow:0 0 0 3px var(--wat);animation:chpulse 1.2s ease-in-out infinite}
 .ch-ldot[data-state=down]{background:var(--no);box-shadow:0 0 0 3px var(--not)}
-.ch-k{color:var(--mu);margin-right:var(--sp-4)}
-.ch-l1.t1 :is(.ch-hl,.ch-chg),.ch-l1.t2 .ch-o{display:none}
+.ch-k{color:var(--t2);margin-right:1px}
+.ch-l1.t0 .ch-venue,.ch-l1.t1 :is(.ch-hl,.ch-chg),.ch-l1.t2 .ch-o{display:none}
 .mu2{color:var(--t2)}
 .ch-lrows{display:flex;flex-direction:column;align-items:flex-start;margin-top:var(--sp-2)}
-.ch-lr{display:inline-flex;align-items:center;gap:var(--sp-6);font-size:12px;height:20px;padding:0 var(--sp-4) 0 0;border-radius:4px;pointer-events:auto}
+.ch-lr{display:inline-flex;align-items:center;gap:var(--sp-6);font-size:13px;height:20px;padding:0 var(--sp-4) 0 0;border-radius:4px;pointer-events:auto}
 .ch-lr.off .ch-ln,.ch-lr.off .ch-lv{opacity:.45}
-.ch-ln{color:var(--mu)}
+.ch-ln{color:var(--t2)}
+.ch-lv i{font-style:normal}
+.ch-fold{display:flex;align-items:center;justify-content:center;position:relative;width:26px;height:18px;margin-top:var(--sp-4);border:1px solid var(--ln);border-radius:4px;background:var(--chsf);color:var(--mu);pointer-events:auto}
+.ch-fold:hover{color:var(--tx);background:var(--p3)}
+.ch-fold[aria-expanded=false] svg{transform:rotate(180deg)}
+.t2[data-layout=phone] .ch-fold::after{content:"";position:absolute;inset:-11px -7px}
 .ch-lc{display:none;gap:var(--sp-2)}
 .ch-lr:hover,.ch-lr:focus-within{background:var(--chsf)}
 .ch-lr:hover .ch-lc,.ch-lr:focus-within .ch-lc{display:inline-flex}
@@ -88,6 +94,23 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 .ch-lrows.inline{flex-direction:row;flex-wrap:wrap;gap:0 var(--sp-8)}
 .ch-plegs{position:absolute;z-index:4;left:var(--sp-12);top:0;pointer-events:none;font-size:12px}
 .ch-pleg{position:absolute;left:0;top:var(--sp-4);white-space:nowrap}
+
+/* bottom bar (foot.js): ranges and Go To, then the clock and %, log, auto. Phones keep the compact layout without it. */
+.ch-foot{display:flex;align-items:center;gap:var(--sp-2);height:38px;flex:0 0 auto;padding:0 var(--sp-8);border-top:1px solid var(--ln2);white-space:nowrap;overflow:hidden;container-type:inline-size}
+.ch-ranges{display:flex;gap:var(--sp-2)}
+.ch-fb{display:inline-flex;align-items:center;justify-content:center;height:28px;min-width:28px;padding:0 6px;border-radius:6px;font-size:13px;font-weight:500;color:var(--t2);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.ch-fb:hover{color:var(--tx);background:var(--p3)}
+.ch-fb:focus-visible{outline-offset:-2px}
+.ch-fb[aria-pressed=true],.ch-fb[aria-expanded=true]{color:var(--skytx);background:var(--skyt)}
+.ch-goto svg{width:18px;height:18px}
+@container (max-width:560px){.ch-clock{display:none}.ch-clock+.ch-div{display:none}}
+@container (max-width:400px){.ch-foot .ch-goto,.ch-ranges+.ch-div{display:none}.ch-fb{min-width:24px;padding:0 3px}}
+.t2[data-layout=phone] .ch-foot,.ch-land .ch-foot{display:none}
+.ch-goform .btn{margin-top:var(--sp-8)}
+.ch-goform .ch-f{grid-template-columns:48px 1fr}
+.ch-goerr{margin:0;font-size:12px;color:var(--no)}
+.ch-goerr[hidden]{display:none}
+html[data-theme=dark] .ch-goform input{color-scheme:dark}
 
 /* states */
 .ch-state{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;color:var(--mu);font-size:12px;pointer-events:none;text-align:center;padding:16px}
@@ -230,14 +253,15 @@ html[data-theme=light] .ch{--chsf:var(--p1)}
 @media (max-width:359px){.ch-pop.touch .ch-mi{font-size:13px;padding:0 8px}.ch-pop.touch .ch-mi kbd{padding-left:8px}}
 
 /* price-scale tags (HTML, collision-free; overlay.js placeTags): 20px, radius 4; the last price is 36px, price over countdown */
-.ch-tag{position:absolute;left:0;top:0;height:20px;display:flex;align-items:center;padding:0 4px 0 8px;border-radius:4px;background:var(--c,var(--mu));color:var(--ont);font:600 11px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;overflow:hidden;pointer-events:none}
+.ch-tag{position:absolute;left:0;top:0;height:20px;display:flex;align-items:center;padding:0 4px 0 8px;border-radius:2px;background:var(--c,var(--mu));color:var(--ont);font:600 12px/1 "Mona Sans",system-ui,sans-serif;font-variant-numeric:normal;white-space:nowrap;overflow:hidden;pointer-events:none}
 .ch-tag[hidden]{display:none}
 .ch-last{height:36px;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;pointer-events:auto}
 .ch-cd{font-size:10.5px;font-weight:500;opacity:.78}
 .ch-last.nocd{height:20px}
 .ch-last.nocd .ch-cd{display:none}
 .ch-mark{--c:var(--mu)}
-/* live point on the last close: 2.6px dot, 7px ring at 16% */
+/* live point on the last close: not shown, the dotted last-price line marks it as on the TradingView chart */
+.ch-lpt{display:none}
 .ch-lpt{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none}
 .ch-lpt[hidden]{display:none}
 .ch-lpt::before{content:"";position:absolute;left:-2.6px;top:-2.6px;width:5.2px;height:5.2px;border-radius:50%;background:var(--c);box-shadow:0 0 0 4.4px color-mix(in srgb,var(--c) 16%,transparent)}

@@ -46,7 +46,8 @@ export const SORT = {
   chg: (m, t) => t.change24hPct,
   vol: (m, t) => t.volume24h,
   fund: (m, t) => t.funding,
-  oi: (m, t) => t.openInterest
+  oi: (m, t) => t.openInterest,
+  cap: (m, t) => t.cap
 };
 
 export function sortMarkets(list, tickers, key, dir) {

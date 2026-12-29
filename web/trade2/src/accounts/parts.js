@@ -129,24 +129,3 @@ export function ruleRows(a) {
   }
   return out;
 }
-
-const RING = '<svg viewBox="0 0 64 64" aria-hidden="true"><circle class="trk" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="75 100"/><circle class="val" cx="32" cy="32" r="27" pathLength="100" stroke-dasharray="0 100"/></svg>';
-
-const GAUGE_LABEL = { daily: 'Daily', max: 'Max', target: 'Target' };
-
-/* Round gauge: rule used (or target progress) as an arc with the percentage inside. attrs go on the wrapper. */
-export function gaugeHtml(r, attrs = '') {
-  return '<div class="ac-g" data-g="' + r.key + '" ' + attrs + '><span class="ac-ring">' + RING + '<b data-pct></b></span><span class="ac-gl">' + (GAUGE_LABEL[r.key] || r.label) + '</span></div>';
-}
-
-export function paintGauge(el, r) {
-  if (!el) return;
-  const f = Math.max(0, Math.min(1, r.frac || 0));
-  el.dataset.tone = r.tone;
-  const arc = el.querySelector('.val');
-  arc.setAttribute('stroke-dasharray', (f * 75).toFixed(1) + ' 100');
-  arc.style.visibility = f > 0.001 ? '' : 'hidden';
-  const pct = el.querySelector('[data-pct]');
-  const text = (r.key === 'target' ? usedPct : lossPct)(r.frac) + '%';
-  if (pct.textContent !== text) pct.textContent = text;
-}

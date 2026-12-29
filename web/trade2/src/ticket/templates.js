@@ -5,7 +5,7 @@
                tpPct|null, slPct|null, type } */
 
 import { esc, on } from '../core/dom.js';
-import { num, usd, TYPE_LABEL } from '../core/format.js';
+import { num, orderUsd as usd, TYPE_LABEL } from '../core/format.js';
 
 export const MAX_TEMPLATES = 8;
 const NAME_MAX = 24;

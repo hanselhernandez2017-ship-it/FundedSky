@@ -29,9 +29,20 @@ export function num(v, d = 2, sign = false) {
   return sign ? '+' + s : s;
 }
 
+/* Hide P&L Values (prefs.hidePnl, set by boot.js): usd() writes MASK for every amount, so balances, equity, P&L and rule room
+   are hidden wherever they are drawn. Figures that belong to an order or the market (order value, fees, book sums) use
+   orderUsd(), which is never masked. scrub() masks amounts inside a ready-made message (toasts, system notices). */
+export const MASK = '\u2022\u2022\u2022\u2022';
+let hidden = false;
+export function setHidden(v) { hidden = !!v; }
+export const isHidden = () => hidden;
+export const scrub = (text) => (hidden ? String(text == null ? '' : text).replace(/[+\-\u2212]?\$\s?\d[\d,]*(\.\d+)?[KMBT]?/g, MASK) : text);
+export const orderUsd = (v, o = {}) => usd(v, { ...o, show: true });
+
 /* Money: "$1,234.50", "−$12.00", "+$3.10" with sign. */
-export function usd(v, { sign = false, d = 2 } = {}) {
+export function usd(v, { sign = false, d = 2, show = false } = {}) {
   if (v == null || !isFinite(v)) return '\u2013';
+  if (hidden && !show) return MASK;
   const s = '$' + fmtFixed(v, d);
   if (isZeroAt(v, d)) return s;
   if (v < 0) return MINUS + s;

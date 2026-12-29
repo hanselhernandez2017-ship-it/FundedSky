@@ -42,7 +42,7 @@ function roundTrips(fills) {
     const flat = Math.abs(next) < EPS; const flipped = !flat && Math.sign(next) !== Math.sign(s.pos) && s.pos !== 0;
     if (flat || flipped) {
       const t = s.trip;
-      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: marketLabel(f.market), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), holdMin: Math.max(0, Math.round((ts - t.openAt) / 60000)), tag: tagOf(f.kind) });
+      out.push({ acct: f.fs, acctId: f.acct_id, day: iso(ts).slice(0, 10), ts: iso(ts), ins: marketLabel(f.market), side: t.dir, qty: qtyOf(t.max), pnl: r2(t.pnl), hold: holdLabel(ts - t.openAt), holdMin: Math.max(0, Math.round((ts - t.openAt) / 60000)), holdMs: Math.max(0, ts - t.openAt), tag: tagOf(f.kind) });
       s.pos = flat ? 0 : next; s.trip = flat ? null : { openAt: ts, dir: next > 0 ? 'Long' : 'Short', max: Math.abs(next), pnl: 0 };
     } else s.pos = next;
   }
