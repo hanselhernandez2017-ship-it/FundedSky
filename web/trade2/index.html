@@ -8,7 +8,7 @@
 <title>SkyX (Preview)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Mona+Sans:wdth,wght@100..125,400..700&family=Geist+Mono:wght@400;500;600&display=swap">
-<script>(function(){var t='dark';try{var q=new URLSearchParams(location.search).get('theme');var m=document.cookie.match(/(?:^|; )fs_theme=([^;]*)/);t=q||(m&&m[1])||localStorage.getItem('fs_theme')||'dark'}catch(e){}if(t!=='light')t='dark';document.documentElement.dataset.theme=t})();</script>
+<script>(function(){var t='dark';try{var q=new URLSearchParams(location.search).get('theme');if((document.cookie.match(/(?:^|; )fs_theme=/g)||[]).length>1)document.cookie='fs_theme=; Path=/; Max-Age=0';var m=document.cookie.match(/(?:^|; )fs_theme=([^;]*)/);t=q||(m&&m[1])||localStorage.getItem('fs_theme')||'dark'}catch(e){}if(t!=='light')t='dark';document.documentElement.dataset.theme=t})();</script>
 <!--T2:CSS-->
 <style>.t2-load{position:fixed;inset:0;display:grid;place-items:center;align-content:center;gap:18px;font:500 14px "Mona Sans",system-ui,sans-serif;color:var(--mu,#9C9693);background:var(--bg)}
 .t2-lk{display:flex;align-items:center;gap:14px;font-size:30px}.t2-lk .skx{width:32px;height:32px;border-radius:24%}

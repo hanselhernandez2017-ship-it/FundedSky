@@ -592,5 +592,8 @@
       const ck = [...k.children].filter((e) => e.offsetParent && /^(st|c|tcb|et|ckv)$/.test(e.className)); const lc = ck[ck.length - 1];
       return (!!last && last.getBoundingClientRect().right > tr + 1) || (!!lc && lc.getBoundingClientRect().right > k.getBoundingClientRect().right + 1); };
     for (const c of ['srchi', 'nobar', 'nores', 'nost']) { if (!over()) break; t.classList.add(c); } }
+  // The theme can change on SkyX or in another tab, and Back can restore this page as it was: read the shared fs_theme cookie again
+  const syncTheme = () => { const c = window.fsCookieGet && fsCookieGet('fs_theme'); if ((c !== 'light' && c !== 'dark') || c === S.theme) return; S.theme = c; document.documentElement.dataset.theme = c; try { localStorage.setItem('fs_theme', c); } catch (e) { /* private mode */ } render(); };
+  addEventListener('pageshow', syncTheme); addEventListener('focus', syncTheme); document.addEventListener('visibilitychange', () => { if (!document.hidden) syncTheme(); });
   addEventListener('resize', () => { cancelAnimationFrame(fitClock._r); fitClock._r = requestAnimationFrame(fitClock); });
   render(true); if (S.tab._sc) { delete S.tab._sc; setTimeout(toBody, 60); } // a ticket was just sent: show its thread

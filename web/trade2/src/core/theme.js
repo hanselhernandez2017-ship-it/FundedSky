@@ -14,12 +14,16 @@ function readCookie(k) {
   return m ? decodeURIComponent(m[1]) : null;
 }
 
-export function initialTheme(query) {
-  if (query === 'light' || query === 'dark') return query;
+/* The saved choice: the cookie every FundedSky subdomain shares, then this origin's localStorage. null = none saved yet. */
+function savedTheme() {
   let t = null;
   try { t = readCookie('fs_theme') || localStorage.getItem('fs_theme'); } catch (e) { /* ignore */ }
-  if (t === 'light' || t === 'dark') return t;
-  return 'dark';
+  return t === 'light' || t === 'dark' ? t : null;
+}
+
+export function initialTheme(query) {
+  if (query === 'light' || query === 'dark') return query;
+  return savedTheme() || 'dark';
 }
 
 /* Applies the theme to <html> and the theme-color meta, and saves it. */
@@ -47,7 +51,30 @@ export function bindTheme(store, query) {
   const t = initialTheme(query);
   applyTheme(t, false);
   store.set({ theme: t });
-  store.watch('theme', (s) => applyTheme(s.theme));
+  /* a ?theme= screenshot override holds until the theme is switched on the page */
+  let forced = query === 'light' || query === 'dark';
+  store.watch('theme', (s) => { forced = false; applyTheme(s.theme); });
+  followSaved(store, () => forced);
+}
+
+/* The theme can change while this page is not looking: on the dashboard (another subdomain, so no storage event), in another
+   tab, or between leaving and returning with Back (the browser restores the old page as it was). Read the saved choice again
+   each time the page is shown or focused; after a back/forward cache restore also repaint everything drawn on a canvas. */
+function followSaved(store, isForced) {
+  const sync = () => {
+    const t = isForced() ? null : savedTheme();
+    if (t) store.set({ theme: t });
+  };
+  window.addEventListener('pageshow', (e) => {
+    sync();
+    if (!e.persisted) return;
+    applyTheme(store.get().theme, false);
+    store.set({ themeRev: (store.get().themeRev || 0) + 1 });
+  });
+  window.addEventListener('focus', sync);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
+  window.addEventListener('storage', (e) => { if (e.key === 'fs_theme') sync(); });
+  if (window.cookieStore && window.cookieStore.addEventListener) window.cookieStore.addEventListener('change', sync);
 }
 
 export function tokens(theme) {
