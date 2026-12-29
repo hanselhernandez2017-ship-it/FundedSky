@@ -306,6 +306,36 @@ test('webhook inbox: journal row past a gap applied via REST and marked done; re
   I._lead(false);
 });
 
+test('inbox: a general TRADING_MODE_SET with no tenant is a platform restriction; one naming an account that is not ours changes nothing', async () => {
+  const kvBefore = await db.one("SELECT v FROM kv WHERE k='pte.trading'");
+  const E = await makeAccount(70, { noEngine: true });
+  const ins = (id, ev) => db.q('INSERT INTO pte_inbox(event_id, type, account_id, seq, body) VALUES($1,$2,$3,$4,$5)', [id, ev.type, ev.accountId || '', ev.sequence, JSON.stringify(ev)]);
+  const inst = 'QA' + TAG + '-PERP'; const tsUs = Date.now() * 1000;
+  try {
+    // as production sent them (Dec 28): sequence 0, empty accountId, no tenantId at all
+    await ins(TAG + '-gen', { eventId: TAG + '-gen', accountId: '', sequence: 0, tsUs, type: 'TRADING_MODE_SET', data: { mode: 'TRADING_CLOSE_ONLY', instrumentId: inst, automatic: true, reason: 'anomaly' } });
+    await ins(TAG + '-other', { eventId: TAG + '-other', accountId: 'fs-NOTOURS-' + TAG, sequence: 0, tsUs, type: 'TRADING_MODE_SET', data: { mode: 'TRADING_HALT', instrumentId: inst + 'X' } });
+    await ins(TAG + '-mine', { eventId: TAG + '-mine', accountId: E.ext, sequence: 0, tsUs, type: 'TRADING_MODE_SET', data: { mode: 'TRADING_FLATTEN', instrumentId: inst + 'Y' } });
+    const before = await row(E.taId);
+    await I.sweepInbox();
+    const rows = Object.fromEntries((await db.all('SELECT event_id, done_at, error FROM pte_inbox WHERE event_id = ANY($1)', [[TAG + '-gen', TAG + '-other', TAG + '-mine']])).map((r) => [r.event_id.slice(TAG.length + 1), r]));
+    assert.ok(rows.gen.done_at && !rows.gen.error, 'general item handled');
+    assert.ok(rows.other.done_at); assert.equal(rows.other.error, 'account is not ours');
+    assert.ok(rows.mine.done_at && !rows.mine.error);
+    const kv = (await db.one("SELECT v FROM kv WHERE k='pte.trading'")).v;
+    assert.equal(kv[inst].mode, 'CLOSE_ONLY'); assert.equal(kv[inst].automatic, true);
+    assert.ok(!(inst + 'X' in kv), 'another platform\'s account never becomes a platform restriction');
+    assert.ok(!(inst + 'Y' in kv), 'an account item is not a platform restriction');
+    const after = await row(E.taId);
+    assert.equal(after.status, before.status); assert.equal(String(after.ext_seq), String(before.ext_seq));
+    const a = await db.one("SELECT meta FROM audit WHERE action='pte.trading_mode' AND meta->>'instrumentId'=$1 ORDER BY id DESC LIMIT 1", [inst + 'Y']);
+    assert.equal(a.meta.scope, 'account'); assert.equal(a.meta.account, E.taId);
+    assert.equal(await db.one("SELECT 1 FROM audit WHERE action='pte.trading_mode' AND meta->>'instrumentId'=$1", [inst + 'X']), null);
+  } finally {
+    if (kvBefore) await db.q("UPDATE kv SET v=$1 WHERE k='pte.trading'", [JSON.stringify(kvBefore.v)]); else await db.q("DELETE FROM kv WHERE k='pte.trading'");
+  }
+});
+
 test('a batch that fails rolls back whole and is retried; the cursor never moves past an unapplied event', async () => {
   const F = await makeAccount(6);
   I._lead(true);

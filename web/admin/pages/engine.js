@@ -140,7 +140,7 @@ function startBoard(root) {
   const local = () => st().local || {};
   const mode = () => (st().mode || {}).mode || null;
   const MODES = { off: 'Off', staff: 'Staff Only', all: 'Everyone' };
-  const partB = (p, good, bad) => (!p ? '—' : p.ok ? b(good, 'live') : b(bad, 'err'));
+  const partB = (p, good, bad) => (!p ? '—' : p.ok && p.data && p.data.offered === false ? `${b('Not Offered')} <span class="hint">The engine does not offer this check.</span>` : p.ok ? b(good, 'live') : b(bad, 'err'));
   // The secret itself is never shown: only whether one is saved
   const secretWord = () => (st().secretSaved == null ? '—' : st().secretSaved ? 'Saved' : 'Not set');
   const num2 = (v) => (v == null || v === '' ? '—' : Number(v).toLocaleString('en-US'));

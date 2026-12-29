@@ -70,6 +70,22 @@ test('reads: platforms board roles get status; support and traders are refused',
   assert.equal((await api('risk', 'GET', '/pte/usage')).status, 200);
 });
 
+test('status: health and ready read the status only; a gateway without /health shows Not Offered, a 503 is a plain failure', async () => {
+  try {
+    let s = (await api('admin', 'GET', '/pte/status')).body.engine;
+    assert.deepEqual(s.health, { ok: true, data: { status: 200, offered: true } }); assert.deepEqual(s.ready, { ok: true, data: { status: 200, offered: true } });
+    // as production answered on Dec 28: /health 404, /ready a plain-text 200 (was "Could Not Load" / BAD_RESPONSE)
+    await fake('/_fake/service', { mode: 'gateway' });
+    s = (await api('admin', 'GET', '/pte/status')).body.engine;
+    assert.deepEqual(s.health, { ok: true, data: { status: 404, offered: false } });
+    assert.deepEqual(s.ready, { ok: true, data: { status: 200, offered: true } });
+    await fake('/_fake/service', { mode: 'down' });
+    s = (await api('admin', 'GET', '/pte/status')).body.engine;
+    assert.equal(s.health.ok, false); assert.equal(s.health.status, 503); assert.match(s.health.error, /processing has stopped/);
+    assert.equal(s.ready.ok, false); assert.match(s.ready.error, /not ready/);
+  } finally { await fake('/_fake/service', {}); }
+});
+
 test('diagnostics: admins only; the list, mapping, reasons and probes; never a key', async () => {
   for (const who of ['risk', 'finance', 'support']) assert.equal((await api(who, 'GET', '/pte/diagnostics')).status, 403, who);
   assert.ok([401, 403].includes((await api('trader', 'GET', '/pte/diagnostics')).status));

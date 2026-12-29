@@ -3,7 +3,12 @@
 //   1. verify X-PTE-Signature on the raw bytes: "t=<unix s>,v1=<hex>[,v1=<hex>]", v1 = HMAC-SHA256(secret, t + "." + body).
 //      Exactly one t (digits, at most 12), |now - t| <= 300 s, any v1 equal in constant time (hooks.same). Two v1 values arrive during
 //      a secret rotation (POST /v1/webhook/rotate-secret with overlap): the new secret we saved matches one of them.
-//   2. after the signature only: parse JSON, body.tenantId == the configured tenant, header X-PTE-Event-Id == body.eventId.
+//   2. after the signature only: parse JSON, header X-PTE-Event-Id == body.eventId, then the tenant (tenantOf below):
+//      - same tenant (trimmed, any case) -> saved.
+//      - no tenant (missing, null or blank): saved. The signature already proves the engine sent it with our secret; production
+//        sent general TRADING_MODE_SET items like this (Dec 28). The ingester decides, and never touches an account that isn't ours.
+//      - another tenant: 200 { ok: true, ignored: 'tenant' }, nothing saved or processed (a 4xx only made the engine retry forever).
+//      The tenant's shape (missing / null / blank / non-string / N chars mismatch), never its value, goes to webhook_log once a minute.
 //   3. save it durably in pte_inbox (event_id unique). A repeat is answered 200 and adds no row. A failed save is 500 (the engine retries).
 //   4. answer 200, then kick the ingester for that account (server/pte/ingest.js, lane 10), after the answer and outside it.
 //      Journal events are applied only by the ingester in sequence; sequence-0 items (general TRADING_MODE_SET, RISK_FLAG,
@@ -45,6 +50,32 @@ function verify(secrets, header, body, nowSec) {
   return 'bad signature';
 }
 
+// The tenant in a signed body -> { use: 'ours' | 'none' | 'other', shape }. The spec field is top-level tenantId; tenant_id and
+// tenant are read only when tenantId is absent. shape describes the field for the log and never holds its value.
+const TENANT_KEYS = ['tenantId', 'tenant_id', 'tenant'];
+function tenantOf(ev, want) {
+  const key = TENANT_KEYS.find((k) => Object.prototype.hasOwnProperty.call(ev, k));
+  const v = key ? ev[key] : undefined;
+  const where = key && key !== 'tenantId' ? key + ' ' : '';
+  if (v === undefined) return { use: 'none', shape: 'missing' };
+  if (v === null) return { use: 'none', shape: where + 'null' };
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v) === want ? { use: 'ours', shape: where + 'number' } : { use: 'other', shape: where + 'number mismatch' };
+  if (typeof v !== 'string') return { use: 'other', shape: where + 'non-string (' + (Array.isArray(v) ? 'array' : typeof v) + ')' };
+  const t = v.trim();
+  if (!t) return { use: 'none', shape: where + 'blank, ' + v.length + ' chars' };
+  if (t === want || t.toLowerCase() === want.toLowerCase()) return { use: 'ours', shape: where + t.length + ' chars' + (t === v ? '' : ', spaces trimmed') + (t === want ? '' : ', case differs') };
+  return { use: 'other', shape: where + 'present, ' + t.length + ' chars, mismatch (ours ' + want.length + ')' };
+}
+
+// webhook_log notes about the tenant, at most one a minute per kind, with a count of the ones held back
+const notes = {};
+function note(kind, ok, detail) {
+  const now = Date.now(); const n = notes[kind] || (notes[kind] = { at: 0, quiet: 0 });
+  if (now - n.at < 60000) { n.quiet++; return Promise.resolve(); }
+  const more = n.quiet; n.at = now; n.quiet = 0;
+  return H.log(PROVIDER, kind, ok, detail + (more ? '; ' + more + ' more in the minute before' : '')).catch(() => {});
+}
+
 // Called after the 200 has gone out. The ingester (lane 10) exports kick({ accountId, eventId, type, sequence }); until it exists
 // this does nothing (the inbox row waits for the ingester's own sweep). Replaceable in tests.
 function kick(ev) {
@@ -63,10 +94,14 @@ async function hook(req, res) {
   const eventId = typeof ev.eventId === 'string' ? ev.eventId : '';
   const hdrId = String(req.headers['x-pte-event-id'] || '');
   if (!eventId || eventId.length > MAX_ID || hdrId !== eventId) { await H.refused(PROVIDER, req, 'event id mismatch'); return res.status(400).json({ ok: false, error: 'event id' }); }
-  if (typeof ev.tenantId !== 'string' || ev.tenantId !== c.tenantId) { await H.refused(PROVIDER, req, 'tenant mismatch'); return res.status(400).json({ ok: false, error: 'tenant' }); }
   const type = typeof ev.type === 'string' ? ev.type.slice(0, 60) : '';
   const accountId = typeof ev.accountId === 'string' ? ev.accountId.slice(0, 100) : '';
   const seq = Number.isSafeInteger(ev.sequence) && ev.sequence >= 0 ? ev.sequence : null;
+  const ten = tenantOf(ev, c.tenantId);
+  const what = 'tenantId ' + ten.shape + '; type ' + (type || '?') + ', seq ' + (seq == null ? '?' : seq) + ', account ' + (accountId ? 'set' : 'empty');
+  if (ten.use === 'other') { await note('tenant ignored', false, what + '; event ' + eventId.slice(0, 80)); return res.status(200).json({ ok: true, ignored: 'tenant' }); }
+  if (ten.use === 'none') await note('tenant missing, saved', true, what);
+  else if (/trimmed|case differs/.test(ten.shape)) await note('tenant normalised, saved', true, what);
   let row;
   try {
     row = await db.one('INSERT INTO pte_inbox(event_id, type, account_id, seq, body) VALUES($1,$2,$3,$4,$5) ON CONFLICT (event_id) DO NOTHING RETURNING id', [eventId, type, accountId, seq, JSON.stringify(ev)]);
@@ -81,4 +116,4 @@ async function hook(req, res) {
   setImmediate(() => { try { Promise.resolve(module.exports.kick({ accountId, eventId, type, sequence: seq })).catch((e) => console.error('pte hook kick', e && e.message)); } catch (e) { console.error('pte hook kick', e && e.message); } });
 }
 
-module.exports = { hook, verify, conf, kick, TOLERANCE };
+module.exports = { hook, verify, conf, kick, tenantOf, TOLERANCE, _notes: notes };
