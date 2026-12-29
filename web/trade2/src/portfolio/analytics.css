@@ -31,6 +31,9 @@
 .an-ph{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .an-ph h3{margin:0;font-size:15px;font-weight:600;letter-spacing:-.01em}
 .an-note{font-size:12px;color:var(--fa)}
+.an-ph .an-q{margin-left:6px;vertical-align:middle}.an-ph .an-q>span{font-weight:400;letter-spacing:0}
+/* a title sits at the panel's left edge, so its tip opens to the right (phones pin every tip to the bottom, below) */
+@media (min-width:861px){.an-ph .an-q>span{left:-8px;right:auto}}
 .an-main{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:12px;align-items:start}
 .an-prog{margin-bottom:16px}.an-prog:last-child{margin-bottom:0}
 .an-prog .l{display:flex;justify-content:space-between;gap:12px;font-size:13px;color:var(--t2)}.an-prog .l b{font-weight:600;font-variant-numeric:tabular-nums}

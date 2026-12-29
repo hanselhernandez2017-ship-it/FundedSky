@@ -32,6 +32,9 @@ const anUntil = (iso) => { const m = Math.max(0, Math.ceil((new Date(iso) - Date
 const anTip = (label, text) => `<span class="an-q"><button type="button" aria-label="About ${esc(label)}">?</button><span role="tooltip">${esc(text)}</span></span>`;
 const anCard = (label, value, sub, cls, tip) => `<div class="an-card"><span class="an-l">${label}${tip ? anTip(label, tip) : ''}</span><b class="${cls || ''}">${value}</b><small>${sub || '&nbsp;'}</small></div>`;
 const anPanel = (title, body, right) => `<section class="an-panel"><div class="an-ph"><h3>${title}</h3>${right || ''}</div>${body}</section>`;
+/* engine accounts only: the figures come from the mirrored trade history, not the engine's own totals */
+const fromHistory = (r) => (r.source === 'history' ? ' \u00b7 From trade history' : '');
+const DAY_TIP = 'Closed P&L after fees and funding, by UTC day (00:00 to 00:00). Open positions are not included.';
 const anNone = (title, text) => `<div class="empty an-empty"><b>${title}</b><span>${text}</span></div>`;
 const prog = (l, v, p, cls, sub) => `<div class="an-prog"><div class="l"><span>${l}</span><b>${v}</b></div><div class="bar"><i class="${cls || ''}" style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></div>${sub ? `<small>${sub}</small>` : ''}</div>`;
 const bd = (t, c) => `<span class="pill ${c === 'pl' ? '' : c}">${t}</span>`;
@@ -106,7 +109,7 @@ function anOverview(d, r, label, key) {
   const need = r.activeDays < 5 ? `Needs 5 trading days, ${r.activeDays} so far` : label;
   const cards = [
     anCard('24H Net P&L', anSg(d.net24h), 'Closed trades, fees, funding', anCls(d.net24h)),
-    anCard('Lifetime P&L', anSg(d.lifetime), 'All time, after fees', anCls(d.lifetime)),
+    anCard('Lifetime P&L', anSg(d.lifetime), 'All time, after fees' + fromHistory(d.ranges.all), anCls(d.lifetime)),
     anCard('Equity', d.equity == null ? 'Not Live' : anUsd(d.equity), `Started at ${anUsd(d.start)}`),
     anCard('Win Rate', anPct(r.winRate), r.trades ? `${r.wins} won \u00b7 ${r.losses} lost${r.even ? ` \u00b7 ${r.even} even` : ''}${gauge}` : 'No closed trades'),
     anCard('Profit Factor', anNum(r.profitFactor), r.profitFactor == null ? (r.trades ? 'No losing trades' : 'No closed trades') : label, '', 'Money won on winning trades divided by money lost on losing trades. Above 1 means you made more than you lost.'),
@@ -136,12 +139,12 @@ function anPerformance(d, r, label) {
     card('Average Win and Loss', two(['Win', anSg(r.avgWin), 'an-up'], ['Loss', anSg(r.avgLoss), 'an-dn']), `${sd(r.long, 'Long')} · ${sd(r.short, 'Short')}`),
     card('Best and Worst Trade', two(['Best', r.best ? anSg(r.best.pnl) : '—', r.best ? anCls(r.best.pnl) : ''], ['Worst', r.worst ? anSg(r.worst.pnl) : '—', r.worst ? anCls(r.worst.pnl) : '']), `Average hold ${anHold(r.avgHoldMs)}${r.best ? ` · best ${esc(trade(r.best))}` : ''}`),
     card('Sortino and Calmar', two(['Sortino', anNum(r.sortino)], ['Calmar', anNum(r.calmar)]), r.activeDays < 5 ? `Needs 5 trading days, ${r.activeDays} so far` : `Expectancy ${anSg(r.expectancy)} per trade`, 'Sortino is like Sharpe but counts only losing days as risk. Calmar is the average daily return times 365, divided by the largest drawdown. Both need 5 trading days and at least one losing day.'),
-    card('Net and Gross P&L', two(['Net', anSg(r.net), anCls(r.net)], ['Gross', anSg(r.gross), anCls(r.gross)]), `Fees ${anUsd(r.fees)} · Funding ${anSg(r.funding)}`)
+    card('Net and Gross P&L', two(['Net', anSg(r.net), anCls(r.net)], ['Gross', anSg(r.gross), anCls(r.gross)]), `Fees ${anUsd(r.fees)} · Funding ${anSg(r.funding)}${fromHistory(r)}`)
   ];
   const day = (x) => (x ? `<b class="${anCls(x.pnl)}">${anSg(x.pnl)}</b><small>${anDay(x.day)}</small>` : '<b>—</b><small>&nbsp;</small>');
   const val = (v, c, s) => `<b class="${c || ''}">${v}</b><small>${s || '&nbsp;'}</small>`;
   const facts = [['Best Day', day(r.bestDay)], ['Worst Day', day(r.worstDay)], ['Average Profit Day', val(anSg(r.avgProfitDay), anCls(r.avgProfitDay))], ['Average Loss Day', val(anSg(r.avgLossDay), anCls(r.avgLossDay))],
-    ['Winning Days', val(anPct(r.dayWinRate, 0))], ['Closed Trades', val(r.trades.toLocaleString('en-US'), '', `${r.fills.toLocaleString('en-US')} fills`)], ['Total Volume', val(money(r.volume))], ['Active Days', val(r.activeDays)]];
+    ['Winning Days', val(anPct(r.dayWinRate, 0))], ['Closed Trades', val((r.closedTrades ?? r.trades).toLocaleString('en-US'), '', `${r.fills.toLocaleString('en-US')} ${r.fills === 1 ? 'fill' : 'fills'}${fromHistory(r)}`)], ['Total Volume', val(money(r.volume))], ['Active Days', val(r.activeDays)]];
   if (r.slippage) facts.push(['Average Slippage', val(anPct(r.slippage.avgBps / 100, 3), '', `Max ${anPct(r.slippage.maxBps / 100, 3)}`)]);
   const every = (n) => Math.max(1, Math.ceil(n / (window.innerWidth <= 860 ? 4 : 10)));
   const daily = anBars(r.days.map((x) => ({ label: anDay(x.day), pnl: x.net, tip: `${anDay(x.day)}: ${anSg(x.net)}` })), every(r.days.length));
@@ -157,7 +160,7 @@ function anPerformance(d, r, label) {
     <div class="an-sub">Last ${r.lastDays.length} Trading ${r.lastDays.length === 1 ? 'Day' : 'Days'}</div><div class="an-chips">${r.lastDays.map((x) => `<span class="${x.pnl > 0 ? 'w' : x.pnl < 0 ? 'l' : ''}" role="img" aria-label="${anDay(x.day)}: ${anSg(x.pnl)}" title="${anDay(x.day)}: ${anSg(x.pnl)}">${x.pnl > 0 ? 'W' : x.pnl < 0 ? 'L' : '0'}</span>`).join('')}</div>`;
   return `<div class="an-cards four">${cards.join('')}</div>
     <div class="an-facts">${facts.map(([k, v]) => `<div><span>${k}</span>${v}</div>`).join('')}</div>
-    ${anPanel('Daily P&L', daily, `<span class="an-note">${label}, after fees and funding</span>`)}
+    ${anPanel('Daily P&L' + anTip('Daily P&L', DAY_TIP), daily, `<span class="an-note">${label}, after fees and funding</span>`)}
     <div class="an-grid">${anPanel('By Market', table)}${anPanel('Fees by Market', fees)}${anPanel('Trade Duration', dur)}${anPanel('P&L by Day of the Week', dow, '<span class="an-note">UTC Days</span>')}</div>
     ${anPanel('Streaks', streak)}`;
 }

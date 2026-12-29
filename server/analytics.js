@@ -3,6 +3,10 @@
 // trade_days (day start equity and funding; both engines write it), trade_funding (our engine, for the last 24 hours) and the
 // live equity and rule lines the dashboard already shows (trader.perpsLive). Days are UTC. Nothing here is estimated or made up:
 // a figure that cannot be computed is null and the page shows a dash.
+// A trading day is a trade_days row with a fill (trades > 0), as the rules and the dashboard count it (bridge.mirror, days_traded).
+// Engine (PTE) accounts: the All Time realized P&L, fees, funding and trade counts are the engine's own (GET /v1/accounts/{id}/stats);
+// when that cannot be read, and for the 7 and 30 day ranges (the engine has lifetime figures only), they are our mirrored history
+// and the range says source 'history' for the page's "From trade history" note.
 'use strict';
 const db = require('./db');
 const core = require('./core');
@@ -81,6 +85,40 @@ function tradeStats(trips) {
   };
 }
 
+// ---------- engine totals ----------
+const opts = { ttlMs: 15000, waitMs: 3000, call: (...a) => require('./pte/client').call(...a), now: () => Date.now() };
+const STATS = new Map();
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+// the engine's AccountStats -> our numbers; null when a figure we show is missing (never half engine, half history).
+// realized is before fees: gross profit less gross loss, whichever sign the loss is sent with
+function parseStats(x) {
+  if (!x || typeof x !== 'object') return null;
+  const [profit, loss, fees, funding, trades, fills] = ['grossProfit', 'grossLoss', 'fees', 'funding', 'closedTrades', 'fills'].map((k) => num(x[k]));
+  return [profit, loss, fees, funding, trades, fills].includes(null) ? null : { realized: profit - Math.abs(loss), fees, funding, closedTrades: trades, fills };
+}
+// kept for ttlMs, a failure too; a caller waits waitMs at most
+async function engineStats(ta) {
+  const ids = require('./pte/ids');
+  if (ta.engine !== 'pte' || !ta.ext_id || !ids.valid(ta.ext_id) || ta.status === 'provisioning' || ta.status === 'failed') return null;
+  const k = String(ta.id); const hit = STATS.get(k);
+  if (hit && opts.now() - hit.at < opts.ttlMs) return hit.v;
+  if (STATS.size > 5000) STATS.clear();
+  const p = Promise.resolve().then(() => opts.call('GET', '/v1/accounts/' + encodeURIComponent(ta.ext_id) + '/stats', { as: { role: 'platform', subject: ids.PLATFORM } }))
+    .then((r) => parseStats(r && r.data)).catch((e) => { console.error(`[pte] stats of T${ta.id} not readable: ${(e && (e.code || e.message)) || e}`); return null; })
+    .then((v) => { STATS.set(k, { v, at: opts.now() }); return v; });
+  let timer; const late = new Promise((res) => { timer = setTimeout(() => res(null), opts.waitMs); });
+  try { return await Promise.race([p, late]); } finally { clearTimeout(timer); }
+}
+// the All Time range with the engine's totals; s null: the history figures stay, marked
+function withStats(range, s) {
+  if (!s) return Object.assign(range, { source: 'history' });
+  return Object.assign(range, {
+    source: 'engine', gross: r2(s.realized), fees: r2(s.fees), funding: r2(s.funding), net: r2(s.realized - s.fees + s.funding),
+    feesOfGross: s.realized > 0 ? r2((s.fees / s.realized) * 100) : null, avgFee: s.closedTrades ? r2(s.fees / s.closedTrades) : null,
+    closedTrades: s.closedTrades, fills: s.fills
+  });
+}
+
 // ---------- days ----------
 // One row per UTC day from the first day with a fill or funding to `end`, quiet days included (a perps day is every day).
 // fills: trade_fills rows; rows: trade_days rows; start: the starting balance; liveEq: today's live equity (null when not live).
@@ -96,7 +134,7 @@ function dayList({ fills, rows, start, today, end, liveEq }) {
     const funding = x ? Number(x.funding) || 0 : 0; const net = t.realized - t.fees + funding;
     const startEq = x && Number(x.start_equity) > 0 ? Number(x.start_equity) : prev;
     const endEq = d === today && liveEq != null ? liveEq : x && x.end_equity != null ? Number(x.end_equity) : startEq + net;
-    out.push({ day: d, gross: t.realized, fees: t.fees, funding, net, volume: t.volume, fills: t.fills, start: startEq, end: endEq, ret: startEq > 0 ? net / startEq : 0 });
+    out.push({ day: d, traded: !!(x && Number(x.trades) > 0), gross: t.realized, fees: t.fees, funding, net, volume: t.volume, fills: t.fills, start: startEq, end: endEq, ret: startEq > 0 ? net / startEq : 0 });
     prev = endEq;
   }
   return out;
@@ -110,28 +148,28 @@ function rangeView({ from, trips, fills, days }) {
   const F = from ? fills.filter((f) => dayStr(f.created_at) >= from) : fills;
   const stats = tradeStats(T); const returns = D.map((d) => d.ret); const dd = drawdowns(returns);
   // Sharpe, Sortino and Calmar need MIN_DAYS days with a trade: the quiet days still count in the returns, not towards that
-  const enough = D.filter((d) => d.fills > 0).length >= MIN_DAYS; const ratio = (fn) => (enough ? r2(fn(returns)) : null);
-  const act = D.filter((d) => d.fills > 0 || d.funding); const up = act.filter((d) => d.net > 0); const down = act.filter((d) => d.net < 0);
+  const enough = D.filter((d) => d.traded).length >= MIN_DAYS; const ratio = (fn) => (enough ? r2(fn(returns)) : null);
+  const act = D.filter((d) => d.fills > 0 || d.funding || d.traded); const up = act.filter((d) => d.net > 0); const down = act.filter((d) => d.net < 0);
   const extreme = (L, f) => (L.length ? L.reduce((a, b) => (f(b.net, a.net) ? b : a)) : null);
   const bw = (d) => (d ? { day: d.day, pnl: r2(d.net) } : null);
   const mk = {}; const m = (k) => (mk[k] = mk[k] || { market: k, trades: 0, pnl: 0, fees: 0, volume: 0 });
   F.forEach((f) => { const x = m(marketLabel(f.market)); x.pnl += (Number(f.realized) || 0) - (Number(f.fee) || 0); x.fees += Number(f.fee) || 0; x.volume += Number(f.px) * Number(f.sz); });
   T.forEach((t) => { m(t.ins).trades++; });
   const dow = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((label) => ({ label, pnl: 0, days: 0 }));
-  act.forEach((d) => { const i = (new Date(d.day + 'T12:00:00Z').getUTCDay() + 6) % 7; dow[i].pnl += d.net; dow[i].days++; });
+  act.forEach((d) => { const i = (new Date(d.day + 'T12:00:00Z').getUTCDay() + 6) % 7; dow[i].pnl += d.net; if (d.traded) dow[i].days++; });
   const gross = sum(D.map((d) => d.gross)); const fees = sum(D.map((d) => d.fees)); const funding = sum(D.map((d) => d.funding));
   // slippage is recorded on our engine's fills only; mirrored engine fills have none
   const slips = F.filter((f) => f.slip_bps != null).map((f) => Number(f.slip_bps));
   return Object.assign(stats, {
     from: D.length ? D[0].day : null, net: r2(gross - fees + funding), gross: r2(gross), fees: r2(fees), funding: r2(funding),
     feesOfGross: gross > 0 ? r2((fees / gross) * 100) : null, avgFee: stats.trades ? r2(fees / stats.trades) : null,
-    volume: r2(sum(D.map((d) => d.volume))), activeDays: D.filter((d) => d.fills > 0).length, fills: F.length, returnDays: returns.length,
+    volume: r2(sum(D.map((d) => d.volume))), activeDays: D.filter((d) => d.traded).length, fills: F.length, returnDays: returns.length,
     sharpe: ratio(sharpe), sortino: ratio(sortino), calmar: ratio(calmar), maxDrawdownPct: D.length ? r2(maxDrawdown(returns) * 100) : null,
     bestDay: bw(extreme(up, (a, b) => a > b)), worstDay: bw(extreme(down, (a, b) => a < b)), avgProfitDay: r2(mean(up.map((d) => d.net))), avgLossDay: r2(mean(down.map((d) => d.net))), dayWinRate: act.length ? r2((up.length / act.length) * 100) : null,
     slippage: slips.length ? { avgBps: r2(mean(slips)), maxBps: r2(Math.max(...slips)), fills: slips.length } : null,
     markets: Object.values(mk).map((x) => ({ market: x.market, trades: x.trades, pnl: r2(x.pnl), fees: r2(x.fees), volume: r2(x.volume) })).sort((a, b) => b.volume - a.volume),
     dow: dow.map((x) => ({ label: x.label, pnl: r2(x.pnl), days: x.days })),
-    lastDays: act.slice(-10).map((d) => ({ day: d.day, pnl: r2(d.net) })),
+    lastDays: D.filter((d) => d.traded).slice(-10).map((d) => ({ day: d.day, pnl: r2(d.net) })),
     days: D.map((d, i) => ({ day: d.day, net: r2(d.net), start: r2(d.start), end: r2(d.end), dd: r2(dd[i] * 100), dll: d.dllLine, max: d.maxLine }))
   });
 }
@@ -211,7 +249,7 @@ async function compute(user, id, now = new Date()) {
   const since = new Date(now.getTime() - DAY);
   const recent = fills.filter((f) => new Date(f.created_at) > since);
   const net24h = sum(recent.map((f) => (Number(f.realized) || 0) - (Number(f.fee) || 0))) + await funding24h(ta, rows, since, today);
-  return { a, acct, ta, v, today, start, fills, days, trips, net24h, eq, open, cat, P, tradingDays: new Set(fills.map((f) => dayStr(f.created_at))).size };
+  return { a, acct, ta, v, today, start, fills, days, trips, net24h, eq, open, cat, P, tradingDays: rows.filter((x) => Number(x.trades) > 0).length };
 }
 const fromOf = (range, today) => (RANGES[range] ? addDays(today, 1 - RANGES[range]) : null);
 
@@ -219,6 +257,7 @@ async function view(user, id) {
   const c = await compute(user, id);
   if (!c.v) return { account: c.acct, skyx: false };
   const ranges = {}; Object.keys(RANGES).forEach((k) => { ranges[k] = rangeView({ from: fromOf(k, c.today), trips: c.trips, fills: c.fills, days: c.days }); });
+  if (c.ta.engine === 'pte') { withStats(ranges.all, await engineStats(c.ta)); ranges[7].source = ranges[30].source = 'history'; }
   const btc = c.days.length ? await btcCloses(Math.min(1000, Math.round((Date.parse(c.today) - Date.parse(c.days[0].day)) / DAY) + 2)) : {};
   // each day of the chart carries BTC's close; btc0 is the close the day before the range starts
   Object.values(ranges).forEach((r) => { if (!r.days.length) return; r.btc0 = btc[addDays(r.days[0].day, -1)] || null; r.days.forEach((d) => { d.btc = btc[d.day] || null; }); });
@@ -243,4 +282,4 @@ async function csv(user, id, what, range) {
   return { name: `${c.acct.id}-${w}-${key === 'all' ? 'all-time' : 'last-' + key + '-days'}-${c.today}.csv`, body };
 }
 
-module.exports = { view, csv, sharpe, sortino, calmar, drawdowns, maxDrawdown, profitFactor, streaks, durations, tradeStats, dayList, rangeView, addLines, toCsv, MIN_DAYS };
+module.exports = { view, csv, sharpe, sortino, calmar, drawdowns, maxDrawdown, profitFactor, streaks, durations, tradeStats, dayList, rangeView, addLines, toCsv, parseStats, engineStats, withStats, MIN_DAYS, _opts: opts, _stats: STATS };

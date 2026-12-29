@@ -57,7 +57,7 @@ assert.deepStrictEqual([v.gross, v.fees, v.funding, v.net, v.trades, v.activeDay
 assert.deepStrictEqual(v.markets, [{ market: 'BTC', trades: 1, pnl: 100, fees: 1, volume: 100 }]);
 assert.strictEqual(v.sharpe, null);
 // the ratios need 5 days with a trade, however many quiet calendar days there are around them
-const dayRow = (i, n) => ({ day: `2026-12-${String(i + 1).padStart(2, '0')}`, gross: 0, fees: 0, funding: 0, net: 0, volume: 0, start: 1000, end: 1000, fills: n, ret: n ? (i % 2 ? -0.01 : 0.02) : 0 });
+const dayRow = (i, n) => ({ day: `2026-12-${String(i + 1).padStart(2, '0')}`, gross: 0, fees: 0, funding: 0, net: 0, volume: 0, start: 1000, end: 1000, fills: n, traded: n > 0, ret: n ? (i % 2 ? -0.01 : 0.02) : 0 });
 const ratios = (n) => A.rangeView({ from: null, trips: [], fills: [], days: Array.from({ length: 20 }, (_, i) => dayRow(i, i < n ? 1 : 0)) });
 assert.deepStrictEqual([ratios(4).sharpe, ratios(4).sortino, ratios(4).calmar], [null, null, null]);
 assert.ok([ratios(5).sharpe, ratios(5).sortino, ratios(5).calmar].every(Number.isFinite));
@@ -65,4 +65,20 @@ assert.strictEqual(A.tradeStats([]).winRate, null);
 
 // CSV cells that a spreadsheet would run as a formula are quoted; negative numbers are left alone
 assert.strictEqual(A.toCsv(['a', 'b', 'c'], [['=1+1', -3.5, 'x,y']]), 'a,b,c\r\n\'=1+1,-3.5,"x,y"\r\n');
+
+// a trading day is a trade_days row with a fill, as the rules count it: not the fill's own date (a postponed roll keeps the old day)
+const late = A.dayList({ fills: [fill('2026-12-04T00:00:05Z', 5, 1, 1004)], rows: [{ day: '2026-12-03', start_equity: 1000, funding: 0, trades: 1 }], start: 1000, today: '2026-12-04', end: '2026-12-04', liveEq: null });
+assert.deepStrictEqual(late.map((d) => [d.day, d.traded]), [['2026-12-03', true], ['2026-12-04', false]]);
+const lv = A.rangeView({ from: null, trips: [], fills: [], days: late });
+assert.deepStrictEqual([lv.activeDays, lv.lastDays.map((d) => d.day), lv.dow.reduce((n, d) => n + d.days, 0)], [1, ['2026-12-03'], 1]);
+
+// engine stats: realized is gross profit less gross loss (either sign); a missing figure means none of them
+const stats = { fills: 7, closedTrades: 3, grossProfit: '120.5', grossLoss: '-20.5', fees: '4', funding: '-1', tradingDays: 2 };
+assert.deepStrictEqual(A.parseStats(stats), { realized: 100, fees: 4, funding: -1, closedTrades: 3, fills: 7 });
+assert.strictEqual(A.parseStats(Object.assign({}, stats, { grossLoss: '20.5' })).realized, 100);
+assert.strictEqual(A.parseStats(Object.assign({}, stats, { fees: undefined })), null);
+assert.strictEqual(A.parseStats(null), null);
+const ws = A.withStats({ net: 1, gross: 2, trades: 2 }, A.parseStats(stats));
+assert.deepStrictEqual([ws.source, ws.gross, ws.fees, ws.funding, ws.net, ws.feesOfGross, ws.avgFee, ws.closedTrades, ws.fills, ws.trades], ['engine', 100, 4, -1, 95, 4, 1.33, 3, 7, 2]);
+assert.deepStrictEqual(A.withStats({ net: 1 }, null), { net: 1, source: 'history' });
 console.log('analytics ok');
