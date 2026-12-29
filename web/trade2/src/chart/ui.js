@@ -4,8 +4,8 @@
      fs.t2.chart[.cellN]  { v, type, ind: [...], own: { market: [...] }, favTfs, magnet, colors, grid, crosshair, show, scale }
      fs.t2.draw.<market>  drawings on that market
      fs.t2.chartLayout    multi-chart layout (multi.js)
-   Owner, Dec 26: no indicators on by default (they come from TradingView later, and the trader turns them on). PREFS_V 2
-   clears the indicator list once for anyone who saved the old defaults (Volume, MA 20, MA 50). */
+   Volume is on by default, as on the TradingView chart; no other indicator is (owner, Dec 26). PREFS_V 2 cleared the old
+   defaults (Volume, MA 20, MA 50) once; PREFS_V 3 adds Volume back to a saved version 2 list. */
 
 import { esc } from '../core/dom.js';
 import { TOKENS } from '../core/theme.js';
@@ -59,16 +59,21 @@ export const CI = {
   close: sv('<path d="M6 6l12 12M18 6L6 18"/>', 14, 2),
   chev: sv('<path d="M6 9l6 6 6-6"/>', 12, 2),
   search: sv('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>', 14),
+  calendar: sv('<rect x="4" y="6" width="16" height="14" rx="2"/><path d="M4 10.5h16M9 4v4M15 4v4M9 15h6M13 13l2 2-2 2"/>'),
+  fold: sv('<path d="M6 15l6-6 6 6"/>', 12, 2),
   grip: '<svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true" fill="currentColor"><circle cx="2" cy="2" r="1.1"/><circle cx="6" cy="2" r="1.1"/><circle cx="2" cy="6" r="1.1"/><circle cx="6" cy="6" r="1.1"/><circle cx="2" cy="10" r="1.1"/><circle cx="6" cy="10" r="1.1"/></svg>'
 };
 
 const PKEY = 'fs.t2.chart';
-const PREFS_V = 2;
+const PREFS_V = 3;
+const VOL = { id: 'vol', type: 'vol' };
 export const DEFAULT_PREFS = {
   v: PREFS_V,
   type: 'candles',
-  ind: [],
+  ind: [VOL],
   own: {},
+  tz: 'local',
+  fold: false,
   favTfs: null,
   magnet: false,
   colors: { up: '', down: '' },
@@ -110,6 +115,11 @@ export function loadPrefs(cell = '') {
   let p = read(PKEY + owner + c, PKEY + c);
   if (!p && cell) p = read(PKEY + owner, PKEY);
   if (!p || typeof p !== 'object') return clone(DEFAULT_PREFS);
+  if (p.v === 2) {
+    const add = (l) => (Array.isArray(l) ? (l.some((x) => x && x.type === 'vol') ? l : [VOL].concat(l)) : [VOL]);
+    p = { ...p, v: PREFS_V, ind: add(p.ind), own: Object.fromEntries(Object.entries(p.own || {}).map(([k, l]) => [k, add(l)])) };
+    savePrefs(p, cell);
+  }
   if (p.v !== PREFS_V) {
     p = { type: p.type, scale: p.scale, v: PREFS_V };
     savePrefs({ ...clone(DEFAULT_PREFS), ...p }, cell);
