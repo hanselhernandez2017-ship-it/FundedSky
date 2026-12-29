@@ -122,3 +122,8 @@
 .pf-screen:has([data-kind=analytics]) .pf-title .btn[data-pf-close]{margin-left:auto}
 /* the Rules card stays hidden on an account with no rules (Practice) */
 .pf-page .pf-gauges[hidden]{display:none}
+.an-togs{flex-wrap:wrap;align-items:center}
+/* the intraday curve inside the panel */
+.an-curve .t2-plot.pf-plot{height:260px}
+.t2[data-layout=phone] .an-curve .t2-plot.pf-plot{height:200px}
+.an-curve .t2-dot{box-shadow:0 0 0 4px var(--p1)}

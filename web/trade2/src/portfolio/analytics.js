@@ -8,12 +8,16 @@ import { on, esc } from '../core/dom.js';
 import { usd, isHidden } from '../core/format.js';
 import { loadHistory } from './history.js';
 import { initCards } from './cards.js';
+import { initCurve } from './curve.js';
 import { tilesHtml } from './tiles.js';
 
 const RANGES = [['7', '7D', 'Last 7 Days'], ['30', '30D', 'Last 30 Days'], ['all', 'All', 'All Time']];
 const TABS = [['overview', 'Overview'], ['performance', 'Performance']];
 /* kept for the visit: the chart's lines, the long market list and each account's last answer */
-const view = { btc: false, lines: true, all: false };
+const view = { btc: false, lines: true, all: false, chart: 'daily' };
+/* the equity chart: 1D and 1W are the intraday curve (curve.js, equity as it moved); Daily is one point a day over the range
+   picked above, with the loss lines, drawdown and vs BTC */
+const CHARTS = [['1D', '1D'], ['1W', '1W'], ['daily', 'Daily']];
 const cache = new Map();
 
 const anNum = (v, d = 2) => (v == null ? '\u2014' : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -99,7 +103,7 @@ function anStatus(d) {
 function anOverview(d, r, label, key) {
   const hasBtc = r.days.length && anSeries(r).hasBtc;
   const gauge = `<span class="an-gauge" aria-hidden="true"><i style="width:${r.winRate || 0}%"></i></span>`;
-  const need = r.returnDays < 5 ? `Needs 5 days, ${r.returnDays} so far` : label;
+  const need = r.activeDays < 5 ? `Needs 5 trading days, ${r.activeDays} so far` : label;
   const cards = [
     anCard('24H Net P&L', anSg(d.net24h), 'Closed trades, fees, funding', anCls(d.net24h)),
     anCard('Lifetime P&L', anSg(d.lifetime), 'All time, after fees', anCls(d.lifetime)),
@@ -109,8 +113,11 @@ function anOverview(d, r, label, key) {
     anCard('Sharpe Ratio', anNum(r.sharpe), need, '', 'From daily returns: each day\'s P&L after fees and funding divided by that day\'s starting equity, quiet days included. Average over standard deviation, times the square root of 365. No risk-free rate.')
   ];
   const tog = (k, onIt, l) => `<button type="button" class="an-tog${onIt ? ' on' : ''}" aria-pressed="${onIt}" data-an="${k}">${l}</button>`;
+  const daily = view.chart === 'daily';
+  const pick = `<div class="t2-seg an-range" role="group" aria-label="Chart">${CHARTS.map(([k, l]) => `<button type="button" aria-pressed="${view.chart === k}" data-an="chart" data-v="${k}">${l}</button>`).join('')}</div>`;
+  const togs = daily ? tog('lines', view.lines, 'Loss Lines') + (hasBtc ? tog('btc', view.btc, 'vs BTC') : '') : '';
   return `<div class="an-cards six">${cards.join('')}</div>
-    <div class="an-main">${anPanel('Equity And Drawdown', anChart(r, key), `<div class="an-togs">${tog('lines', view.lines, 'Loss Lines')}${hasBtc ? tog('btc', view.btc, 'vs BTC') : ''}</div>`)}${anStatus(d)}</div>`;
+    <div class="an-main">${anPanel('Equity And Drawdown', daily ? anChart(r, key) : '<div data-curve></div>', `<div class="an-togs">${togs}${pick}</div>`)}${anStatus(d)}</div>`;
 }
 
 /* ---------- performance ---------- */
@@ -128,7 +135,7 @@ function anPerformance(d, r, label) {
   const cards = [
     card('Average Win and Loss', two(['Win', anSg(r.avgWin), 'an-up'], ['Loss', anSg(r.avgLoss), 'an-dn']), `${sd(r.long, 'Long')} · ${sd(r.short, 'Short')}`),
     card('Best and Worst Trade', two(['Best', r.best ? anSg(r.best.pnl) : '—', r.best ? anCls(r.best.pnl) : ''], ['Worst', r.worst ? anSg(r.worst.pnl) : '—', r.worst ? anCls(r.worst.pnl) : '']), `Average hold ${anHold(r.avgHoldMs)}${r.best ? ` · best ${esc(trade(r.best))}` : ''}`),
-    card('Sortino and Calmar', two(['Sortino', anNum(r.sortino)], ['Calmar', anNum(r.calmar)]), `Expectancy ${anSg(r.expectancy)} per trade`, 'Sortino is like Sharpe but counts only losing days as risk. Calmar is the average daily return times 365, divided by the largest drawdown. Both need 5 days and at least one losing day.'),
+    card('Sortino and Calmar', two(['Sortino', anNum(r.sortino)], ['Calmar', anNum(r.calmar)]), r.activeDays < 5 ? `Needs 5 trading days, ${r.activeDays} so far` : `Expectancy ${anSg(r.expectancy)} per trade`, 'Sortino is like Sharpe but counts only losing days as risk. Calmar is the average daily return times 365, divided by the largest drawdown. Both need 5 trading days and at least one losing day.'),
     card('Net and Gross P&L', two(['Net', anSg(r.net), anCls(r.net)], ['Gross', anSg(r.gross), anCls(r.gross)]), `Fees ${anUsd(r.fees)} · Funding ${anSg(r.funding)}`)
   ];
   const day = (x) => (x ? `<b class="${anCls(x.pnl)}">${anSg(x.pnl)}</b><small>${anDay(x.day)}</small>` : '<b>—</b><small>&nbsp;</small>');
@@ -164,6 +171,10 @@ export function mountAnalytics(el, ctx, { onBasic }) {
   const q = (s) => el.querySelector(s);
   const extra = q('[data-extra]');
   const cards = initCards(extra, ctx, { only: ['calendar', 'rank'] });
+  /* the intraday curve is kept across redraws and moved into the chart panel */
+  const curveEl = document.createElement('div');
+  curveEl.className = 'pf-eq an-curve';
+  const curve = initCurve(curveEl, ctx, { range: '1W' });
   let dead = false;
   let drawn = '';
   let mark = '';
@@ -193,18 +204,18 @@ export function mountAnalytics(el, ctx, { onBasic }) {
 
   /* the PnL calendar and best / worst trades come from the account's own fills, as before */
   async function history(a) {
-    const k = [a.id, a.balance.toFixed(4), isHidden()].join(':');
+    const k = [a.id, a.status, a.balance.toFixed(4), a.positionsCount, a.tradingDays, Math.round(a.equity / 5), isHidden()].join(':');
     if (k === histKey) return;
     histKey = k;
     try {
       const h = await loadHistory(ctx, a);
-      if (!dead && id() === a.id) { cards.set(h, a.id); paint(); }
+      if (!dead && id() === a.id) { cards.set(h, a.id); curve.set(h); paint(); }
     } catch (e) { histKey = ''; }
   }
 
   function live() {
     const a = ctx.account();
-    if (a) q('[data-tiles]').innerHTML = tilesHtml(a);
+    if (a) q('[data-tiles]').innerHTML = tilesHtml(a, { today: false });
   }
 
   function paint() {
@@ -220,7 +231,7 @@ export function mountAnalytics(el, ctx, { onBasic }) {
     live();
     q('[data-tiles]').hidden = tab !== 'overview';
     extra.hidden = tab !== 'performance' || !d || !d.traded;
-    const sig = JSON.stringify([a.id, tab, key, view.btc, view.lines, view.all, isHidden(), !!c.err, d, window.innerWidth <= 860]);
+    const sig = JSON.stringify([a.id, tab, key, view.btc, view.lines, view.all, view.chart, isHidden(), !!c.err, d, window.innerWidth <= 860]);
     if (sig === drawn) return;
     drawn = sig;
     const focus = el.contains(document.activeElement) ? document.activeElement : null;
@@ -236,6 +247,8 @@ export function mountAnalytics(el, ctx, { onBasic }) {
       const label = RANGES.find((x) => x[0] === key)[2];
       body.innerHTML = tab === 'performance' ? anPerformance(d, d.ranges[key], label) : anOverview(d, d.ranges[key], label, key);
     }
+    const slot = body.querySelector('[data-curve]');
+    if (slot) { slot.appendChild(curveEl); curve.setRange(view.chart); }
     if (attr) { const b = el.querySelector(attr); if (b) b.focus({ preventScroll: true }); }
   }
 
@@ -252,7 +265,8 @@ export function mountAnalytics(el, ctx, { onBasic }) {
     on(el, 'click', '[data-an]', (e, b) => {
       const k = b.dataset.an;
       if (k === 'tab') ctx.router.folio({ tab: b.dataset.v });
-      else if (k === 'range') ctx.router.folio({ range: b.dataset.v });
+      else if (k === 'range') { view.chart = 'daily'; ctx.router.folio({ range: b.dataset.v }); }
+      else if (k === 'chart') view.chart = b.dataset.v;
       else if (k === 'btc') view.btc = !view.btc;
       else if (k === 'lines') view.lines = !view.lines;
       else if (k === 'allm') view.all = !view.all;
@@ -277,5 +291,5 @@ export function mountAnalytics(el, ctx, { onBasic }) {
   paint();
   tick();
   load(false);
-  return () => { dead = true; clearInterval(timer); offs.forEach((f) => f()); cards.destroy(); };
+  return () => { dead = true; clearInterval(timer); offs.forEach((f) => f()); cards.destroy(); curve.destroy(); };
 }

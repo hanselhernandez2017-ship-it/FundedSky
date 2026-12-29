@@ -56,6 +56,11 @@ const v = A.rangeView({ from: '2026-12-02', trips, fills, days });
 assert.deepStrictEqual([v.gross, v.fees, v.funding, v.net, v.trades, v.activeDays, v.slippage], [101, 1, -2, 98, 1, 1, null]);
 assert.deepStrictEqual(v.markets, [{ market: 'BTC', trades: 1, pnl: 100, fees: 1, volume: 100 }]);
 assert.strictEqual(v.sharpe, null);
+// the ratios need 5 days with a trade, however many quiet calendar days there are around them
+const dayRow = (i, n) => ({ day: `2026-12-${String(i + 1).padStart(2, '0')}`, gross: 0, fees: 0, funding: 0, net: 0, volume: 0, start: 1000, end: 1000, fills: n, ret: n ? (i % 2 ? -0.01 : 0.02) : 0 });
+const ratios = (n) => A.rangeView({ from: null, trips: [], fills: [], days: Array.from({ length: 20 }, (_, i) => dayRow(i, i < n ? 1 : 0)) });
+assert.deepStrictEqual([ratios(4).sharpe, ratios(4).sortino, ratios(4).calmar], [null, null, null]);
+assert.ok([ratios(5).sharpe, ratios(5).sortino, ratios(5).calmar].every(Number.isFinite));
 assert.strictEqual(A.tradeStats([]).winRate, null);
 
 // CSV cells that a spreadsheet would run as a formula are quoted; negative numbers are left alone

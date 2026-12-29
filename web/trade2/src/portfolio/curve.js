@@ -17,11 +17,13 @@ function slice(all, days, now) {
   return out.length > 1 ? out : all.slice(-2);
 }
 
-export function initCurve(el, ctx) {
+/* opts.range: Analytics picks the range with its own buttons ('1D' or '1W', then setRange), so none are drawn here */
+export function initCurve(el, ctx, opts = {}) {
+  const own = opts.range ? { range: opts.range } : view;
   el.innerHTML = '<div class="t2-eqh"><span class="mu" data-k="label">Equity</span><span class="pill" data-k="pill" hidden>Sample History</span></div>'
     + '<b class="fig t2-eqv" data-k="eq"></b><div class="t2-eqc"><span class="fig" data-k="chg"></span><span class="mu" data-k="per"></span></div>'
     + '<div class="pf-read mu fig" data-k="read"></div><div class="t2-plot pf-plot" data-plot></div><div class="pf-leg" data-leg></div>'
-    + '<div class="t2-ranges" role="group" aria-label="Chart range">' + RANGES.map(([k]) => '<button type="button" data-range="' + k + '" aria-pressed="' + (k === view.range) + '">' + k + '</button>').join('') + '</div>';
+    + (opts.range ? '' : '<div class="t2-ranges" role="group" aria-label="Chart range">' + RANGES.map(([k]) => '<button type="button" data-range="' + k + '" aria-pressed="' + (k === own.range) + '">' + k + '</button>').join('') + '</div>');
   const q = (k) => el.querySelector('[data-k="' + k + '"]');
   const plot = el.querySelector('[data-plot]');
   let hist = null;
@@ -39,13 +41,13 @@ export function initCurve(el, ctx) {
     if (!a) return;
     const k = main();
     const v = at ? at[k] : k === 2 ? a.balance : a.equity;
-    const base = view.range === '1D' && k === 1 ? a.dayStartEquity : whole ? a.startBalance : pts.length ? pts[0][k] : v;
+    const base = own.range === '1D' && k === 1 ? a.dayStartEquity : whole ? a.startBalance : pts.length ? pts[0][k] : v;
     const d = v - base;
     setText(q('label'), k === 2 ? 'Balance' : 'Equity');
     setText(q('eq'), usd(v));
     setText(q('chg'), usd(d, { sign: true }) + '  ' + pct(base ? d / base : 0));
     q('chg').className = 'fig ' + tone(d);
-    setText(q('per'), at ? dateTimeUtc(at[0]) + ' UTC' : PERIOD[view.range]);
+    setText(q('per'), at ? dateTimeUtc(at[0]) + ' UTC' : PERIOD[own.range]);
     setText(q('read'), at && k === 1 ? 'Balance ' + usd(at[2]) + ' \u00b7 Drawdown From Peak ' + usd(geo.peak[pts.indexOf(at)] - at[1]) : '');
   }
 
@@ -53,7 +55,7 @@ export function initCurve(el, ctx) {
     const a = ctx.account();
     if (!a || !hist) return;
     q('pill').hidden = !hist.sample;
-    const days = RANGES.find((r) => r[0] === view.range)[1];
+    const days = RANGES.find((r) => r[0] === own.range)[1];
     pts = slice(hist.pts, days, ctx.now());
     const from = ctx.now() - days * DAY;
     whole = !days || (days > 1 && (from <= (a.createdAt || 0) || (hist.pts.length > 0 && hist.pts[0][0] >= from)));
@@ -153,7 +155,7 @@ export function initCurve(el, ctx) {
   plot.addEventListener('pointermove', move);
   ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => plot.addEventListener(t, release));
   const off = on(el, 'click', '[data-range]', (e, b) => {
-    view.range = b.dataset.range;
+    own.range = b.dataset.range;
     el.querySelectorAll('[data-range]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     draw();
   });
@@ -163,6 +165,7 @@ export function initCurve(el, ctx) {
 
   return {
     set(h) { hist = h; if (!scrubbing) draw(); },
+    setRange(r) { own.range = r; if (!scrubbing) draw(); },
     destroy() { off(); ro.disconnect(); }
   };
 }

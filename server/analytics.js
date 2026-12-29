@@ -109,6 +109,8 @@ function rangeView({ from, trips, fills, days }) {
   const T = from ? trips.filter((t) => t.day >= from) : trips;
   const F = from ? fills.filter((f) => dayStr(f.created_at) >= from) : fills;
   const stats = tradeStats(T); const returns = D.map((d) => d.ret); const dd = drawdowns(returns);
+  // Sharpe, Sortino and Calmar need MIN_DAYS days with a trade: the quiet days still count in the returns, not towards that
+  const enough = D.filter((d) => d.fills > 0).length >= MIN_DAYS; const ratio = (fn) => (enough ? r2(fn(returns)) : null);
   const act = D.filter((d) => d.fills > 0 || d.funding); const up = act.filter((d) => d.net > 0); const down = act.filter((d) => d.net < 0);
   const extreme = (L, f) => (L.length ? L.reduce((a, b) => (f(b.net, a.net) ? b : a)) : null);
   const bw = (d) => (d ? { day: d.day, pnl: r2(d.net) } : null);
@@ -124,7 +126,7 @@ function rangeView({ from, trips, fills, days }) {
     from: D.length ? D[0].day : null, net: r2(gross - fees + funding), gross: r2(gross), fees: r2(fees), funding: r2(funding),
     feesOfGross: gross > 0 ? r2((fees / gross) * 100) : null, avgFee: stats.trades ? r2(fees / stats.trades) : null,
     volume: r2(sum(D.map((d) => d.volume))), activeDays: D.filter((d) => d.fills > 0).length, fills: F.length, returnDays: returns.length,
-    sharpe: r2(sharpe(returns)), sortino: r2(sortino(returns)), calmar: r2(calmar(returns)), maxDrawdownPct: D.length ? r2(maxDrawdown(returns) * 100) : null,
+    sharpe: ratio(sharpe), sortino: ratio(sortino), calmar: ratio(calmar), maxDrawdownPct: D.length ? r2(maxDrawdown(returns) * 100) : null,
     bestDay: bw(extreme(up, (a, b) => a > b)), worstDay: bw(extreme(down, (a, b) => a < b)), avgProfitDay: r2(mean(up.map((d) => d.net))), avgLossDay: r2(mean(down.map((d) => d.net))), dayWinRate: act.length ? r2((up.length / act.length) * 100) : null,
     slippage: slips.length ? { avgBps: r2(mean(slips)), maxBps: r2(Math.max(...slips)), fills: slips.length } : null,
     markets: Object.values(mk).map((x) => ({ market: x.market, trades: x.trades, pnl: r2(x.pnl), fees: r2(x.fees), volume: r2(x.volume) })).sort((a, b) => b.volume - a.volume),
