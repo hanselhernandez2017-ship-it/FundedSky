@@ -26,6 +26,7 @@ import { esc, on } from '../core/dom.js';
 import { usd, price as fmtPrice, size as fmtSize, TYPE_LABEL, pairName } from '../core/format.js';
 import { roomShare, ruleSafeInfo, unitLoss, stopSlip } from '../core/risk.js';
 import { ICON } from '../core/icons.js';
+import { warnHedge } from '../copy/ticket.js';
 
 const REPEAT_MS = 500;
 const LOW_ROOM = 0.25;
@@ -191,6 +192,8 @@ function defaultRows(ctx, req, ref) {
    Sets req.clientId when it is missing: '<source>-…', or for a One-Click skip 'oneclick-…' (ticket) / '<source>-oc-…'. */
 export async function confirmOrder(ctx, req, opts = {}) {
   const source = opts.source || 'ticket';
+  /* a follower's opening order from the chart or a hotkey (Reverse too): the ticket's hedging warning, as a toast */
+  if (source === 'chart' || source === 'hotkey' || source === 'reverse') warnHedge(ctx, req, opts.position || null);
   const warn = opts.warn !== undefined ? opts.warn || '' : opts.forceConfirm ? '' : await stopWarn(ctx, req);
   const oc = opts.forceConfirm ? { skip: false, reason: '' } : oneClickAllowed(ctx, req, { ...opts, warn });
   if (!req.clientId) req.clientId = makeClientId(oc.skip ? (source === 'ticket' ? 'oneclick' : source + '-oc') : source);

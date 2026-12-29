@@ -22,7 +22,11 @@ const DAYS = 30;
 const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.' };
 const NO_GROUP = 'That Copy Trading group was not found.';
 
-// A result's label (wording review section 8). reason is a code or the sentence the fan-out stored; unknown ones fall back to Skipped.
+// A result's label (wording review section 8): from the stored code (copy_results.code), else from the sentence the fan-out stored,
+// else Skipped. The generic code 'skipped' has no entry, so it ends up there too.
+const CODES = { margin: 'Not Enough Margin', too_small: 'Too Small', position_limit: 'Position Limit', open_interest: 'Open Interest Limit',
+  risk_settings: 'Your Risk Settings', rule: 'Rule Limit', market_not_offered: 'Market Not Offered', close_only: 'Close Only', market_paused: 'Market Paused',
+  payout: 'Payout Requested', inactive: 'Account Can\'t Trade', close_part: 'Close Only Copied', late: 'Not Copied In Time', paused: 'Copying Paused', liquidity: 'Not Enough Liquidity' };
 // The order matters: the first match wins.
 const SKIPS = [
   [/closing[ _]part|flip[ _]close/, 'Close Only Copied'], [/too[ _]small|minimum size|below (the )?minimum/, 'Too Small'], [/margin/, 'Not Enough Margin'],
@@ -31,13 +35,14 @@ const SKIPS = [
   [/not[ _]offered|isn.t offered|not available on/, 'Market Not Offered'], [/halt|stale|isn.t trading|market[ _]paused/, 'Market Paused'],
   [/not[ _]active|inactive|can.?t trade|cannot trade|breach|has passed|is closed|account[ _](closed|paused|passed)/, 'Account Can\'t Trade'],
   [/rule|leverage/, 'Rule Limit']];
-function labelOf(status, reason, filled) {
+function labelOf(status, reason, filled, code) {
   if (status === 'noop') return 'Nothing To Copy';
   if (status === 'failed') return 'Failed';
   if (status === 'resting') return 'Waiting';
   const r = String(reason || '').toLowerCase();
-  if (status === 'partial') return SKIPS[0][0].test(r) ? SKIPS[0][1] : 'Partly Filled';
+  if (status === 'partial') return code === 'close_part' || SKIPS[0][0].test(r) ? CODES.close_part : 'Partly Filled';
   if (status === 'done') return +filled > 0 ? 'Filled' : 'Copied';
+  if (Object.prototype.hasOwnProperty.call(CODES, code)) return CODES[code];
   const hit = SKIPS.find(([re]) => re.test(r)); return hit ? hit[1] : 'Skipped';
 }
 
@@ -122,12 +127,12 @@ function routes(R, { h, db }) {
     // the others in the group while this account was: live now, or (after it left) those still in when it left
     const M = await db().all(`${MEMBERS} WHERE m.group_id=$1 AND (m.left_at IS NULL OR ($2::timestamptz IS NOT NULL AND m.left_at >= $2::timestamptz AND m.joined_at <= $2::timestamptz)) ORDER BY m.role = 'leader' DESC, m.joined_at, m.id`, [g.id, m.left_at]);
     // a leader sees what every follower did with its actions; a follower only its own results
-    const rec = await db().all(`SELECT r.status, r.reason, r.size, r.filled, r.latency_ms, r.created_at, r.follower_acct, x.id AS action_id, x.kind, x.market, x.payload, a.kind AS acct_kind, a.fs_account
+    const rec = await db().all(`SELECT r.status, r.code, r.reason, r.size, r.filled, r.latency_ms, r.created_at, r.follower_acct, x.id AS action_id, x.kind, x.market, x.payload, a.kind AS acct_kind, a.fs_account
       FROM copy_results r JOIN copy_actions x ON x.id = r.action_id JOIN trade_accounts a ON a.id = r.follower_acct
       WHERE ${m.role === 'leader' ? 'x.leader_acct = $1' : 'r.follower_acct = $1'} AND r.group_id = $2 ORDER BY r.id DESC LIMIT 10`, [a.id, g.id]);
     return Object.assign(out, { member: memberView(m), group: groupView(g), members: M.map(memberView),
       recent: rec.map((r) => ({ action: +r.action_id, kind: r.kind, market: r.market, side: (r.payload || {}).side || null, at: iso(r.created_at), acct: +r.follower_acct,
-        name: CG().nameOf({ id: r.follower_acct, kind: r.acct_kind, fs_account: r.fs_account }), status: r.status, label: labelOf(r.status, r.reason, r.filled), reason: r.reason || null, latencyMs: r.latency_ms })) });
+        name: CG().nameOf({ id: r.follower_acct, kind: r.acct_kind, fs_account: r.fs_account }), status: r.status, label: labelOf(r.status, r.reason, r.filled, r.code), reason: r.reason || null, latencyMs: r.latency_ms })) });
   }));
 
   R.get('/copy/:id', h(async (req) => {
@@ -140,7 +145,7 @@ function routes(R, { h, db }) {
     const A = await db().all(`SELECT l.id, l.action, l.meta, l.created_at, u.first, u.last, u.role FROM audit l LEFT JOIN users u ON u.id=l.actor_id
       WHERE l.target=$1 AND (l.action LIKE 'trade.copy.%' OR l.action LIKE 'trade.staff.copy\\_%') ORDER BY l.id DESC LIMIT 200`, ['CG' + g.id]);
     return { group: groupView(g), owner: { id: owner.id, tid: owner.tid, email: owner.email, name: fullName(owner) }, members: M.map(memberView), stats: statsOf(S), days: DAYS,
-      actions: acts.actions.map((a) => Object.assign({}, a, { results: a.results.map((r) => Object.assign({}, r, { label: labelOf(r.status, r.reason, r.filled) })) })), next: acts.next, can: can(req.user),
+      actions: acts.actions.map((a) => Object.assign({}, a, { results: a.results.map((r) => Object.assign({}, r, { label: labelOf(r.status, r.reason, r.filled, r.code) })) })), next: acts.next, can: can(req.user),
       consents: await consents(g.id),
       audit: A.map((l) => ({ id: l.id, at: iso(l.created_at), action: l.action, by: fullName(l), role: l.role || '', meta: l.meta || {} })) };
   }));

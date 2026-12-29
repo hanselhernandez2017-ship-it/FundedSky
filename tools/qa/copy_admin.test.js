@@ -97,6 +97,9 @@ test('labels: section 8 names from a code or a sentence, Skipped when unknown', 
     ['position_cap', 'Position Limit'], ['Blocked by your risk settings on this account.', 'Your Risk Settings'], ['not_offered', 'Market Not Offered'], ['close_only', 'Close Only'], ['halted', 'Market Paused'],
     ['payout', 'Payout Requested'], ['not_active', "Account Can't Trade"], ['rule_limit', 'Rule Limit'], ['something new', 'Skipped'], [null, 'Skipped']]) assert.equal(L('skipped', r), want, String(r));
   assert.equal(L('done', null, '0.5'), 'Filled'); assert.equal(L('done', null, null), 'Copied'); assert.equal(L('partial', null, 1), 'Partly Filled'); assert.equal(L('partial', 'Only the closing part was copied', 1), 'Close Only Copied');
+  for (const [code, want] of [['late', 'Not Copied In Time'], ['paused', 'Copying Paused'], ['liquidity', 'Not Enough Liquidity'], ['margin', 'Not Enough Margin'], ['inactive', "Account Can't Trade"], ['skipped', 'Skipped'], ['toString', 'Skipped']]) assert.equal(L('skipped', null, null, code), want, code);
+  assert.equal(L('skipped', 'Not enough margin for 1 BTC.', null, 'new_code'), 'Not Enough Margin', 'an unknown code falls back to the sentence');
+  assert.equal(L('partial', 'x', 1, 'close_part'), 'Close Only Copied');
   assert.equal(L('noop'), 'Nothing To Copy'); assert.equal(L('failed', 'x'), 'Failed'); assert.equal(L('resting'), 'Waiting');
 });
 

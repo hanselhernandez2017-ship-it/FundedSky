@@ -173,3 +173,5 @@ html.t2-phone .t2-tlink{min-height:44px;margin-top:0}
 /* desktop ticket with both warnings: the note keeps its title and Stop Following, so Buy / Sell stays in view */
 @media (min-width:768px){.t2-ticket .tk:has(.cp-warn+.cp-warn) .cp-note p{display:none}}
 .cp-why-pill{display:inline-block;margin-right:var(--sp-6);font-weight:600;color:var(--tx)}
+/* desktop: toasts sit under a dialog's scrim; the hedging warning must be readable beside the confirm it is about */
+html.t2-locked:not(.t2-phone) .t2-toasts:has(>[data-key="copy-hedge"]){z-index:60}

@@ -26,6 +26,11 @@
 .ac-sz{flex:0 0 auto;white-space:nowrap;font-weight:600}
 .ac-tl{flex:0 2 auto}
 .ac-bl .ac-sz{color:var(--t2)}
+/* phone header: one ellipsis. The words before the size are cut only if they can't fit on their own; the words after it take
+   what is left (from zero, so both are never cut at once) */
+.ac-bar2 .ac-full,.ac-btn.ph .ac-bl{align-self:stretch}
+.ac-btn.ph .ac-full,.ac-bar2 .ac-name,.ac-btn.ph .ac-name{flex:1}
+.ac-bar2 .ac-sz+.ac-tl,.ac-btn.ph .ac-sz+.ac-tl{flex:1 1 0}
 .ac-id{font-size:11.5px}
 .ac-btn.ph{width:100%;height:auto;min-height:52px;max-width:none;padding:8px 12px;border-radius:12px}
 .ac-btn.ph .ac-who{flex:1;gap:var(--sp-2)}

@@ -6,7 +6,7 @@ const ALIAS = {
   insufficient_margin: 'margin', not_enough_margin: 'margin', min_size: 'too_small', min_notional: 'too_small', max_position: 'position_limit', position_cap: 'position_limit', size_cap: 'position_limit',
   oi_cap: 'open_interest', open_interest_limit: 'open_interest', personal: 'risk_settings', personal_lock: 'risk_settings', rule_limit: 'rule', not_offered: 'market_not_offered', unknown_market: 'market_not_offered',
   halted: 'market_paused', market_halted: 'market_paused', no_price: 'market_paused', pay_lock: 'payout', payout_requested: 'payout', account_inactive: 'inactive', not_active: 'inactive',
-  account_locked: 'inactive', account_paused: 'inactive', close_only_copied: 'close_part', closing_part_only: 'close_part', nothing: 'noop', nothing_to_copy: 'noop', error: 'failed', system: 'failed', timeout: 'failed'
+  account_locked: 'inactive', account_paused: 'inactive', close_only_copied: 'close_part', skipped: 'fallback', closing_part_only: 'close_part', nothing: 'noop', nothing_to_copy: 'noop', error: 'failed', system: 'failed', timeout: 'failed'
 };
 
 /* key -> [label, sentence(x)]; x: { amount '0.25 BTC' | '', pair 'BTC-USD', base 'BTC', status 'breached' | ... } */
@@ -24,6 +24,9 @@ const REASONS = {
   inactive: ['Account Can\u2019t Trade', (x) => 'This account can\u2019t trade' + (x.status && x.status !== 'active' ? ' (' + x.status + ')' : '') + '.'],
   close_part: ['Close Only Copied', () => 'Only the closing part was copied, so this account didn\u2019t open the new side.'],
   noop: ['Nothing To Copy', () => 'No position to close on this account.'],
+  late: ['Not Copied In Time', () => 'We couldn\u2019t confirm the leader\u2019s order in time, so it wasn\u2019t copied to this account.'],
+  paused: ['Copying Paused', () => 'Copying was paused, so this order wasn\u2019t copied.'],
+  liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size right now.'],
   failed: ['Failed', () => 'Couldn\u2019t place the copy on this account. It won\u2019t be retried. Check this account.'],
   fallback: ['Skipped', () => 'This account couldn\u2019t take this order.']
 };

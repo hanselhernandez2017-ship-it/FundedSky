@@ -36,6 +36,29 @@ function positionsOf(ctx, id, repaint) {
 
 const warning = (text) => '<div class="cp-warn">' + ICON.warn + '<span>' + text + '</span></div>';
 
+/* opening order on a follower, against the leader's position in that market, and more than closing what this account holds the
+   other way. lp: the leader's position (size > 0 is long), own: this account's position in the market or null */
+function opposesLeader(order, lp, own) {
+  if (!lp || !lp.size || order.reduceOnly || (lp.size > 0) !== (order.side === 'sell')) return false;
+  return !(own && (own.side === 'long') === (lp.size > 0) && !(order.size > own.size));
+}
+/* plain text: the ticket escapes it, the toast escapes its own */
+const hedgeText = (no, market) => 'This is opposite to ' + no + '\u2019s ' + pairName(market) + ' position. Opposite positions on your accounts in the same market can count as hedging, which the Terms don\u2019t allow.';
+
+/* The ticket's hedging warning as a toast, for orders sent from the chart and the hotkeys (ticket/confirm.js). It never holds
+   the order up. */
+export async function warnHedge(ctx, req, own) {
+  const a = ctx.account(req.accountId);
+  const c = a && a.copy;
+  if (!c || c.role !== 'follower' || !c.on || c.status !== 'active' || req.reduceOnly) return;
+  const order = { market: req.market, side: req.side, size: req.size, reduceOnly: false };
+  const id = 'T' + c.leaderId;
+  const list = await attempt(() => ctx.engine.copyPositions(id));
+  if (!Array.isArray(list) || !opposesLeader(order, list.find((p) => p.market === order.market), own)) return;
+  const L = ctx.account(id);
+  ctx.toast({ title: 'Opposite To Your Leader', body: hedgeText(L ? acctNo(L) : 'the leader', order.market), tone: 'wa', ms: 8000, key: 'copy-hedge' });
+}
+
 /* order: { market, side 'buy' | 'sell', size, reduceOnly, own: this account's position in the market or null } */
 export function paintCopyTicket(root, ctx, order) {
   const a = ctx.account();
@@ -53,13 +76,8 @@ export function paintCopyTicket(root, ctx, order) {
     strip = '<div class="cp-note">' + ICON.copy + '<div><b>Follows ' + esc(no) + '</b><p>Orders from ' + esc(L ? nameText(L) + ' (' + no + ')' : 'the leader') + ' are copied here at ' + fmtScale(c.scale) + ', by account size. This account keeps its own rules. You can still trade here; your own orders stay on this account and aren\u2019t copied back.</p>'
       + '<button type="button" data-cpact="unfollow">Stop Following</button></div></div>';
     warn = warning('Follows ' + esc(no) + '. This order stays on this account and can differ from the leader.');
-    /* opposite to the leader's position, and more than closing what this account holds the other way */
     const lp = positionsOf(ctx, id, () => paintCopyTicket(root, ctx, order)).find((p) => p.market === order.market);
-    if (lp && lp.size && !order.reduceOnly && (lp.size > 0) === (order.side === 'sell')) {
-      const own = order.own;
-      const closing = own && (own.side === 'long') === (lp.size > 0) && !(order.size > own.size);
-      if (!closing) warn += warning('This is opposite to ' + esc(no) + '\u2019s ' + esc(pairName(order.market)) + ' position. Opposite positions on your accounts in the same market can count as hedging, which the Terms don\u2019t allow.');
-    }
+    if (opposesLeader(order, lp, order.own)) warn += warning(esc(hedgeText(no, order.market)));
   }
   put(root.querySelector('[data-cp="strip"]'), strip);
   put(root.querySelector('[data-cp="warn"]'), warn);
