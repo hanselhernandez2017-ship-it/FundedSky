@@ -1038,6 +1038,8 @@ db.job(() => migrate()).then(() => db.job(async () => {
   setTimeout(() => auth.hashOld().then((n) => n && console.log('Tokens hashed: ' + n)).catch((e) => console.error('token hashing', e.message)), 120000).unref();
 })).then(() => {
   const server = app.listen(PORT, () => console.log('FundedSky listening on ' + PORT + (pay.enabled() ? ' (Stripe on)' : pay.testAllowed() ? ' (test payments)' : ' (no payment processor: checkout is off)')));
+  // the engine's market list and logos, read at once and kept fresh (server/trade/offered.js; idle while no engine is connected)
+  if (require('./trade/feed').enabled()) require('./trade/offered').start();
   // Graceful shutdown (Railway sends SIGTERM before it stops a deploy): stop taking connections, let requests in progress finish
   // (20 seconds at most), stop the timers and the automations run, then close the database pools. A second signal exits at once.
   // An uncaught exception uses the same path with a shorter wait and exit code 1.
@@ -1048,7 +1050,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // the trade bridge's outbox and nightly timers stop before the pools close (a promise it returns, such as a run in progress, is waited for)
     const br = Promise.resolve().then(() => require('./trade/bridge').stop()).catch((e) => console.error('[bridge] stop', e.message)); require('./migrate').stopQty();
     const pte = Promise.all(['./pte/ingest', './pte/payouts', './pte/adjust'].map((m) => Promise.resolve().then(() => require(m).stop()).catch((e) => console.error('[pte] stop ' + m, e.message))));
-    require('./trade/api').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
+    require('./trade/api').stop(); require('./trade/offered').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
     await Promise.race([Promise.all([closed, auto, mk, wa, br, pte]), left()]);
     server.closeAllConnections();
