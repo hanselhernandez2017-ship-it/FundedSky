@@ -2,7 +2,8 @@
    Desktop: one table per tab (variant ''). Phone: cards (variant 'phone' under the chart, 'portfolio' on the Portfolio
    screen, which always shows all markets). Rows are keyed by position market / order id and updated part by part, so ticks
    never replace a button, an open editor or a swiped card. Order of the rows is held while the pointer is on them.
-   Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe). */
+   Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe). The News, Economic Calendar and
+   Trading Hours tabs after them are feeds/. */
 
 import { hasCopyColumn, toggleCopyRow, openAction } from '../copy/history.js';
 import { esc, on, setText } from '../core/dom.js';
@@ -18,6 +19,7 @@ import { confirmOrder } from '../ticket/confirm.js';
 import { flattenAll } from '../shell/flatten.js';
 import { openExport } from '../portfolio/export.js';
 import { levelCancelled } from '../core/level-text.js';
+import { FEED_TABS, FEED_PHONE_TABS, isFeed, createFeed, tabStrip } from '../feeds/index.js';
 
 const TABS = [['positions', 'Positions'], ['orders', 'Open Orders'], ['history', 'Order History'], ['fills', 'Trade History'], ['funding', 'Funding History']];
 const PHONE_TABS = [['positions', 'Positions'], ['orders', 'Orders'], ['history', 'History']];
@@ -45,7 +47,8 @@ const timeOf = (r) => r.time || r.updatedAt || r.createdAt || r.openedAt || 0;
 function mountTables(el, ctx, opts) {
   const phone = opts.variant === 'phone' || opts.variant === 'portfolio';
   const portfolio = opts.variant === 'portfolio';
-  const tabs = phone ? PHONE_TABS : TABS;
+  /* News, Economic Calendar and Trading Hours (feeds/) sit after the account's tabs; not on the Portfolio screen */
+  const tabs = portfolio ? PHONE_TABS : phone ? PHONE_TABS.concat(FEED_PHONE_TABS) : TABS.concat(FEED_TABS);
   el.classList.add('tb', phone ? 'tb-phone' : 'tb-desk');
   el.dataset.tour = 'positions';
   const status = {};
@@ -76,6 +79,8 @@ function mountTables(el, ctx, opts) {
   const range = el.querySelector('[data-ranges]');
   const foot = el.querySelector('.tb-total-row');
   const swipe = phone ? createSwipe(body) : null;
+  const feed = createFeed(body, ctx);
+  const strip = tabStrip(el.querySelector('.tb-tabs'));
 
   const accountId = () => ctx.store.get().accountId;
   const onlyThis = () => !portfolio && !!(ctx.store.get().prefs || {}).tbThisMarket;
@@ -85,7 +90,10 @@ function mountTables(el, ctx, opts) {
     const a = ctx.account();
     return { canClose: !!(a && a.canClose), canCancel: !!a && a.status !== 'breached' && a.status !== 'passed', env: env() };
   };
-  const current = () => (phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab);
+  const current = () => {
+    if (isFeed(view.tab)) return portfolio ? 'positions' : view.tab;
+    return phone ? (view.tab === 'positions' || view.tab === 'orders' ? view.tab : view.sub) : view.tab;
+  };
 
   /* rows of the tab on screen: market filter, date range, then sort (newest first by default) */
   /* the desktop panel is narrow below about 1100px (screens under about 1420px wide): see columns() in rows.js */
@@ -138,6 +146,9 @@ function mountTables(el, ctx, opts) {
       el.querySelector('[data-act="export"]').hidden = !past || !signedIn;
       el.querySelector('[data-only]').checked = onlyThis();
     }
+    const other = isFeed(tab);
+    if (phone) { if (other) el.querySelector('.tb-bulk').hidden = true; }
+    else el.querySelector('.tb-check').hidden = other;
   }
 
   /* the account line under the positions: shown while the rows leave room for it */
@@ -147,7 +158,7 @@ function mountTables(el, ctx, opts) {
     const list = data.positions || [];
     const table = body.querySelector('table[data-t=positions]');
     const room = el.clientHeight - el.querySelector('.tb-bar').offsetHeight;
-    const show = !!a && !!table && list.length > 0 && table.offsetHeight + 32 <= room;
+    const show = !!a && !!table && !isFeed(current()) && list.length > 0 && table.offsetHeight + 32 <= room;
     foot.hidden = !show;
     if (!show) return;
     const pnl = foot.querySelector('[data-t-pnl]');
@@ -184,6 +195,20 @@ function mountTables(el, ctx, opts) {
   function paint(force) {
     const tab = current();
     chrome(tab);
+    strip.reveal();
+    if (isFeed(tab)) {
+      if (!phone) el.classList.toggle('tb-slim', narrow());
+      if (shape !== 'feed:' + tab) {
+        shape = 'feed:' + tab;
+        cache.clear();
+        inline = null;
+        feed.show(tab);
+        totals();
+        fades();
+      }
+      return;
+    }
+    feed.hide();
     if (!ctx.store.get().session.signedIn) return message('out', emptyHtml('positions', 'Sign In To See Your Positions', 'Orders, fills and funding show here once you are in.', '<button class="btn sm pri" data-signin>Sign In To Trade</button>'));
     if (!accountId()) return message('noacc', emptyHtml('positions', 'No Account', 'Get an account to start trading.'));
     if (failed[tab]) return message('err:' + tab, '<div class="empty tb-empty" role="alert"><span class="tb-ei no" aria-hidden="true">' + ICON.warn + '</span><b>Couldn\'t Load ' + NOUN[tab] + '</b><button class="btn sm" data-act="retry">Retry</button></div>');
@@ -576,9 +601,10 @@ function mountTables(el, ctx, opts) {
   const offs = [
     on(el, 'click', '[data-tab]', (e, b) => {
       view.tab = b.dataset.tab;
-      if (phone && view.tab !== 'positions' && view.tab !== 'orders') view.tab = view.sub;
+      if (phone && view.tab !== 'positions' && view.tab !== 'orders' && !isFeed(view.tab)) view.tab = view.sub;
       closeEditor();
       body.scrollLeft = 0;
+      body.scrollTop = 0;
       paint();
     }),
     on(el, 'click', '[data-sub]', (e, b) => { view.sub = view.tab = b.dataset.sub; paint(); }),
@@ -647,6 +673,8 @@ function mountTables(el, ctx, opts) {
     unsub();
     unsubEv();
     closeEditor();
+    feed.hide();
+    strip.stop();
     if (swipe) swipe.destroy();
     if (ro) ro.disconnect();
     offs.forEach((f) => f());

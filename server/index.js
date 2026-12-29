@@ -628,6 +628,8 @@ T.post('/affiliate/apply', needFlag('affiliates', 'The affiliate program is not 
 require('./mk_track').mount(app, { h, limit });
 // SkyX (trade.<base>): markets, prices, the live stream and the Practice account's orders (server/trade/api.js)
 require('./trade/api').mount(app, { h, limit });
+// SkyX News and Economic Calendar tabs (server/trade/feedsapi.js)
+require('./trade/feedsapi').mount(app, { h, limit });
 // Web analytics (server/wa_track.js): the cookieless beacon /api/wa/e, the 404 hook and /api/admin/wa. Here for the same reason.
 require('./wa_track').mount(app, { h });
 // Intercom Messenger Security: a short-lived JWT naming the signed-in user (server/intercom.js). Behind needUser; never cached.
@@ -1024,6 +1026,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
   // Audit log indexes are built in the background once the server is up (migrate.js auditIndexes)
   setTimeout(() => require('./migrate').auditIndexes().catch((e) => console.error('[audit indexes]', e && e.message)), 15000);
   require('./trade/api').start().catch((e) => console.error('[trade] start', e.message));
+  try { require('./trade/feedsapi').start(); } catch (e) { console.error('[feeds] start', e.message); }
   // SkyX bridge (server/trade/bridge.js): accounts mirror, trade events outbox, payout quotes, nightly reconcile
   try { require('./trade/bridge').start(); } catch (e) { console.error('[bridge] start', e.message); }
   // Paper Trading Engine (server/pte): the journal ingester (webhook kicks + inbox sweep + stream, one runner by lease), the payout
@@ -1050,7 +1053,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
     // the trade bridge's outbox and nightly timers stop before the pools close (a promise it returns, such as a run in progress, is waited for)
     const br = Promise.resolve().then(() => require('./trade/bridge').stop()).catch((e) => console.error('[bridge] stop', e.message)); require('./migrate').stopQty();
     const pte = Promise.all(['./pte/ingest', './pte/payouts', './pte/adjust'].map((m) => Promise.resolve().then(() => require(m).stop()).catch((e) => console.error('[pte] stop ' + m, e.message))));
-    require('./trade/api').stop(); require('./trade/offered').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
+    require('./trade/api').stop(); require('./trade/feedsapi').stop(); require('./trade/offered').stop(); sim.stop(); require('./riskscan').stop(); require('./helpcenter').stop(); const auto = require('./automations').stop(); const mk = Promise.resolve().then(() => require('./mk_track').stop()).catch((e) => console.error('[mk] stop', e.message)); const wa = Promise.resolve().then(() => require('./wa_track').stop()).catch((e) => console.error('[wa] stop', e.message));
     const left = () => new Promise((ok) => setTimeout(ok, Math.max(0, until - Date.now())));
     await Promise.race([Promise.all([closed, auto, mk, wa, br, pte]), left()]);
     server.closeAllConnections();
