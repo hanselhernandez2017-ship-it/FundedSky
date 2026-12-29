@@ -9,7 +9,7 @@
    order is asked about first is ticket/confirm.js (confirmOrder), the same gate as every order. */
 
 import { esc } from '../core/dom.js';
-import { size as fmtSize, price as fmtPrice, usd, pairName } from '../core/format.js';
+import { size as fmtSize, price as fmtPrice, orderUsd, pairName } from '../core/format.js';
 import { landState } from './land.js';
 import { confirmOrder, oneClickOn, ticketPreset, pendingToast } from '../ticket/confirm.js';
 import { reverse, breakEven } from '../tables/quickrun.js';
@@ -78,7 +78,7 @@ export function initTradeKeys(ctx) {
         /* sender shows one Order Rejected toast for each failure; pending is already said above */
         return { ok: true, results: r.results };
       });
-      if (oneClickOn(ctx)) go();
+      if (oneClickOn(ctx) || ctx.store.get().prefs.skipCancelConfirm) go();
       else ctx.confirm({ title: 'Cancel All Orders', body: 'Cancel ' + n + (n === 1 ? ' order' : ' orders') + ' on ' + esc(pairName(m.id)) + '? Take Profit, Stop Loss and take profit levels on a position stay.', yes: n === 1 ? 'Cancel Order' : 'Cancel Orders', no: n === 1 ? 'Keep Order' : 'Keep Orders', tone: 'no', onYes: go });
       return;
     }
@@ -115,7 +115,7 @@ export function initTradeKeys(ctx) {
     /* close only: the order may only take the position down */
     if (state && state.block && pos) { req.reduceOnly = true; req.size = Math.min(req.size, pos.size); delete req.tp; delete req.sl; delete req.trail; delete req.trailStart; delete req.tps; delete req.beAfterTp1; delete req.trailAfterTp1; note = ''; }
     const name = req.reduceOnly ? (what === 'buy' ? 'Buy / Close Short' : 'Sell / Close Long') : what === 'buy' ? 'Buy / Long' : 'Sell / Short';
-    const list = [['Market', esc(pairName(m.id))], ['Size', units(req.size) + ' \u00b7 ' + usd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
+    const list = [['Market', esc(pairName(m.id))], ['Size', units(req.size) + ' \u00b7 ' + orderUsd(req.size * tick.mark)], ['Price', 'Market \u2248 ' + fmtPrice(tick.mark, m)]];
     if (!req.reduceOnly) list.push(['Take Profit / Stop Loss', req.tp != null || req.sl != null || req.trail || req.tps ? '<span class="up">' + (req.tp != null ? fmtPrice(req.tp, m) : req.tps ? req.tps.map((x, i) => 'TP' + (i + 1) + ' ' + fmtPrice(x.price, m)).join(', ') : '\u2014') + '</span> / <span class="dn">' + (req.trail ? 'Trailing' : req.sl != null ? fmtPrice(req.sl, m) : '\u2014') + '</span>' : 'None']);
     order(req, { ref: tick.mark, position: pos, title: 'Confirm ' + name, tags: ['Market' + (req.reduceOnly ? ' \u00b7 Reduce Only' : ''), 'Hotkey'], rows: list, yes: 'Confirm ' + name, forceConfirm: !!note, note }, () => ctx.engine.placeOrder(req));
   }

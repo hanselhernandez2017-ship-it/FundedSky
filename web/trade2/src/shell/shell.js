@@ -22,6 +22,7 @@ import { mountSlots } from '../core/mounts.js';
 import { on, setText, esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { timeUtc, pairName } from '../core/format.js';
+import { chooseTheme } from '../core/theme.js';
 import { inFrame } from '../core/env.js';
 import { initResize } from './resize.js';
 import { navLinks, siteBase } from './links.js';
@@ -46,6 +47,13 @@ function themeBtn(theme) {
   return '<button class="t2-ib" data-act="theme" aria-label="Switch to ' + next + ' theme" title="Switch To ' + (next === 'light' ? 'Light' : 'Dark') + ' Theme">' + (theme === 'light' ? ICON.moon : ICON.sun) + '</button>';
 }
 
+/* the quick Hide P&L Values switch (also Ctrl+H and Trading Settings) */
+function eyeBtn(prefs) {
+  const off = !!(prefs && prefs.hidePnl);
+  const label = off ? 'Show P&L Values' : 'Hide P&L Values';
+  return '<button type="button" class="t2-ib t2-eye" data-act="eye" aria-pressed="' + off + '" aria-label="' + label + '" title="' + label + '">' + (off ? ICON.eyeOff : ICON.eye) + '</button>';
+}
+
 function topRight(s) {
   const more = '<button class="t2-ib" data-act="more" aria-label="More" title="More">' + ICON.dots + '</button>';
   if (!s.session.signedIn) {
@@ -53,7 +61,7 @@ function topRight(s) {
     return '<a class="btn sm t2-get" href="' + (co || '#') + '"' + (co ? '' : ' data-inert="1"') + '>Get An Account</a><button class="btn sm pri" data-act="signin">Sign In</button>' + themeBtn(s.theme) + more;
   }
   const app = siteBase('app');
-  return '<div data-mount="copy-chip" hidden></div><div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/?notifications=1' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + themeBtn(s.theme)
+  return '<div data-mount="copy-chip" hidden></div><div data-mount="account-switcher"></div><a class="t2-ib" href="' + (app ? app + '/?notifications=1' : '#') + '"' + (app ? '' : ' data-inert="1"') + ' aria-label="Notifications" title="Notifications">' + ICON.bell + '</a>' + eyeBtn(s.prefs) + themeBtn(s.theme)
     + more
     + '<span class="t2-av" aria-hidden="true">' + esc((s.session.user && s.session.user.initials) || '') + '</span>';
 }
@@ -109,7 +117,7 @@ function phoneScreen(s, has, disclosure) {
   const tab = PHONE_TABS.some((t) => t[0] === s.phoneTab) ? s.phoneTab : 'chart';
   return '<header class="t2-phd"><div class="t2-abar" data-mount="account-switcher" data-variant="bar"></div><div class="t2-phm" data-mount="market-header" data-variant="phone"></div>'
     + '<span class="t2-mini" aria-hidden="true"><b class="fig" data-mini="p"></b><i class="fig" data-mini="c"></i></span>'
-    + (inn ? chipHtml() : '<button class="btn sm pri t2-signin" data-act="signin">Sign In</button>')
+    + (inn ? eyeBtn(s.prefs) + chipHtml() : '<button class="btn sm pri t2-signin" data-act="signin">Sign In</button>')
     + '<button class="t2-ib t2-more" data-act="more" aria-label="More: market info, landscape chart, theme" title="More">' + ICON.dots + '</button>' + (has.rm && inn ? ruleMeter('phone') : '') + '</header>'
     + '<div class="t2-pscroll t2-trade">'
     + '<div data-mount="copy-chip" data-variant="phone" hidden></div>'
@@ -267,6 +275,17 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
     undoTop = mountSlots(top, ctx);
   }
 
+  function eyeButtons(s) {
+    root.querySelectorAll('[data-act="eye"]').forEach((b) => {
+      if (b.getAttribute('aria-pressed') === String(!!s.prefs.hidePnl)) return;
+      const held = document.activeElement === b;
+      b.insertAdjacentHTML('afterend', eyeBtn(s.prefs));
+      const next = b.nextElementSibling;
+      b.remove();
+      if (held) next.focus();
+    });
+  }
+
   /* theme: CSS variables do the work; only the switches change here (canvas areas watch 'theme' themselves) */
   function themeButtons(s) {
     root.querySelectorAll('[data-act="theme"]').forEach((b) => { b.outerHTML = themeBtn(s.theme); });
@@ -330,8 +349,10 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   }
 
   const off = [
-    on(root, 'click', '[data-act="theme"]', () => store.set({ theme: store.get().theme === 'light' ? 'dark' : 'light' })),
-    on(root, 'click', '[data-act="theme-set"]', (e, b) => store.set({ theme: b.dataset.v })),
+    on(root, 'click', '[data-act="theme"]', () => chooseTheme(store, store.get().theme === 'light' ? 'dark' : 'light')),
+    on(root, 'click', '[data-act="eye"]', () => store.set({ prefs: { ...store.get().prefs, hidePnl: !store.get().prefs.hidePnl } })),
+    store.watch('prefs', eyeButtons),
+    on(root, 'click', '[data-act="theme-set"]', (e, b) => chooseTheme(store, b.dataset.v)),
     on(root, 'click', '[data-act="signin"]', () => ctx.signIn()),
     on(root, 'click', '[data-act="more"]', () => openMenu(ctx)),
     on(root, 'click', '[data-act="account"]', () => openAccount(ctx)),

@@ -409,6 +409,10 @@ function mount(app, { h, limit }) {
   app.get('/api/trade/hotkeys', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'t2Keys' AS k FROM users WHERE id=$1", [req.user.id]); return { keys: keysIn(u && u.k) || {} }; }));
   app.post('/api/trade/hotkeys', W(30, 'trade-keys'), h(async (req) => { signedIn(req); const k = keysIn((req.body || {}).keys); if (!k) bad('Those shortcuts could not be saved.');
     await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ t2Keys: k })]); return { ok: true, keys: k }; }));
+  // Which categories the trader's notification bell leaves out, kept in users.settings.bellOff (server/notifcat.js)
+  app.get('/api/trade/bell', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'bellOff' AS o FROM users WHERE id=$1", [req.user.id]); return { off: require('../notifcat').offList(u && u.o) }; }));
+  app.post('/api/trade/bell', W(30, 'trade-bell'), h(async (req) => { signedIn(req); const N = require('../notifcat'); const sent = (req.body || {}).off; if (!Array.isArray(sent) || !sent.every((x) => N.IDS.includes(x))) bad('That notification choice could not be saved.');
+    const off = N.offList(sent); await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ bellOff: off })]); return { ok: true, off }; }));
   app.post('/api/trade/reset', U(10, 3600e3, 'trade-reset', 100), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)

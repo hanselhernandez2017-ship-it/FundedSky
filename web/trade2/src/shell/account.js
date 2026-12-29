@@ -1,5 +1,5 @@
 /* The Account sheet (phone header chip) and the Account screen (#/account): the same content. The chosen account with its
-   rules in full, the other accounts to switch to, Portfolio, trading settings and theme, links to the dashboard and, in the preview, Demo
+   rules in full, the other accounts to switch to, Portfolio, trading settings (theme included), links to the dashboard and, in the preview, Demo
    States. It takes the place of the old bottom navigation. */
 
 import { esc, on, setText } from '../core/dom.js';
@@ -41,10 +41,6 @@ export function openAccount(ctx) {
   ctx.sheet({ title: 'Account', mount: (el, c, opts) => mountAccount(el, ctx, opts) });
 }
 
-function themeRow(theme) {
-  return '<div class="t2-card t2-prow"><span>Theme</span><div class="t2-seg" role="group" aria-label="Theme">' + ['dark', 'light'].map((t) => '<button data-theme-v="' + t + '" aria-pressed="' + (theme === t) + '">' + (t === 'dark' ? 'Dark' : 'Light') + '</button>').join('') + '</div></div>';
-}
-
 function linksHtml(ctx) {
   const app = navLinks().filter((l) => !l.current);
   const dash = app[0];
@@ -72,7 +68,7 @@ export function mountAccount(el, ctx, opts = {}) {
         + (others.length ? '<div class="t2-card t2-accts" role="group" aria-label="Switch account"><h2>Switch Account</h2>' + others.map((a) => '<button type="button" data-pick="' + esc(a.id) + '"><span><b>' + esc(nameText(a)) + '</b><span class="mu">' + phaseLabel(a) + '</span></span><span class="t2-acv"><b class="fig" data-eq></b>' + (a.status !== 'active' ? statusPill(a) : '') + '</span></button>').join('') + '</div>' : '')
         + '<div class="t2-card t2-links"><a href="#/portfolio">' + ICON.wallet + '<span>Portfolio</span>' + END + '</a></div>'
       : '<div class="t2-card t2-out"><b>Sign In To Trade</b><p class="mu">Watch any market. Sign in to trade it with a free $50,000 Practice account.</p><button class="btn pri" data-am="signin">Sign In To Trade</button></div>')
-      + settingsHtml(ctx) + themeRow(s.theme) + linksHtml(ctx);
+      + settingsHtml(ctx) + linksHtml(ctx);
     undoSlots = mountSlots(el, ctx);
     undoSettings = initSettings(el, ctx);
     paint();
@@ -92,9 +88,7 @@ export function mountAccount(el, ctx, opts = {}) {
   build();
   const offs = [
     ctx.store.watch(['accounts', 'accountId', 'session'], (s) => { const k = listKey(s); if (k !== key) { key = k; build(); } else paint(); }),
-    ctx.store.watch('theme', (s) => el.querySelectorAll('[data-theme-v]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themeV === s.theme)))),
     on(el, 'click', '[data-pick]', (e, b) => { close(); ctx.store.set({ accountId: b.dataset.pick }); if (!opts.close) scrollTo(0, 0); }),
-    on(el, 'click', '[data-theme-v]', (e, b) => ctx.store.set({ theme: b.dataset.themeV })),
     on(el, 'click', '[data-am="signin"]', () => { close(); ctx.signIn(); }),
     on(el, 'click', '[data-am="demo"]', () => { close(); if (ctx.demo) ctx.demo.open(ctx); }),
     on(el, 'click', '[data-off]', (e) => { e.preventDefault(); ctx.toast({ title: 'Not Linked In The Preview', body: 'On the live site this opens your FundedSky dashboard.' }); })

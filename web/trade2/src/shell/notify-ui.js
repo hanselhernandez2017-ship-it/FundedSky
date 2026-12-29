@@ -1,7 +1,7 @@
 /* What the trader is told (feature 11): every notify() call (core/notify.js) and the engine's `events` channel become a toast,
    a short sound and, if asked for and the tab is hidden, a system notification. prefs.sound switches sounds per kind. */
 
-import { pairName, partlyText } from '../core/format.js';
+import { pairName, partlyText, scrub } from '../core/format.js';
 import { notify, onNotify } from '../core/notify.js';
 import { toast, clearErrors } from './toast.js';
 import { initSound, playSound } from './sound.js';
@@ -33,7 +33,7 @@ export function initNotify(ctx) {
     if (d.silent || !(ctx.store.get().prefs || {}).systemNotify || !document.hidden) return;
     if (!window.Notification || Notification.permission !== 'granted') return;
     try {
-      const n = new Notification(d.title, { body: d.body || '', tag: d.key || d.kind + ':' + d.at });
+      const n = new Notification(d.title, { body: scrub(d.body || ''), tag: d.key || d.kind + ':' + d.at });
       n.onclick = () => { window.focus(); if (d.market) ctx.router.go('trade', d.market); n.close(); };
     } catch (e) { /* some phones only allow notifications from a service worker */ }
   }

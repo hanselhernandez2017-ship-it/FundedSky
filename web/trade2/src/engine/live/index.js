@@ -118,6 +118,15 @@ export function createLiveEngine(opts = {}) {
       const r = await api('/api/trade/hotkeys', { method: 'POST', body: { keys } });
       return !(r && r.ok === false);
     },
+    /* optional: the notification bell's categories that are switched off (server/notifcat.js) */
+    async getBellPrefs() {
+      if (!(await signedIn())) return null;
+      return (await get('/api/trade/bell')).off || [];
+    },
+    async saveBellPrefs(off) {
+      const r = await api('/api/trade/bell', { method: 'POST', body: { off } });
+      return !(r && r.ok === false);
+    },
     /* optional: Risk Settings (personal risk controls, personal.js) */
     ...createRiskSettings(),
     /* optional: Copy Trading (copy.js). onCopy: the server's results for a copied action; onSent: an action this tab sent and the

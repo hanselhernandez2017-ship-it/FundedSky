@@ -5,6 +5,7 @@ import { ICON } from '../core/icons.js';
 import { navLinks } from './links.js';
 import { openTradingSettings } from './settings.js';
 import { openShortcuts } from './shortcuts.js';
+import { chooseTheme } from '../core/theme.js';
 import { flattenAll } from './flatten.js';
 
 const NAV_ICON = { Dashboard: ICON.grid, Accounts: ICON.wallet, Payouts: ICON.payout, Competitions: ICON.cup };
@@ -38,7 +39,7 @@ export function openMenu(ctx) {
           opts.close();
           /* after the menu has closed, so its history entry is not taken over */
           if (m === 'flatten') setTimeout(() => flattenAll(ctx), 250);
-          if (m === 'theme') ctx.store.set({ theme: s.theme === 'light' ? 'dark' : 'light' });
+          if (m === 'theme') chooseTheme(ctx.store, s.theme === 'light' ? 'dark' : 'light');
           if (m === 'info' && phone) { ctx.store.set({ phoneTab: 'market-info' }); ctx.router.go('trade'); }
           if (m === 'info' && !phone) ctx.sheet({ title: 'Market Info', mount: 'market-info' });
           if (m === 'land') { ctx.store.set({ phoneTab: 'chart' }); ctx.router.go('trade'); ctx.store.set({ landscape: true }); }
