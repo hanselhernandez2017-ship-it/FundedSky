@@ -4,6 +4,7 @@
    never replace a button, an open editor or a swiped card. Order of the rows is held while the pointer is on them.
    Files: rows.js (columns and cards), editors.js (popovers / sheets), swipe.js (card swipe). */
 
+import { hasCopyColumn, toggleCopyRow, openAction } from '../copy/history.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { size, price, usd, tone, pairName } from '../core/format.js';
@@ -202,7 +203,7 @@ function mountTables(el, ctx, opts) {
       return message('empty:' + tab + filtered[0] + cta.length, emptyHtml(tab, filtered[0], filtered[1], cta));
     }
     const sort = view.sort[tab];
-    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : ''));
+    const sig = 'list:' + tab + ':' + more + (phone ? '' : ':' + (sort ? sort.id + sort.dir : '') + ':' + p.canClose + p.canCancel + (nar ? ':n' : '')) + (tab === 'history' && hasCopyColumn(ctx) ? ':cp' : '');
     if (sig !== shape) {
       shape = sig;
       force = true;
@@ -501,6 +502,7 @@ function mountTables(el, ctx, opts) {
     else if (name === 'more') { view.limit += PAGE; loadPast(); }
     else if (name === 'retry') watch();
     else if (name === 'copy') copyId(btn.textContent);
+    else if (name === 'copyres' && key) { toggleCopyRow(key); paint(true); }
     else if (name === 'goto') ctx.router.go('trade', key && pos ? pos.market : btn.dataset.mkt);
     else if (name === 'allmarkets') setOnly(false);
     else if (name === 'toticket') focusTicket();
@@ -603,6 +605,15 @@ function mountTables(el, ctx, opts) {
     ctx.store.watch(['accountId', 'session'], watch),
     /* heldAt: a held market's row arrived (boot.js heldMarket), so its decimals and name replace the stand-in */
     ctx.store.watch(['accounts', 'heldAt'], () => paint()),
+    ctx.store.watch(['copyRev'], () => paint()),
+    /* the Copy Trading toast's "View In Order History" */
+    ctx.store.watch(['copyShow'], (s) => {
+      openAction(ctx, data.history || [], s.copyShow.action);
+      view.tab = 'history';
+      view.sub = 'history';
+      paint(true);
+      el.scrollIntoView({ block: 'nearest' });
+    }),
     ctx.store.watch(['market', 'prefs'], () => paint(true)),
     ctx.store.watch(['conn'], () => paint()),
     /* repaint only when a market opens, pauses or turns close only */

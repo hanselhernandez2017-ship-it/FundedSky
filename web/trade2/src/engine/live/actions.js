@@ -365,11 +365,14 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
     loadState(sid).catch(quiet);
     loadList(true).then(pushAccounts, quiet);
   }
+  /* told of every action the server took from this tab (Copy Trading looks up what the followers did with it) */
+  const sent = new Set();
   async function act(sid, path, body) {
     if (!sid) return refuse(ERR.UNKNOWN_ACCOUNT, 'That trading account was not found.');
     const r = await call(path, { acct: sid, ...body });
     if (r && r.ok === false) return r;
     after_(sid);
+    for (const cb of sent) safe(cb, { accountId: toId(sid), path, at: Date.now() });
     return r;
   }
   /* an order that filled only in part: one 'partial' event, which the shell shows as one Partly Filled message instead of Order
@@ -571,6 +574,9 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
 
   return {
     subscribe,
+    onSent: (cb) => { sent.add(cb); return () => sent.delete(cb); },
+    /* the account list read again now (a change to a Copy Trading group moves its accounts' `copy` field) */
+    refresh: () => loadList(true).then(pushAccounts, quiet),
     useAccount(sid) {
       select(sid || null);
       follow();

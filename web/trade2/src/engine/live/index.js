@@ -9,6 +9,7 @@ import { createAccountData } from './actions.js';
 import { toId, serverId, toCaps, useMarkets } from './accounts.js';
 import { api, get, query } from './http.js';
 import { createRiskSettings } from './personal.js';
+import { createCopyTrading } from './copy.js';
 
 export function createLiveEngine(opts = {}) {
   const stream = createStream();
@@ -118,7 +119,13 @@ export function createLiveEngine(opts = {}) {
       return !(r && r.ok === false);
     },
     /* optional: Risk Settings (personal risk controls, personal.js) */
-    ...createRiskSettings()
+    ...createRiskSettings(),
+    /* optional: Copy Trading (copy.js). onCopy: the server's results for a copied action; onSent: an action this tab sent and the
+       server took (copy/state.js looks up its results when no event comes) */
+    ...createCopyTrading(),
+    onCopy: (cb) => stream.on('copy', cb),
+    onSent: acc.onSent,
+    refreshAccounts: acc.refresh
   };
   return engine;
 }

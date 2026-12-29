@@ -6,10 +6,36 @@ import { ICON } from '../core/icons.js';
 import { usd } from '../core/format.js';
 import { sizeBadge } from '../core/sizeart.js';
 import { hasRisk, openRiskSettings } from './risk.js';
+import { copyPill } from '../copy/pills.js';
+import { groupFor, onCount, noOf } from '../copy/state.js';
+import { PHONE_BADGE_KEEPS_DAILY_LEFT } from '../copy/text.js';
 import { phaseLabel, phaseSuffix, statusPill, readOnly, lossTone, whole, lossRoom, nameHtml, nameText, acctNo, balanceText } from './parts.js';
 
 const TABS = [['all', 'All'], ['funded', 'Funded'], ['challenges', 'Challenges']];
 const GROUPS = [['practice', 'Practice'], ['evaluation', 'Challenges'], ['funded', 'Funded']];
+
+const pillOf = (ctx, a) => { const L = a.copy && ctx.account('T' + a.copy.leaderId); return copyPill(a, L ? acctNo(L) : ''); };
+/* the badge of an account in a Copy Trading group takes the place of "Active"; any other status stays beside it */
+const badges = (ctx, a) => {
+  const cp = pillOf(ctx, a);
+  return cp ? '<span class="ac-st">' + cp + (a.status !== 'active' ? statusPill(a) : '') + '</span>' : statusPill(a);
+};
+const copyKey = (a) => (a.copy ? a.copy.role + a.copy.on + a.copy.status + a.copy.scale : '');
+
+/* the Copy Trading entry: what it does, or the state of the group of the account on screen */
+function copyEntry(ctx) {
+  const g = groupFor(ctx, ctx.account());
+  let pill = '';
+  let text = 'Copy orders between your own accounts';
+  if (g && g.leader) {
+    const no = noOf(ctx, g.leader);
+    const n = onCount(g);
+    pill = g.status === 'paused' ? '<span class="pill wa">Paused</span>' : '<span class="pill sk">On</span>';
+    text = g.status !== 'paused' ? no + ' leads \u00b7 copying to ' + n + (n === 1 ? ' account' : ' accounts')
+      : g.leader.accountStatus !== 'active' ? 'Paused \u00b7 ' + no + ' can\u2019t trade. Pick a new leader' : 'Paused \u00b7 ' + no + ' leads';
+  }
+  return ICON.copy + '<span><b>Copy Trading' + pill + '</b><small>' + esc(text) + '</small></span>' + ICON.chevr;
+}
 
 /* The chosen tab is remembered until the page is reloaded. */
 const memory = { tab: 'all' };
@@ -54,7 +80,7 @@ function itemHtml(ctx, a) {
     + '<button type="button" class="ac-item" data-acc="' + esc(a.id) + '" aria-current="' + cur + '">'
     + sizeBadge(a, 28, 'menu')
     + '<span class="ac-body"><span class="ac-l1"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-money"><span class="ac-lab">Balance</span><b class="num ac-eq" data-eq></b></span></span>'
-    + '<span class="ac-l2"><span class="mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + statusPill(a) + '</span>'
+    + '<span class="ac-l2"><span class="mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + badges(ctx, a) + '</span>'
     + '<span class="ac-l3" data-fig></span></span></button>'
     + (a.kind === 'practice' ? '<button type="button" class="btn sm ac-reset-btn" data-reset="' + esc(a.id) + '" aria-label="Reset ' + esc(a.label) + '">Reset</button>' : '')
     + '</div>';
@@ -67,7 +93,8 @@ function mountList(el, ctx, opts) {
   el.innerHTML = '<div class="ac-mh"><label class="ac-search">' + ICON.search + '<input type="search" placeholder="Search Accounts" aria-label="Search accounts" autocomplete="off" spellcheck="false" enterkeyhint="go"></label>'
     + '<div class="ac-tabs" role="tablist" aria-label="Account types">' + TABS.map(([k, l]) => '<button type="button" role="tab" data-tab-acc="' + k + '" aria-selected="' + (k === memory.tab) + '">' + l + '</button>').join('') + '</div></div>'
     + '<div class="ac-list" aria-label="Accounts"></div>'
-    + (opts.onRisk && hasRisk(ctx, ctx.account()) ? '<button type="button" class="ac-more ac-riskb" data-risk>' + ICON.lock + '<span>Risk Settings<small class="mu">Your own loss limit, profit lock, trade limit and Lock Me Out for this account</small></span>' + ICON.chevr + '</button>' : '');
+    + '<div class="ac-pinned">' + (opts.onCopy && ctx.openCopy ? '<button type="button" class="ac-copyb" data-copy></button>' : '')
+    + (opts.onRisk && hasRisk(ctx, ctx.account()) ? '<button type="button" class="ac-more ac-riskb" data-risk>' + ICON.lock + '<span>Risk Settings<small class="mu">Your own loss limit, profit lock, trade limit and Lock Me Out for this account</small></span>' + ICON.chevr + '</button>' : '') + '</div>';
   const listEl = el.querySelector('.ac-list');
   const input = el.querySelector('input');
   let key = '';
@@ -85,7 +112,7 @@ function mountList(el, ctx, opts) {
 
   function paint() {
     const groups = shown();
-    const next = ctx.store.get().accountId + '|' + memory.tab + '|' + query + '|' + groups.map(([, g]) => g.map((a) => a.id + a.status).join()).join();
+    const next = ctx.store.get().accountId + '|' + memory.tab + '|' + query + '|' + groups.map(([, g]) => g.map((a) => a.id + a.status + copyKey(a)).join()).join();
     if (next !== key) {
       key = next;
       const focused = listEl.contains(document.activeElement) ? document.activeElement.getAttribute('data-acc') : null;
@@ -104,6 +131,8 @@ function mountList(el, ctx, opts) {
         if (f.dataset.html !== html) { f.dataset.html = html; f.innerHTML = html; }
       }
     }
+    const entry = el.querySelector('[data-copy]');
+    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } }
   }
 
   function pick(id) {
@@ -118,6 +147,7 @@ function mountList(el, ctx, opts) {
     on(el, 'click', '[data-acc]', (e, b) => pick(b.dataset.acc)),
     on(el, 'click', '[data-reset]', (e, b) => opts.onReset(b.dataset.reset)),
     on(el, 'click', '[data-risk]', () => opts.onRisk()),
+    on(el, 'click', '[data-copy]', () => opts.onCopy()),
     on(el, 'keydown', 'input', (e) => { if (e.key === 'Enter') { e.preventDefault(); const f = items()[0]; if (f) pick(f.dataset.acc); } }),
     on(el, 'keydown', '.ac-menu, input, .ac-item', (e) => {
       if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
@@ -128,7 +158,7 @@ function mountList(el, ctx, opts) {
       if (i <= 0 && e.key === 'ArrowUp') { input.focus(); return; }
       all[i < 0 ? 0 : Math.min(all.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))].focus();
     }),
-    ctx.store.watch(['accounts', 'accountId'], paint)
+    ctx.store.watch(['accounts', 'accountId', 'copy'], paint)
   ];
   paint();
   if (opts.autofocus) setTimeout(() => input.focus({ preventScroll: true }), 0);
@@ -138,7 +168,7 @@ function mountList(el, ctx, opts) {
 export function openAccountSheet(ctx) {
   ctx.sheet({
     title: 'Switch Account',
-    mount: (el, c, o) => mountList(el, ctx, { onPick: o.close, onReset: (id) => { o.close(); confirmReset(ctx, id); }, onRisk: () => { o.close(); openRiskSettings(ctx); }, autofocus: ctx.store.get().layout !== 'phone' })
+    mount: (el, c, o) => mountList(el, ctx, { onPick: o.close, onReset: (id) => { o.close(); confirmReset(ctx, id); }, onRisk: () => { o.close(); openRiskSettings(ctx); }, onCopy: () => { o.close(); ctx.openCopy(); }, autofocus: ctx.store.get().layout !== 'phone' })
   });
 }
 
@@ -162,14 +192,15 @@ function mountDrop(el, ctx, opts) {
     const s = ctx.store.get();
     const groups = GROUPS.map(([kind]) => s.accounts.filter((a) => a.kind === kind).sort((a, b) => Number(readOnly(a)) - Number(readOnly(b))));
     const list = [].concat(...groups);
-    const next = s.accountId + '|' + list.map((a) => a.id + a.status).join();
+    const next = s.accountId + '|' + list.map((a) => a.id + a.status + copyKey(a)).join();
     if (next !== key) {
       key = next;
       el.innerHTML = '<div role="group" aria-label="Accounts">' + list.map((a) => '<button type="button" class="ac-row2" data-acc="' + esc(a.id) + '" aria-current="' + (a.id === s.accountId) + '"' + (a.id === s.accountId ? ' autofocus' : '') + '>'
         + '<span class="ac-tick" aria-hidden="true">' + (a.id === s.accountId ? ICON.check : '') + '</span>'
         + sizeBadge(a, 28, 'drop')
         + '<span class="ac-r1"><b class="ac-full">' + nameHtml(a, true) + '</b><span class="ac-money"><span class="ac-lab">Balance</span><b class="num ac-eq" data-eq></b></span></span>'
-        + '<span class="ac-r2"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + stateSlot(a) + '<span class="ac-left mu" data-left></span></span></button>').join('') + '</div>'
+        + '<span class="ac-r2"><span class="ac-no mu num">' + esc(acctNo(a)) + '</span><span class="pill sk">' + phaseLabel(a) + '</span>' + pillOf(ctx, a) + stateSlot(a) + '<span class="ac-left mu' + (a.copy ? ' l3' : '') + '" data-left></span></span></button>').join('') + '</div>'
+        + (ctx.openCopy ? '<button type="button" class="ac-copyb" data-copy></button>' : '')
         + '<button type="button" class="ac-more" data-more>Account Details And Settings' + ICON.chevr + '</button>'
         + (hasRisk(ctx, ctx.account()) ? '<button type="button" class="ac-more" data-risk>Risk Settings' + ICON.chevr + '</button>' : '');
     }
@@ -177,15 +208,19 @@ function mountDrop(el, ctx, opts) {
       const row = el.querySelector('[data-acc="' + CSS.escape(a.id) + '"]');
       setText(row.querySelector('[data-eq]'), balanceText(a));
       const left = row.querySelector('[data-left]');
-      const html = ruleLine(a);
+      const html = a.copy && !PHONE_BADGE_KEEPS_DAILY_LEFT ? '' : ruleLine(a);
       if (left.dataset.html !== html) { left.dataset.html = html; left.innerHTML = html; }
+      left.hidden = !html;
     }
+    const entry = el.querySelector('[data-copy]');
+    if (entry) { const html = copyEntry(ctx); if (entry.dataset.html !== html) { entry.dataset.html = html; entry.innerHTML = html; } }
   }
   const offs = [
     on(el, 'click', '[data-acc]', (e, b) => { opts.close(); ctx.store.set({ accountId: b.dataset.acc }); }),
     on(el, 'click', '[data-more]', () => { opts.close(); if (ctx.openAccount) ctx.openAccount(); }),
     on(el, 'click', '[data-risk]', () => { opts.close(); openRiskSettings(ctx); }),
-    ctx.store.watch(['accounts', 'accountId'], paint)
+    on(el, 'click', '[data-copy]', () => { opts.close(); ctx.openCopy(); }),
+    ctx.store.watch(['accounts', 'accountId', 'copy'], paint)
   ];
   paint();
   return () => offs.forEach((f) => f());
@@ -266,7 +301,7 @@ export function mountSwitcher(el, ctx, opts) {
       pop = h('<div class="ac-pop" role="dialog" aria-label="Switch account"><div></div></div>');
       el.appendChild(pop);
       btn.setAttribute('aria-expanded', 'true');
-      popUndo = mountList(pop.firstElementChild, ctx, { onPick: () => close(true), onReset: (id) => { close(true); confirmReset(ctx, id); }, onRisk: () => { close(false); openRiskSettings(ctx); }, autofocus: true });
+      popUndo = mountList(pop.firstElementChild, ctx, { onPick: () => close(true), onReset: (id) => { close(true); confirmReset(ctx, id); }, onRisk: () => { close(false); openRiskSettings(ctx); }, onCopy: () => { close(false); ctx.openCopy(); }, autofocus: true });
       document.addEventListener('pointerdown', outside, true);
       document.addEventListener('keydown', esckey, true);
     }),

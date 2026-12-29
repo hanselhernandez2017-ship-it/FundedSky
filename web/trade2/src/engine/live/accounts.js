@@ -162,6 +162,10 @@ export function toAccount(row, st) {
     payLock: payLock || null,
     /* 'pte': the account lives on the trading engine and trades only here (no old platform for it) */
     engine: (base.engine || (A && A.engine)) === 'pte' ? 'pte' : 'fs',
+    /* Copy Trading, from the list row: { group, role, on, scale, leaderId, offReason, status } or null */
+    copy: base.copy || null,
+    /* the server's own status word ('closed', 'liquidated', 'paused'...), for Copy Trading's reasons */
+    serverStatus: status,
     /* Risk Settings as the server sends them (engine/live/personal.js has the shape); null until the account's state is read */
     personal
   };

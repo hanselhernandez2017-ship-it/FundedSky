@@ -12,6 +12,7 @@ import { mountShell } from './shell/shell.js';
 import { openSheet, openConfirm } from './shell/sheet.js';
 import { siteBase } from './shell/links.js';
 import { toast } from './shell/toast.js';
+import { MOUNTS as copyMounts, startCopy } from './copy/index.js';
 import { MOUNTS as chartMounts } from './chart/index.js';
 import { MOUNTS as bookMounts } from './book/index.js';
 import { MOUNTS as ticketMounts } from './ticket/index.js';
@@ -146,7 +147,7 @@ async function start(setup) {
 
   const ctx = {
     engine, store, router, fmt,
-    mounts: createMounts(chartMounts, bookMounts, ticketMounts, tablesMounts, marketsMounts, accountsMounts),
+    mounts: createMounts(chartMounts, bookMounts, ticketMounts, tablesMounts, marketsMounts, accountsMounts, copyMounts),
     market: (id) => { const k = id || store.get().market; return byId.get(k) || heldMarket(k); },
     /* true for a market the current list has (false for one only held: see heldMarket) */
     listed: (id) => listed.has(id),
@@ -169,6 +170,7 @@ async function start(setup) {
   store.watch(['accountId', 'accounts'], (s) => { const a = (s.accounts || []).find((x) => x.id === s.accountId); document.documentElement.classList.toggle('t2-pte', !!a && a.engine === 'pte'); }, true);
   /* price alerts are watched from the start, whichever screen is open */
   if (marketsArea.startAlerts) marketsArea.startAlerts(ctx);
+  startCopy(ctx);
 
   engine.subscribe('accounts', {}, (list) => {
     const cur = store.get().accountId;

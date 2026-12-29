@@ -2,7 +2,8 @@
    bar, a Title Case title and a detail line with its figures in mono. Polite live region; errors use an assertive one, stay 8s and are
    cleared by an account switch (clearErrors), so one is never read as being about the next account.
    toast({ title, body, tone: 'ok' | 'no' | 'wa' | 'sk' | '', ms, key, action: { label, onClick } }) -> dismiss(). A toast with the
-   same key replaces the older one (used to aggregate partial fills into one toast). An action (Undo) is a button that runs once
+   same key replaces the older one (used to aggregate partial fills into one toast). lines: [{ name, text, tone: 'ok' | 'wa' }] per account (Copy
+   Trading results); link: { label, onClick }, a text button under them. An action (Undo) is a button that runs once
    and closes the toast; such a toast stays 8s. Neither it nor an error times out while the pointer or the focus is on it. */
 
 import { esc } from '../core/dom.js';
@@ -72,13 +73,14 @@ export function clearErrors() {
 /* a sentence stays in the UI font; only its figures are mono (the text is split first, so escaping adds no digits to wrap) */
 const detail = (s) => String(s).split(/((?<![A-Za-z0-9])[+\u2212-]?\$?\d+(?:[.,]\d+)*%?(?![A-Za-z0-9]))/).map((x, i) => (i % 2 ? '<span class="num">' + esc(x) + '</span>' : esc(x))).join('');
 
-export function toast({ title, body = '', tone = '', ms, key = '', action = null } = {}) {
+export function toast({ title, body = '', tone = '', ms, key = '', action = null, lines = null, note = '', link = null } = {}) {
   hosts();
   if (key) host.querySelectorAll('[data-key="' + CSS.escape(key) + '"]').forEach((x) => x.remove());
   const el = document.createElement('div');
   el.className = 't2-toast ' + tone;
   if (key) el.dataset.key = key;
-  el.innerHTML = '<div><b>' + esc(title) + '</b>' + (body ? '<p>' + detail(body) + '</p>' : '') + '</div>' + (action ? '<button type="button" class="t2-tact">' + esc(action.label) + '</button>' : '') + '<button type="button" class="t2-tx" aria-label="Dismiss">' + ICON.close + '</button>';
+  const rows = lines && lines.length ? '<ul class="t2-tlines">' + lines.map((l) => '<li class="' + (l.tone || '') + '"><i aria-hidden="true"></i><span class="num">' + esc(l.name) + '</span><span>' + detail(l.text) + '</span></li>').join('') + '</ul>' : '';
+  el.innerHTML = '<div><b>' + esc(title) + '</b>' + (body ? '<p>' + detail(body) + '</p>' : '') + rows + (note ? '<p>' + esc(note) + '</p>' : '') + (link ? '<button type="button" class="t2-tlink">' + esc(link.label) + '</button>' : '') + '</div>' + (action ? '<button type="button" class="t2-tact">' + esc(action.label) + '</button>' : '') + '<button type="button" class="t2-tx" aria-label="Dismiss">' + ICON.close + '</button>';
   host.prepend(el);
   const max = document.documentElement.classList.contains('t2-phone') ? 2 : 3;
   while (host.children.length > max) host.lastElementChild.remove();
@@ -89,11 +91,12 @@ export function toast({ title, body = '', tone = '', ms, key = '', action = null
   };
   el.querySelector('.t2-tx').addEventListener('click', kill);
   let timer = null;
-  const arm = () => { clearTimeout(timer); timer = setTimeout(kill, ms || (action || tone === 'no' ? 8000 : 4000)); };
+  const arm = () => { clearTimeout(timer); timer = setTimeout(kill, ms || (action || link || lines || tone === 'no' ? 8000 : 4000)); };
+  if (link) el.querySelector('.t2-tlink').addEventListener('click', () => { el.remove(); link.onClick(); }, { once: true });
   if (action) {
     el.querySelector('.t2-tact').addEventListener('click', () => { clearTimeout(timer); el.remove(); action.onClick(); }, { once: true });
   }
-  if (action || tone === 'no') {
+  if (action || link || tone === 'no') {
     const hold = () => clearTimeout(timer);
     el.addEventListener('pointerenter', hold);
     el.addEventListener('focusin', hold);
