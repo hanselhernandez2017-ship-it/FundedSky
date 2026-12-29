@@ -391,9 +391,12 @@ function create(deps) {
     return set({ payload: { res: { unknown: true } } });
   }
 
-  // -> (cid) => true when the cid is an order this group copied onto this follower (copy_results.follower_cid is the base)
-  async function groupCopies(groupId, followerAcct) {
-    const mine = new Set((await D().all('SELECT DISTINCT follower_cid FROM copy_results WHERE group_id=$1 AND follower_acct=$2 AND follower_cid IS NOT NULL', [groupId, followerAcct])).map((r) => r.follower_cid));
+  // -> (cid) => true when the cid is an order this group copied onto this follower during its CURRENT stay (copy_results.follower_cid
+  // is the base): results made since that membership row joined. memberId: that row (a stop); else the follower's live row in the
+  // group (else its latest one). A follower removed with 'keep' and added back owns what the earlier stay copied.
+  async function groupCopies(groupId, followerAcct, memberId) {
+    const mine = new Set((await D().all(`SELECT DISTINCT r.follower_cid FROM copy_results r WHERE r.group_id=$1 AND r.follower_acct=$2 AND r.follower_cid IS NOT NULL
+      AND r.created_at >= (SELECT m.joined_at FROM copy_members m WHERE m.group_id=$1 AND m.acct_id=$2 AND ($3::bigint IS NULL OR m.id=$3) ORDER BY (m.left_at IS NULL) DESC, m.id DESC LIMIT 1)`, [groupId, followerAcct, memberId || null])).map((r) => r.follower_cid));
     return (cid) => isCopied(cid) && mine.has(baseOf(cid));
   }
 
@@ -723,7 +726,7 @@ function create(deps) {
     const had = await D().one('SELECT 1 FROM copy_results WHERE action_id=$1 AND follower_acct=$2', [act.id, s.acct]);
     if (row && !had) {
       const A = adapter(row); let cancelled = 0; const closed = []; const notClosed = [];
-      const ours = await groupCopies(act.group_id, row.id);
+      const ours = await groupCopies(act.group_id, row.id, s.member);
       try { cancelled = await cancelCopied(row, A, null, true, ours); } catch (e) { warn('stop cancel T' + row.id, e); notClosed.push({ market: null, reason: FAILED }); }
       if (s.close) {
         // closes made by an earlier run of this action that stopped before its result was saved (a crash): kept on the action row

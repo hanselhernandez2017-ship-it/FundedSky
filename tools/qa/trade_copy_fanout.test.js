@@ -515,6 +515,22 @@ T2('leader closes in a later group: partial, full and a flip close only this gro
   near(await pos(f.id), -2, 1e-9, 'the flip closes this group\'s 2 and opens 4: kept 2 + 2 - 2 - 4');
 });
 
+// the CURRENT stay only: a follower removed with keep and added back to the same group owns what its earlier stay copied
+T2('removed with keep and added back: leader closes and Close Copied Positions touch only the current stay\'s copies', async () => {
+  prices(); const S = await setup(50000, [100000, 100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+  await CG.removeMember(S.uid, S.g.id, f.id, { positions: 'keep' }); await sleep(30); await fan.drain(); near(await pos(f.id), 2, 1e-9);
+  await CG.addMember(S.uid, S.g.id, f.id, { consent: true });
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 4);
+  const c = cid(); await lead('close', S.L, { market: 'BTC-PERP', cid: c }, () => E.closePosition(S.L.id, 'BTC-PERP', c));
+  near(await pos(S.L.id), 0); near(await pos(f.id), 2, 1e-9); near(await pos(S.F[1].id), 0, 1e-9);
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 4);
+  await CG.removeMember(S.uid, S.g.id, f.id, { positions: 'close' }); await sleep(30); await fan.drain();
+  near(await pos(f.id), 2, 1e-9);
+  const r = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.kind='stop' AND r.follower_acct=$1 ORDER BY r.id DESC LIMIT 1", [f.id]);
+  assert.equal(r.code, 'stop_closed'); near(+r.size, 2);
+});
+
 // Too Small: the sentence and the stored size carry the amount it would have been (not rounded to the step), so bell, toast and history match
 T2('too small: the amount in the sentence and in size is the unrounded copy size', async () => {
   prices(); const S = await setup(50000, [1000]); const f = S.F[0]; NOTES.length = 0;
