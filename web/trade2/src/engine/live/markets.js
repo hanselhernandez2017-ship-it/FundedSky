@@ -8,7 +8,7 @@
      makerFee      0.00015 (engine DEF makerBps; kv can change it)
      mmr           1 / (2 x maxLev): WRONG where Hyperliquid's own maximum is above our cap (the engine uses 1 / (2 x hlMaxLev))
      hours         '24/7'
-   TODO (tickers, all markets): mark, oracle, open interest, 24h high and low are only known for markets opened this visit. */
+   TODO (tickers, all markets): mark, oracle, 24h high and low are only known for markets opened this visit. */
 
 import { logoOf } from '../../core/coins.js';
 

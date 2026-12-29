@@ -47,6 +47,8 @@ const keysIn = (v) => {
 };
 
 const STREAMS = new Set(); const PER_IP = new Map();
+// signed-in traders with a stream in the last minute, for the footer's online count (marketextras.js)
+const ONLINE = require('./marketextras').presence(() => [...STREAMS].map((S) => S.user));
 const MAX_PER_IP = 8; const MAX_ALL = 500;
 // the market list's mids, built every MIDS_MS and sent to every open stream (one payload, not one per stream): only the markets
 // whose mid moved since the last send (allMids comes over Hyperliquid's socket, so this costs no request weight), or the whole list
@@ -409,12 +411,18 @@ function mount(app, { h, limit }) {
   app.get('/api/trade/hotkeys', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'t2Keys' AS k FROM users WHERE id=$1", [req.user.id]); return { keys: keysIn(u && u.k) || {} }; }));
   app.post('/api/trade/hotkeys', W(30, 'trade-keys'), h(async (req) => { signedIn(req); const k = keysIn((req.body || {}).keys); if (!k) bad('Those shortcuts could not be saved.');
     await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ t2Keys: k })]); return { ok: true, keys: k }; }));
+  // Which categories the trader's notification bell leaves out, kept in users.settings.bellOff (server/notifcat.js)
+  app.get('/api/trade/bell', h(async (req, res) => { res.set('Cache-Control', 'no-store'); signedIn(req); const u = await db().one("SELECT settings->'bellOff' AS o FROM users WHERE id=$1", [req.user.id]); return { off: require('../notifcat').offList(u && u.o) }; }));
+  app.post('/api/trade/bell', W(30, 'trade-bell'), h(async (req) => { signedIn(req); const N = require('../notifcat'); const sent = (req.body || {}).off; if (!Array.isArray(sent) || !sent.every((x) => N.IDS.includes(x))) bad('That notification choice could not be saved.');
+    const off = N.offList(sent); await db().q("UPDATE users SET settings = COALESCE(settings, '{}'::jsonb) || $2::jsonb WHERE id=$1", [req.user.id, JSON.stringify({ bellOff: off })]); return { ok: true, off }; }));
   app.post('/api/trade/reset', U(10, 3600e3, 'trade-reset', 100), h(async (req) => { const a = await acctOf(req); if (a.kind !== 'practice') bad('Only the Practice account can be reset.', 403); if ((req.body || {}).confirm !== 'RESET') bad('Confirm the reset first.'); await ENG().reset(a.id, req.user.id); return stateOf(a.id); }));
 
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
   require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf });
   // Copy Trading between the trader's own accounts (server/trade/copyapi.js, copygroups.js)
   require('./copyapi').mount(app, { h, limit: U, signedIn, bodyOf });
+  // Positioning, position caps and the footer status (server/trade/marketextras.js)
+  require('./marketextras').mount(app, { h, limit: U, pick, acctParam, isPte, PTE, online: ONLINE });
 
   // ---------- the stream ----------
   // ?acct= is checked before the stream opens (404 for a bad, unknown or other trader's id); signed out (or not allowed to trade)
@@ -440,7 +448,7 @@ function mount(app, { h, limit }) {
     // Copy Trading toasts for this (leading) engine account, written between the engine stream's own events
     const onCopy = (ev) => { if (ev && ev.acct === a.id) { try { res.write(`event: copy\ndata: ${JSON.stringify(ev)}\n\n`); } catch (e) { /* closed */ } } };
     const close = () => {
-      if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
+      if (!STREAMS.has(S)) return; STREAMS.delete(S); ONLINE.mark(S.user); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
       for (const t of S.timers) clearInterval(t); FAN().bus.removeListener('copy', onCopy); if (end) end();
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
@@ -517,7 +525,7 @@ function mount(app, { h, limit }) {
     every(60000, async () => { if (!S.sess) return; try { const ok = await require('../db').one('SELECT 1 FROM sessions WHERE token=$1 AND expires_at > now()', [S.sess]); if (!ok) { send('signedout', {}); res.end(); } } catch (e) { /* keep going */ } });
     res.write(midsEvent(midsAll()));
     const close = () => {
-      if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
+      if (!STREAMS.has(S)) return; STREAMS.delete(S); ONLINE.mark(S.user); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
       for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer); if (marksTimer) clearTimeout(marksTimer); if (flushT) clearTimeout(flushT);
       F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('bbo', onBbo); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
       E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls); FAN().bus.removeListener('copy', onCopy);

@@ -110,12 +110,26 @@ export function createLiveEngine(opts = {}) {
       return r && r.ok !== false ? performance.now() - t : null;
     },
     feedAge: stream.age,
+    /* optional: positioning totals for one market, position caps per market, and the footer's system status and online count
+       (server/trade/marketextras.js) */
+    getPositioning: (market) => get('/api/trade/positioning' + query({ m: market })),
+    getCaps: async (accountId) => (await get('/api/trade/caps' + query({ acct: serverId(accountId) }))).caps || {},
+    getSiteStatus: () => get('/api/trade/status'),
     async getHotkeys() {
       if (!(await signedIn())) return null;
       return (await get('/api/trade/hotkeys')).keys || {};
     },
     async saveHotkeys(keys) {
       const r = await api('/api/trade/hotkeys', { method: 'POST', body: { keys } });
+      return !(r && r.ok === false);
+    },
+    /* optional: the notification bell's categories that are switched off (server/notifcat.js) */
+    async getBellPrefs() {
+      if (!(await signedIn())) return null;
+      return (await get('/api/trade/bell')).off || [];
+    },
+    async saveBellPrefs(off) {
+      const r = await api('/api/trade/bell', { method: 'POST', body: { off } });
       return !(r && r.ok === false);
     },
     /* optional: Risk Settings (personal risk controls, personal.js) */

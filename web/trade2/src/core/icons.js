@@ -5,6 +5,8 @@ function sv(inner, size = 16, sw = 1.8, fill = 'none') {
 }
 
 export const ICON = {
+  eye: sv('<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>', 18),
+  eyeOff: sv('<path d="M4 4l16 16"/><path d="M9.9 5.8A8.9 8.9 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.9 3.6M6.5 7.3C3.9 9.1 2.5 12 2.5 12s3.5 6.5 9.5 6.5c1.6 0 3-.4 4.2-1.1"/><path d="M9.9 10a3 3 0 0 0 4.2 4.2"/>', 18),
   chev: sv('<path d="M6 9l6 6 6-6"/>', 14),
   chevl: sv('<path d="M15 6l-6 6 6 6"/>', 20, 2),
   chevr: sv('<path d="M9 6l6 6-6 6"/>', 14, 2),

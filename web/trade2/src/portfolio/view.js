@@ -75,5 +75,11 @@ export function mountPortfolioView(top, perf, ctx) {
 
   tick();
   const off = ctx.store.watch(['accounts', 'accountId'], tick);
-  return () => { dead = true; off(); curve.destroy(); cards.destroy(); };
+  /* Hide P&L Values: the curve and the cards are drawn again, not only the figures that move */
+  const offHide = ctx.store.watch('prefs', (s, was) => {
+    if (!!(s.prefs || {}).hidePnl === !!(was.prefs || {}).hidePnl) return;
+    key = '';
+    tick();
+  });
+  return () => { dead = true; off(); offHide(); curve.destroy(); cards.destroy(); };
 }

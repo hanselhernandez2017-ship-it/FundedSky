@@ -2,7 +2,7 @@
    Only the trade itself is drawn: never a balance, a size or an account name. */
 
 import { tokens } from '../core/theme.js';
-import { price, pct, usd, pairName } from '../core/format.js';
+import { price, pct, orderUsd as usd, pairName } from '../core/format.js';
 
 export const SHAPES = { landscape: [1200, 675], portrait: [1080, 1350] };
 

@@ -153,7 +153,7 @@ export function createIndicators({ chart, LWC, tokens, fmtPrice, timeAt, feed })
     const x = v[i];
     if (x == null) return { time };
     const p = { time, value: x };
-    if (colors && colors[i]) p.color = alpha(tokens()[colors[i]], b.def.volume ? (dark() ? 0.35 : 0.3) : 0.55);
+    if (colors && colors[i]) p.color = alpha(tokens()[colors[i]], b.def.volume ? (dark() ? 0.45 : 0.4) : 0.55);
     else if (b.def.breaks && (i === 0 || v[i - 1] == null || (b.out.period && b.out.period[i] !== b.out.period[i - 1]))) p.color = 'rgba(0,0,0,0)';
     return p;
   }
@@ -165,7 +165,7 @@ export function createIndicators({ chart, LWC, tokens, fmtPrice, timeAt, feed })
     for (const b of built) {
       const out = n ? b.def.compute(bars, b.ind, aux) : {};
       const shift = out.shift || {};
-      b.out = { period: out.period };
+      b.out = { period: out.period, colors: out.colors };
       for (const plot of b.def.plots) {
         const key = plot[0];
         const v = shifted(out[key] || [], shift[key]);
@@ -200,11 +200,19 @@ export function createIndicators({ chart, LWC, tokens, fmtPrice, timeAt, feed })
           else if (b.def.digits != null) text = x.toFixed(b.def.digits);
           else text = fmtPrice(x, mkt);
           let color = colour(b.ind, plot);
-          if (key === 'v' || key === 'hist') color = key === 'v' ? tokens().t2 : x >= 0 ? tokens().ok : tokens().no;
+          if (key === 'v') color = tokens()[(b.out.colors && b.out.colors.v[i]) || 't2'];
+          if (key === 'hist') color = x >= 0 ? tokens().ok : tokens().no;
           items.push({ text, color });
         }
         return { ind: b.ind, pane: b.pane, items: items.length ? items : [{ text: '\u2013', color: tokens().mu }] };
       });
+    },
+    /* the shown Volume series and its last value, for its label on the price scale */
+    volume() {
+      const b = built.find((x) => x.def.volume && !x.ind.hidden);
+      const n = bars.length;
+      if (!b || !n || !b.series.v) return null;
+      return { series: b.series.v, value: bars[n - 1].volume, up: bars[n - 1].close >= bars[n - 1].open };
     },
     destroy: removeAll
   };

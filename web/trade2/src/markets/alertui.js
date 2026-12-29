@@ -4,7 +4,7 @@
 import { coinIcon } from '../core/coins.js';
 import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { price, usd, num, dateTimeUtc, pairName } from '../core/format.js';
+import { price, usd, orderUsd, num, dateTimeUtc, pairName } from '../core/format.js';
 import { allAlerts, addAlert, removeAlert, clearFired, alertWhat, isPnl, isAbove, isHit, hasPosition } from './alerts.js';
 
 const BELL = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 9a5.5 5.5 0 0 1 11 0c0 4.6 1.6 6.2 2.2 6.8a.7.7 0 0 1-.5 1.2H4.8a.7.7 0 0 1-.5-1.2C4.9 15.2 6.5 13.6 6.5 9z"/><path d="M10 20.2a2.3 2.3 0 0 0 4 0"/><path d="M12 7.5v5M9.5 10h5"/></svg>';
@@ -88,7 +88,7 @@ export function mountAlerts(el, ctx, opts) {
     setText(q('lab'), type === 'pnl' ? 'PnL (USD)' : 'Mark Price (USD)');
     input.setAttribute('inputmode', type === 'pnl' ? 'text' : 'decimal');
     q('chips').innerHTML = type === 'pnl'
-      ? PNL_STEPS.map((v) => '<button type="button" data-step="' + v + '">' + usd(v, { sign: true, d: 0 }) + '</button>').join('')
+      ? PNL_STEPS.map((v) => '<button type="button" data-step="' + v + '">' + orderUsd(v, { sign: true, d: 0 }) + '</button>').join('')
       : PRICE_STEPS.map((v) => '<button type="button" data-step="' + v + '">' + num(v, 0, true) + '%</button>').join('');
     setText(q('note'), 'Alerts only notify you. They never place, change or close an order. They work only while this page is open in this browser, and price alerts use the mark price.');
   }
@@ -133,7 +133,7 @@ export function mountAlerts(el, ctx, opts) {
     const value = round(raw);
     const kind = (type === 'pnl' ? 'pnl-' : '') + dir;
     if (isHit(kind, value, current())) {
-      error((type === 'pnl' ? 'Your PnL' : 'The mark') + ' is already ' + (isAbove(kind) ? 'at or above ' : 'at or below ') + (type === 'pnl' ? usd(value, { sign: true }) : price(value, m)) + '. Change the value.');
+      error((type === 'pnl' ? 'Your PnL' : 'The mark') + ' is already ' + (isAbove(kind) ? 'at or above ' : 'at or below ') + (type === 'pnl' ? orderUsd(value, { sign: true }) : price(value, m)) + '. Change the value.');
       input.focus();
       return;
     }
