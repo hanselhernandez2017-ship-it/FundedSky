@@ -34,17 +34,27 @@ export function groupFor(ctx, a) {
   const g = (ctx.store.get().copy || {}).groups || [];
   return (a && a.copy && g.find((x) => x.id === a.copy.group)) || g[0] || null;
 }
+/* stopped or switched off by staff: the server's offBy / endedBy when it sends one, else its sentence to the trader */
+const STAFF = /FundedSky Support/;
+export const STAFF_STOPPED = 'Stopped by FundedSky Support. Contact Support for details.';
+export const STAFF_OFF = 'Switched off by FundedSky Support. Contact Support for details.';
+export const staffStopped = (g) => !!g && (g.offBy === 'staff' || g.endedBy === 'staff' || STAFF.test(g.endedReason || ''));
+export const staffOff = (f) => !!f && !f.on && (f.offBy ? f.offBy === 'staff' : STAFF.test(f.offReason || ''));
 export const onCount = (g) => g.followers.filter((f) => f.on).length;
 export const accountsWord = (n) => n + (n === 1 ? ' account' : ' accounts');
 
 export function loadCopy(ctx, silent = false) {
   if (loading) return loading.then(() => loadCopy(ctx, silent));
-  loading = attempt(() => ctx.engine.copyList()).then((r) => {
+  loading = attempt(() => ctx.engine.copyListEnded()).then((r) => {
     const prev = ctx.store.get().copy;
     if (!r || r.ok === false) { ctx.store.set({ copy: { ...(prev || { groups: [], available: [], maxFollowers: {} }), error: (r && r.message) || 'Could not load.' } }); return; }
     if (!silent && loadedOnce && prev) notices(ctx, prev.groups, r.groups);
     loadedOnce = true;
-    ctx.store.set({ copy: { groups: r.groups, available: r.available, maxFollowers: r.maxFollowers, error: '' } });
+    const ended = r.ended || [];
+    const changedEnded = ended.map((g) => g.id).join() !== ((prev && prev.ended) || []).map((g) => g.id).join();
+    ctx.store.set({ copy: { groups: r.groups, ended, available: r.available, maxFollowers: r.maxFollowers, error: '' } });
+    /* Order History keeps the Copy column of groups that stopped */
+    if (changedEnded) ctx.store.set({ copyRev: (ctx.store.get().copyRev || 0) + 1 });
     for (const g of r.groups) if (!seen.has(g.id)) loadActivity(ctx, g.id);
   }).finally(() => { loading = null; });
   return loading;
@@ -62,7 +72,7 @@ const CANT = { breached: 'It breached a rule and can\u2019t trade', passed: 'It 
 function notices(ctx, before, after) {
   for (const was of before) {
     const now = after.find((g) => g.id === was.id);
-    if (!now) { ctx.toast({ title: 'Copying Stopped', body: 'Copied positions stay open on each follower. Copied pending orders are cancelled.', key: 'copy-group:' + was.id }); continue; }
+    if (!now) { toldStopped(ctx, was.id); continue; }
     if (was.status === 'active' && now.status === 'paused') {
       const L = now.leader;
       const down = L && (L.accountStatus === 'breached' || L.accountStatus === 'liquidated');
@@ -73,12 +83,28 @@ function notices(ctx, before, after) {
     }
     for (const f of now.followers) {
       const old = was.followers.find((x) => x.acct === f.acct);
-      if (old && old.on && !f.on && f.accountStatus !== 'active') ctx.toast({ title: noOf(ctx, f) + ' Stopped Copying', body: (CANT[f.accountStatus] || 'It can\u2019t trade') + ', so nothing more is copied to it. The other followers still copy.', tone: 'wa', key: 'copy-left:' + f.acct });
+      if (old && old.on && staffOff(f)) ctx.toast({ title: noOf(ctx, f) + ' Stopped Copying', body: STAFF_OFF, tone: 'wa', key: 'copy-left:' + f.acct });
+      else if (old && old.on && !f.on && f.accountStatus !== 'active') ctx.toast({ title: noOf(ctx, f) + ' Stopped Copying', body: (CANT[f.accountStatus] || 'It can\u2019t trade') + ', so nothing more is copied to it. The other followers still copy.', tone: 'wa', key: 'copy-left:' + f.acct });
     }
   }
 }
 
-async function loadActivity(ctx, group) {
+/* groups this tab is stopping: its own dialog says what happened */
+export const stopping = new Set();
+/* a group stopped somewhere else (another tab, staff): what happens to the positions is the choice stored on the group */
+async function toldStopped(ctx, id) {
+  if (stopping.has(id)) return;
+  const r = await attempt(() => ctx.engine.copyListEnded());
+  const g = r && r.ended && r.ended.find((x) => x.id === id);
+  const choice = g && g.followers.length ? (g.followers.some((f) => f.positions === 'close') ? 'close' : 'keep') : '';
+  const text = choice === 'close' ? 'Any copied positions are closed at market. Check each follower. Copied pending orders are cancelled.'
+    : choice === 'keep' ? 'Copied positions stay open on each follower. Copied pending orders are cancelled.'
+      : 'Copied pending orders are cancelled. Check each follower for open positions.';
+  const staff = staffStopped(g);
+  ctx.toast({ title: 'Copying Stopped', body: (staff ? STAFF_STOPPED + ' ' : '') + text, tone: staff ? 'wa' : '', ms: staff ? 12000 : undefined, key: 'copy-group:' + id });
+}
+
+export async function loadActivity(ctx, group) {
   const r = await attempt(() => ctx.engine.copyActivity(group));
   if (!r || r.ok === false) return null;
   r.sig = JSON.stringify(r.actions.map((a) => [a.id, a.state, a.results.length]));
@@ -92,7 +118,7 @@ async function loadActivity(ctx, group) {
 export function counts(action) {
   const c = { copied: 0, partly: 0, skipped: 0, failed: 0 };
   for (const r of action.results) {
-    if (r.status === 'done') c.copied++;
+    if (r.status === 'done' || r.status === 'resting') c.copied++;
     else if (r.status === 'partial') c.partly++;
     else if (r.status === 'skipped') c.skipped++;
     else if (r.status === 'failed') c.failed++;
@@ -103,6 +129,34 @@ export function counts(action) {
 /* "Copied 2 · Partly 1 · Skipped 1" (lead: the toast always says Copied, also "Copied 0") */
 export function countText(c, lead = false) {
   return [c.copied || lead ? 'Copied ' + c.copied : '', c.partly ? 'Partly ' + c.partly : '', c.skipped ? 'Skipped ' + c.skipped : '', c.failed ? 'Failed ' + c.failed : ''].filter(Boolean).join(' \u00b7 ');
+}
+
+/* The job that runs when copying stops (a removed follower, a stopped group): its own kind, or the older form (a close with no
+   market and nothing filled). It is never a copied order. */
+export const isStop = (a) => a.kind === 'stop' || (a.kind === 'close' && !a.market && !(a.detail && +a.detail.filled > 0));
+/* what one follower's stop did: from the action's `stop` summary when it is this follower's, else from the result's sentence */
+export function stopInfo(r, stop) {
+  const why = String(r.reason || '');
+  const s = stop && stop.acct === r.acct ? stop : null;
+  const count = (v, re) => (v != null ? +v || 0 : +((re.exec(why) || [])[1] || 0));
+  const closed = count(s && s.closed ? s.closed.length : null, /Closed (\d+) copied positions?/i);
+  return { cancelled: count(s ? s.cancelled : null, /Cancelled (\d+) copied (?:pending )?orders?/i), closed, anyClosed: closed > 0,
+    open: !!(s && s.notClosed && s.notClosed.length) || r.status === 'failed' || r.status === 'partial' || r.status === 'skipped', kept: s ? s.positions === 'keep' : /kept open/i.test(why) };
+}
+export const ordersText = (n) => 'Cancelled ' + n + (n === 1 ? ' copied order' : ' copied orders');
+export const positionsText = (n) => 'Closed ' + (n ? n + (n === 1 ? ' copied position' : ' copied positions') : 'copied positions');
+function stopText(r, stop) {
+  const x = stopInfo(r, stop);
+  const parts = [x.anyClosed ? positionsText(x.closed) : '', x.cancelled ? ordersText(x.cancelled) : '', x.kept ? 'Copied positions stay open' : ''].filter(Boolean);
+  if (x.open) parts.push('A copied order or position couldn\u2019t be closed. Check this account');
+  return (parts.join('. ') || 'Nothing to close or cancel') + '.';
+}
+function tellStop(ctx, action) {
+  if (action.state !== 'done') return;
+  const done = action.results.filter((r) => r.status !== 'noop');
+  if (!done.length) return;
+  const who = (r) => (byId(ctx, r.acct) ? acctNo(byId(ctx, r.acct)) : r.name);
+  ctx.toast({ title: 'Copying Stopped', body: done.map((r) => who(r) + ': ' + stopText(r, action.stop)).join(' '), tone: done.some((r) => stopInfo(r, action.stop).open) ? 'wa' : '', key: 'copy:' + action.id });
 }
 
 const fmtSz = (ctx, m, v) => ctx.fmt.size(+v, m || undefined);
@@ -126,7 +180,7 @@ export function resultLine(ctx, action, r) {
   else if (order && +r.filled > 0) {
     text = r.status === 'partial' && +r.size > +r.filled ? 'Filled ' + fmtSz(ctx, m, r.filled) + ' of ' + fmtSz(ctx, m, r.size) + base + '. The rest wasn\u2019t placed.' : 'Filled ' + fmtSz(ctx, m, r.filled) + base;
     if (r.status === 'partial' && reasonKey(r) === 'close_part') text += ' ' + reasonText(r, x).text;
-  } else if (order && +r.size > 0) text = 'Placed ' + fmtSz(ctx, m, r.size) + base;
+  } else if (order && +r.size > 0) text = 'Placed ' + fmtSz(ctx, m, r.size) + base + (r.status === 'resting' ? ', waiting to fill' : '');
   return { name: acct ? acctNo(acct) : r.name, text, tone, label };
 }
 
@@ -154,6 +208,7 @@ function tell(ctx, g, action) {
   const sig = action.state + ':' + action.results.length;
   if (told.get(action.id) === sig) return;
   told.set(action.id, sig);
+  if (isStop(action)) { tellStop(ctx, action); return; }
   const c = counts(action);
   const got = c.copied + c.partly;
   const order = action.kind === 'order' || action.kind === 'close';
@@ -204,8 +259,10 @@ const COPIED_PATHS = /\/api\/trade\/(order|close|modify|cancel|cancel-all|tpsl|l
 
 export function startCopy(ctx) {
   if (!hasCopy(ctx)) return;
-  let sig = '';
+  /* read once when the accounts arrive (Order History needs the stopped groups too), then when a `copy` field changes */
+  let sig = null;
   const check = (s) => {
+    if (!(s.accounts || []).length) return;
     const next = (s.accounts || []).map((a) => (a.copy ? a.id + ':' + a.copy.group + a.copy.role + a.copy.on + a.copy.status + a.status : '')).join('');
     if (next === sig) return;
     sig = next;
@@ -215,6 +272,8 @@ export function startCopy(ctx) {
   check(ctx.store.get());
   ctx.engine.onCopy((d) => {
     const group = +String((d && d.group) || '').replace(/^CG/i, '');
+    /* the group itself changed (another tab, staff, an account that can't trade): read it and the accounts' badges again */
+    if (d && d.kind === 'group') { loadCopy(ctx); if (ctx.engine.refreshAccounts) ctx.engine.refreshAccounts(); return; }
     if (group) follow(ctx, group);
   });
   ctx.engine.onSent(({ accountId, path }) => {

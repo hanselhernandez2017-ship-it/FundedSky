@@ -39,6 +39,9 @@ export function reasonKey(r) {
   return REASONS[k] ? k : 'fallback';
 }
 export function reasonText(r, x) {
-  const [label, sentence] = REASONS[reasonKey(r)];
-  return { label, text: sentence(x) };
+  const key = reasonKey(r);
+  const [label, sentence] = REASONS[key];
+  /* too small to place: the server's sentence names the amount unrounded (formatting it to the market's step would round it up) */
+  const amount = (key === 'too_small' && (/^(\d[\d.,]* \S+) is below/.exec(r.reason || '') || [])[1]) || x.amount;
+  return { label, text: sentence({ ...x, amount }) };
 }
