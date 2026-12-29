@@ -12,7 +12,7 @@
 //   POST /copy/:id/off { acct, reason, confirm }
 //   POST /copy/:id/on { acct, reason, confirm }      -> switches a follower back on (also one switched off by staff; clears the lock)
 //   POST /copy/:id/clear { acct, reason, confirm }   -> clears the staff lock (member.staffLock) of that account's latest stay
-//   Every change answers { ok, changed }. Staff End Group, Switch Off and Switch Back On send the trader one bell (TOLD), and every change reaches an
+//   Every change answers { ok, changed }. Staff End Group, Switch Off, Switch Back On and Clear Staff Lock send the trader one bell (TOLD), and every change reaches an
 //   open SkyX through the stream ('copy' { kind: 'group' }, copyfan.js).
 'use strict';
 
@@ -23,7 +23,7 @@ const READERS = ['admin', 'risk', 'finance', 'support'];
 const WRITERS = ['admin', 'risk'];
 // skip rate, latency and failures cover this many days
 const DAYS = 30;
-const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.', on: 'Switched back on by FundedSky Support.', clear: null };
+const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.', on: 'Switched back on by FundedSky Support.', clear: 'Unlocked by FundedSky Support.' };
 // the bell's line on the copied positions after a staff End Group (wording.md section 12)
 const END_POS = { keep: 'Copied positions stay open on each follower.', close: 'Copied positions are being closed at market; check each follower.' };
 // the trader's bell after a staff change (notifications row, Accounts); never the staff reason
@@ -198,12 +198,14 @@ function routes(R, { h, db }) {
   }));
 
   // the staff lock of a follower switched off or an account of a group stopped by staff: the trader may switch it on again (a live
-  // follower) or use the account in a group again. Nothing else changes; the trader is told nothing.
+  // follower) or use the account in a group again. Nothing else changes; the trader gets a short bell ("Copying Unlocked").
   R.post('/copy/:id/clear', h(async (req) => {
     needWrite(req.user); const b = bodyOf(req); const reason = reasonOf(b); const g = await groupRow(req.params.id);
     const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(b.acct || '')); if (!m) bad('Choose the account.');
     const done = {};
-    await CG().staffClear(String(g.id), m[1], { actor: req.user.id, after: staffRow(req, 'clear', { reason, acct: +m[1] }, done) });
+    const r = await CG().staffClear(String(g.id), m[1], { actor: req.user.id, after: staffRow(req, 'clear', { reason, acct: +m[1] }, done) });
+    const nm = r.name || 'T' + m[1];
+    if (done.changed) bellOf(g.user_id, 'Copying Unlocked', r.left ? `${nm} can join Copy Trading again. ${TOLD.clear}` : `${nm} can copy trades again: switch it on in Copy Trading when you want it to. ${TOLD.clear}`);
     return { ok: true, changed: !!done.changed };
   }));
 }

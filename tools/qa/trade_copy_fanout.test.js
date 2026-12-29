@@ -568,6 +568,88 @@ T2('copied TP / SL: a position made only of kept size is left alone (noop); one 
   await CG.end(S.uid, g2.id); await sleep(30); await fan.drain();
 });
 
+// Whenever the system cancels the leader's own orders, the followers' copied pending entries of the group go too (owner, Dec 29 2026):
+// staff pause, payout request, personal locks, breach. Positions and TP / SL stay; the pause bell says so.
+const copiedOpen = async (id) => (await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND type='limit' AND cid LIKE 'cp\\_%'", [id])).n;
+const downCancels = (gid) => db.all("SELECT * FROM copy_actions WHERE group_id=$1 AND kind='cancel_all' AND payload->>'entriesOnly' = 'true' ORDER BY id", [gid]);
+async function restingCopy(S) { const b = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 90 }; await lead('order', S.L, b, () => E.placeOrder(S.L.id, b)); }
+T2('leader paused by staff: copied pending entries cancelled (also when the group was already paused); positions and TP / SL stay', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0]; NOTES.length = 0;
+  await order(S.L, { side: 'buy', sz: 1 }); await E.setPositionTpSl(f.id, 'BTC-PERP', { sl: 70 }); await restingCopy(S);
+  assert.equal(await copiedOpen(f.id), 1);
+  await E.pause(S.L.id, { reason: 'qa review' }); await fan.accountDown(S.L.id, 'paused', 'ev-qa-1'); await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f.id), 0, 'the copy of the leader\'s cancelled order is cancelled'); near(await pos(f.id), 2);
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND type='sl'", [f.id])).n, 1, 'its stop stays');
+  const g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.equal(g.pausedBy, 'system');
+  const b = NOTES.find((n) => n.title === 'Copy Trading Paused'); assert.ok(b); assert.match(b.body, /was paused, so copying from it is paused\. Your follower accounts keep their positions and their own TP\/SL; their copied pending orders are cancelled\./);
+  const r = (await results((await downCancels(S.g.id))[0].id))[0]; assert.match(r.reason, /^Cancelled 1 copied pending order because the leader stopped trading\.$/);
+  // the same event again: nothing more
+  await fan.accountDown(S.L.id, 'paused', 'ev-qa-1'); assert.equal((await downCancels(S.g.id)).length, 1);
+  // already paused by the trader, then the leader breaches: its orders are cancelled, and the copies too; no second pause bell
+  await E.unpause(S.L.id, {}); await CG.resume(S.uid, S.g.id); await CG.pause(S.uid, S.g.id); NOTES.length = 0;
+  await CG.resume(S.uid, S.g.id); await restingCopy(S); assert.equal(await copiedOpen(f.id), 1); await CG.pause(S.uid, S.g.id);
+  await fan.accountDown(S.L.id, 'breached', 'ev-qa-2'); await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f.id), 0, 'cancelled although the group was already paused'); assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 0);
+  assert.equal((await CG.list(S.uid)).groups[0].pausedBy, 'trader', 'the trader\'s pause stays theirs');
+});
+
+T2('payout request on the leader: the group pauses, copies cancelled once; resumes by itself when the payout is over', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0]; NOTES.length = 0;
+  await restingCopy(S); assert.equal(await copiedOpen(f.id), 1);
+  // what bridge.payLockSync does in the payout's transaction: the lock, and the leader's orders cancelled
+  const code = 'P-QA' + crypto.randomBytes(3).toString('hex').toUpperCase();
+  await db.q("UPDATE trade_orders SET status='cancelled' WHERE acct_id=$1 AND status IN ('open','waiting')", [S.L.id]); await db.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [S.L.id, code]);
+  await fan.payLocks(); await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f.id), 0);
+  let g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.equal(g.pausedReason, 'Paused: the leader has a payout request.');
+  const dc = await downCancels(S.g.id); assert.equal(dc.length, 1); assert.equal(dc[0].leader_cid, 'down-payout-' + code);
+  assert.match((await results(dc[0].id))[0].reason, /because the leader has a payout request\.$/);
+  assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1); assert.match(NOTES.find((n) => n.title === 'Copy Trading Paused').body, /has a payout request, so copying from it is paused until the payout is sent, not approved or cancelled\. .*copied pending orders are cancelled\./);
+  await fan.payLocks(); assert.equal((await downCancels(S.g.id)).length, 1, 'once per payout'); assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1);
+  await assert.rejects(CG.resume(S.uid, S.g.id), /payout request/, 'the trader cannot resume while the payout is open');
+  // the payout is over: the group resumes by itself, with a bell
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await fan.payLocks();
+  g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'active'); assert.ok(NOTES.some((n) => n.title === 'Copying Resumed' && /payout request is closed, so copying from it is on again, from the next order\./.test(n.body)));
+  // a group the trader paused is never resumed by it
+  await db.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [S.L.id, code + 'B']); await CG.pause(S.uid, S.g.id); await fan.payLocks();
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await fan.payLocks();
+  assert.equal((await CG.list(S.uid)).groups[0].status, 'paused');
+});
+
+T2('personal locks on the leader: Lock Me Out cancels the copies without pausing; once per lock', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await restingCopy(S); assert.equal(await copiedOpen(f.id), 1);
+  const until = new Date(Date.now() + 3600e3);
+  await db.q("INSERT INTO trade_personal(acct_id, out_until) VALUES($1,$2) ON CONFLICT (acct_id) DO UPDATE SET out_until=EXCLUDED.out_until", [S.L.id, until]);
+  fan.personalCheck(S.L.id); for (let i = 0; i < 50 && !(await downCancels(S.g.id)).length; i++) await sleep(20); await sleep(20); await fan.drain();
+  assert.equal(await copiedOpen(f.id), 0); assert.equal((await CG.list(S.uid)).groups[0].status, 'active', 'not paused: its closes are still copied');
+  const dc = await downCancels(S.g.id); assert.equal(dc.length, 1); assert.equal(dc[0].leader_cid, `down-plock-${S.L.id}-out-${until.toISOString()}`);
+  assert.match((await results(dc[0].id))[0].reason, /because the leader's risk settings cancelled its orders\.$/);
+  await sleep(1100); fan.personalCheck(S.L.id); await sleep(100); assert.equal((await downCancels(S.g.id)).length, 1, 'once per lock');
+});
+
+T2('a follower that can\'t trade any more: the bell says what happened to its positions, per status', async () => {
+  prices(); const S = await setup(50000, [100000, 100000, 100000, 100000]); NOTES.length = 0;
+  const kinds = ['breached', 'passed', 'closed', 'liquidated'];
+  for (let i = 0; i < kinds.length; i++) await fan.accountDown(S.F[i].id, kinds[i]);
+  const body = (i) => NOTES.find((n) => n.title === 'Account Stopped Copying' && n.body.startsWith(S.F[i].fs_account + ' ')).body;
+  assert.equal(body(0), `${S.F[0].fs_account} breached a rule, so it no longer copies trades. Its open positions were closed by the account's rules.`);
+  assert.equal(body(1), `${S.F[1].fs_account} passed its evaluation, so it no longer copies trades.`);
+  assert.equal(body(2), `${S.F[2].fs_account} was closed, so it no longer copies trades. Any open positions were closed with the account.`);
+  assert.equal(body(3), `${S.F[3].fs_account} was liquidated, so it no longer copies trades. Its open positions were closed by the account's rules.`);
+  assert.ok(!NOTES.some((n) => /stay open/.test(n.body)), 'never "stay open" here');
+});
+
+T2('staff-locked accounts are listed as locked, not available, until staff clear them', async () => {
+  const uid = await user(); const L = await acct(uid, 50000); const f = await acct(uid, 50000);
+  const g = await CG.create(uid, { leader: L.id, followers: [f.id], consent: true });
+  await CG.setOn(null, g.id, f.id, false, { by: 'staff', reason: 'Switched off by FundedSky Support. Contact Support for details.' }); await CG.removeMember(uid, g.id, f.id);
+  let l = await CG.list(uid); assert.ok(!l.available.some((x) => x.acct === f.id)); assert.deepEqual(l.locked, [{ acct: f.id, name: f.fs_account }]);
+  const c = await CG.staffClear(g.id, f.id); assert.equal(c.changed, true); assert.equal(c.name, f.fs_account); assert.equal(c.left, true);
+  l = await CG.list(uid); assert.ok(l.available.some((x) => x.acct === f.id)); assert.deepEqual(l.locked, []);
+  await sleep(30); await fan.drain();
+});
+
 // crash recovery of an intent on our engine: a resting order that reduces (nothing filled) is sized from the leader's position at that time
 T2('resolveIntent: an unfilled resting reducing order is copied as a close, not as an opening order', async () => {
   prices(); const S = await setup(50000, [100000]); const f = S.F[0];

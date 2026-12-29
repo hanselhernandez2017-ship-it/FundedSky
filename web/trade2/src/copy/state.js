@@ -39,7 +39,8 @@ const STAFF = /FundedSky Support/;
 export const STAFF_STOPPED = 'Stopped by FundedSky Support. Contact Support for details.';
 export const STAFF_OFF = 'Switched off by FundedSky Support. Contact Support for details.';
 export const staffStopped = (g) => !!g && (g.offBy === 'staff' || g.endedBy === 'staff' || STAFF.test(g.endedReason || ''));
-export const staffOff = (f) => !!f && !f.on && (f.offBy ? f.offBy === 'staff' : STAFF.test(f.offReason || ''));
+/* only while the staff lock is in place: once staff clear it the follower is just off and the trader can switch it on */
+export const staffOff = (f) => !!f && !f.on && (typeof f.staffLock === 'boolean' ? f.staffLock : f.offBy ? f.offBy === 'staff' : STAFF.test(f.offReason || ''));
 export const onCount = (g) => g.followers.filter((f) => f.on).length;
 export const accountsWord = (n) => n + (n === 1 ? ' account' : ' accounts');
 
@@ -52,7 +53,7 @@ export function loadCopy(ctx, silent = false) {
     loadedOnce = true;
     const ended = r.ended || [];
     const changedEnded = ended.map((g) => g.id).join() !== ((prev && prev.ended) || []).map((g) => g.id).join();
-    ctx.store.set({ copy: { groups: r.groups, ended, available: r.available, maxFollowers: r.maxFollowers, error: '' } });
+    ctx.store.set({ copy: { groups: r.groups, ended, available: r.available, locked: r.locked || [], maxFollowers: r.maxFollowers, error: '' } });
     /* Order History keeps the Copy column of groups that stopped */
     if (changedEnded) ctx.store.set({ copyRev: (ctx.store.get().copyRev || 0) + 1 });
     for (const g of r.groups) if (!seen.has(g.id)) loadActivity(ctx, g.id);
@@ -77,8 +78,10 @@ function notices(ctx, before, after) {
       const L = now.leader;
       const down = L && (L.accountStatus === 'breached' || L.accountStatus === 'liquidated');
       const flat = !down && /flatten|risk setting/i.test(now.pausedReason || '');
+      /* paused by the system (the leader can't trade, or has a payout request): the leader's orders were cancelled, so were the copies */
+      const cut = now.pausedBy === 'system' ? ' Their copied pending orders are cancelled.' : '';
       ctx.toast({ title: 'Copying Paused \u00b7 ' + noOf(ctx, L) + (down ? (L.accountStatus === 'breached' ? ' Breached' : ' Liquidated') : flat ? ' Flattened' : ''),
-        body: down ? 'Followers keep their open positions and their own TP / SL.' : flat ? 'Your risk settings closed the leader\u2019s positions. Followers keep theirs.' : 'Nothing new is copied. Followers keep their open positions.',
+        body: (down ? 'Followers keep their open positions and their own TP / SL.' : flat ? 'Your risk settings closed the leader\u2019s positions. Followers keep theirs.' : 'Nothing new is copied. Followers keep their open positions.') + cut,
         tone: 'wa', key: 'copy-group:' + was.id, link: openLink(ctx) });
     }
     for (const f of now.followers) {

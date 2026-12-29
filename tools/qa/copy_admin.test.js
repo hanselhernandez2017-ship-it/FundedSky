@@ -190,6 +190,10 @@ test('end group: positions choice required; audited; close is recorded for the f
   for (const x of [T.lead, T.f2]) { const c = await call('POST', `/${G}/clear`, 'risk', { acct: x.id, confirm: true, reason: 'qa clear' }); assert.equal(c.status, 200); assert.equal(c.json.changed, true); }
   assert.equal((await call('POST', `/${G}/clear`, 'risk', { acct: T.lead.id, confirm: true, reason: 'qa clear' })).json.changed, false, 'once');
   assert.equal((await audits(G, 'trade.staff.copy_clear')).length, 2);
+  // the trader hears of it (one short bell per account cleared; none for the repeat)
+  const ub = async () => db.all("SELECT body FROM notifications WHERE user_id=$1 AND title='Copying Unlocked' ORDER BY id", [U.owner.id]);
+  for (let i = 0; i < 50 && (await ub()).length < 2; i++) await new Promise((x) => setTimeout(x, 20));
+  assert.deepEqual((await ub()).map((x) => x.body), [T.lead, T.f2].map((x) => `${x.fs} can join Copy Trading again. Unlocked by FundedSky Support.`));
   dv = (await call('GET', '/' + G, 'admin')).json; assert.equal(dv.members.find((m) => m.acct === T.lead.id).staffLock, false); assert.equal(dv.members.find((m) => m.acct === T.f1.id).staffLock, true);
   const d = (await call('GET', '/' + G, 'finance')).json; assert.equal(d.group.status, 'ended'); assert.equal(d.members.length, 3); assert.ok(d.audit.some((x) => x.action === 'trade.staff.copy_end')); assert.equal(d.actions.find((x) => x.kind === 'order').results.length, 2); assert.equal(d.actions.filter((x) => x.kind === 'stop' && x.stop && x.stop.off).length, 2, 'one stop job per staff switch-off'); assert.equal(d.can.write, false);
 });

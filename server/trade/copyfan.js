@@ -37,9 +37,12 @@
 //   Interest Limit). Closes go through on paused and payout-locked followers; a breached, passed, closed or liquidated follower is
 //   switched off (memberOff). Skip + notify: one bell per action with a skip or failure, then at most one per group per bellMs (merged).
 //   The leader's stream gets one 'copy' event per action ("Copied 3 · Skipped 1").
-// Down: the leader breached, passed, closed, paused, liquidated, or flattened by its own Risk Settings -> leaderDown (the group pauses;
-//   followers keep positions and their own TP/SL; their copied pending orders are cancelled, except when the leader is only paused;
-//   bell). A follower breached / passed / closed / liquidated -> memberOff (bell).
+// Down: the leader breached, passed, closed, paused (staff), liquidated, flattened by its own Risk Settings, or has a payout request
+//   (pay_lock, until the payout is sent, denied or cancelled; then copying resumes by itself) -> leaderDown (the group pauses; followers
+//   keep positions and their own TP/SL; bell). Whenever the system cancels the leader's own orders (all of these, and a Max Trades or
+//   Lock Me Out lock, which pause nothing because the leader's closes must still be copied), the followers' copied pending entries of
+//   the group are cancelled too (owner, Dec 29 2026; also when the group was already paused). A follower breached / passed / closed /
+//   liquidated -> memberOff (bell, worded per status).
 // Stop (copygroups onStop, pendingCloses): removing a follower or stopping the group cancels each follower's copied resting orders
 //   (entries; TP/SL that protect a position stay) whatever the positions choice, and with 'close' closes the net copied size of each
 //   position at market (capped at the position, same direction; manual size stays), then closeDone. One action row per member
@@ -167,6 +170,7 @@ function defaults() {
     pteMarket: () => require('../pte/market'),
     groups: () => require('./copygroups'),
     ingest: () => require('../pte/ingest'),
+    bridge: () => require('./bridge'),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta),
     // staleMs: an opening copy is not placed this long after the leader's answer (a restart, a stuck queue); closes and cancels always are
@@ -637,8 +641,9 @@ function create(deps) {
   // Cancel All on the leader cancels the follower's copied orders only (its own orders stay); a TP / SL the copy set on a whole
   // position is not one of them, so a position keeps its stop
   // entriesOnly (the leader stopped trading, accountDown): the copied pending entries go, the TP / SL protecting positions stay
+  const DOWN_WHY = { payout: ' because the leader has a payout request', personal_lock: ' because the leader\'s risk settings cancelled its orders' };
   async function cancelAlls(ctx, F, put) {
-    const market = ctx.market; const only = !!ctx.p.entriesOnly; const why = only ? ' because the leader stopped trading' : '';
+    const market = ctx.market; const only = !!ctx.p.entriesOnly; const why = only ? (DOWN_WHY[ctx.p.down] || ' because the leader stopped trading') : '';
     await Promise.all(F.map(async (f) => {
       const A = adapter(f.row);
       try { const n = await cancelCopied(f.row, A, market, only); return put(f, n ? { status: 'done', code: 'done', reason: `Cancelled ${n} copied pending order${n === 1 ? '' : 's'}${why}.`, size: n } : { status: 'noop', code: 'noop', reason: 'No copied orders to cancel on this account.' }); }
@@ -786,40 +791,82 @@ function create(deps) {
   // ---------- accounts that stop trading ----------
   const LEAD_WHY = { breached: ['Paused: the leader breached a rule.', 'breached a rule'], passed: ['Paused: the leader passed its evaluation.', 'passed its evaluation'], closed: ['Paused: the leader account closed.', 'was closed'],
     paused: ['Paused: the leader account is paused.', 'was paused'], liquidated: ['Paused: the leader was liquidated.', 'was liquidated'], personal: ['Paused: the leader hit its own risk settings and its positions were closed.', 'hit its own risk settings and its positions were closed'] };
-  const OFF_WHY = { breached: ['Switched off: this account breached a rule.', 'breached a rule'], passed: ['Switched off: this evaluation passed.', 'passed its evaluation'], closed: ['Switched off: this account closed.', 'was closed'], liquidated: ['Switched off: this account was liquidated.', 'was liquidated'] };
-  async function accountDown(acctId, kind) {
+  // a follower that can't trade any more: why it is off, and the bell (its positions: closed by the account's rules on a breach or a
+  // liquidation, closed by FundedSky with the account; a pass needs the account flat, so there is nothing to say about them)
+  const OFF_WHY = { breached: ['Switched off: this account breached a rule.', (n) => `${n} breached a rule, so it no longer copies trades. Its open positions were closed by the account's rules.`],
+    passed: ['Switched off: this evaluation passed.', (n) => `${n} passed its evaluation, so it no longer copies trades.`],
+    closed: ['Switched off: this account closed.', (n) => `${n} was closed, so it no longer copies trades. Any open positions were closed with the account.`],
+    liquidated: ['Switched off: this account was liquidated.', (n) => `${n} was liquidated, so it no longer copies trades. Its open positions were closed by the account's rules.`] };
+  const KEPT = 'Your follower accounts keep their positions and their own TP/SL; their copied pending orders are cancelled.';
+  // the followers' copied pending entries of this group, cancelled because the system cancelled the leader's own orders (positions and
+  // TP / SL stay). key: once per cause (leader_cid; a payout code, a personal lock); without one, at most once per 30 s per cause
+  async function cancelFollowers(gid, leaderAcct, down, key) {
+    const payload = JSON.stringify({ entriesOnly: true, down, res: {} });
+    if (key) {
+      const r = await D().q(`INSERT INTO copy_actions(group_id,leader_acct,kind,leader_cid,payload,state,ready_at) VALUES($1,$2,'cancel_all',$3,$4,'ready',now())
+        ON CONFLICT (leader_acct, kind, leader_cid) WHERE leader_cid IS NOT NULL DO NOTHING`, [gid, leaderAcct, 'down-' + key, payload]);
+      if (!r.rowCount) return false;
+    } else {
+      if (await D().one("SELECT 1 FROM copy_actions WHERE group_id=$1 AND kind='cancel_all' AND payload->>'down' = $2 AND created_at > now() - interval '30 seconds'", [gid, down])) return false;
+      await D().q("INSERT INTO copy_actions(group_id,leader_acct,kind,payload,state,ready_at) VALUES($1,$2,'cancel_all',$3,'ready',now())", [gid, leaderAcct, payload]);
+    }
+    kick(gid); return true;
+  }
+  async function accountDown(acctId, kind, key) {
     const role = await CG().roleOf(acctId); if (!role) return;
     const row = await D().one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]); if (!row) return;
     if (role.role === 'leader' && LEAD_WHY[kind]) {
       const r = await CG().leaderDown(acctId, LEAD_WHY[kind][0]);
-      if (r && r.changed) {
-        // the leader's own orders are gone (a breach, pass, close, liquidation or its own flatten cancels them): the followers' copied
-        // pending orders are cancelled too, in the group's order; their positions and TP / SL stay. A paused leader keeps its orders.
-        if (kind !== 'paused') {
-          await D().q("INSERT INTO copy_actions(group_id,leader_acct,kind,payload,state,ready_at) VALUES($1,$2,'cancel_all',$3,'ready',now())", [r.group, acctId, JSON.stringify({ entriesOnly: true, down: kind, res: {} })]);
-          kick(r.group);
-        }
-        sendBell(row.user_id, 'Copy Trading Paused', `${CG().nameOf(row)} ${LEAD_WHY[kind][1]}, so copying from it is paused. Your follower accounts keep their positions and their own TP/SL${kind !== 'paused' ? '; their copied pending orders are cancelled' : ''}.`);
-      }
+      // the leader's own orders are gone (a breach, pass, close, staff pause, liquidation or its own flatten cancels them): the
+      // followers' copied pending orders go too, in the group's order, even when the group was already paused; positions and TP / SL stay
+      if (r && r.group) await cancelFollowers(r.group, acctId, kind, key || null);
+      if (r && r.changed) sendBell(row.user_id, 'Copy Trading Paused', `${CG().nameOf(row)} ${LEAD_WHY[kind][1]}, so copying from it is paused. ${KEPT}`);
     } else if (role.role === 'follower') await followerDown(row, kind);
   }
   async function followerDown(row, kind) {
     const w = OFF_WHY[kind]; if (!w) return;
     const r = await CG().memberOff(row.id, w[0]);
-    if (r && r.changed) sendBell(row.user_id, 'Account Stopped Copying', `${CG().nameOf(row)} ${w[1]}, so it no longer copies trades. Its positions stay open.`);
+    if (r && r.changed) sendBell(row.user_id, 'Account Stopped Copying', w[1](CG().nameOf(row)));
   }
+  // A payout request on a leader (trade_accounts.pay_lock; its own orders were cancelled, bridge.payLockSync / the engine's worker):
+  // the group pauses and the followers' copied pending entries are cancelled, once per payout. When the payout is sent, denied or
+  // cancelled, a group paused for it (by the system, with this reason) resumes by itself. Run by the sweeper and on bridge's nudge.
+  const PAY_WHY = 'Paused: the leader has a payout request.';
+  async function payLocks() {
+    const L = await D().all("SELECT g.id, g.leader_acct, t.pay_lock, t.user_id, t.kind, t.fs_account FROM copy_groups g JOIN trade_accounts t ON t.id = g.leader_acct WHERE g.status <> 'ended' AND t.pay_lock IS NOT NULL");
+    for (const x of L) {
+      const r = await CG().leaderDown(+x.leader_acct, PAY_WHY);
+      await cancelFollowers(+x.id, +x.leader_acct, 'payout', 'payout-' + x.pay_lock);
+      if (r && r.changed) sendBell(x.user_id, 'Copy Trading Paused', `${CG().nameOf({ id: x.leader_acct, kind: x.kind, fs_account: x.fs_account })} has a payout request, so copying from it is paused until the payout is sent, not approved or cancelled. ${KEPT}`);
+    }
+    const R = await D().all("SELECT g.id, g.user_id, t.id AS acct, t.kind, t.fs_account FROM copy_groups g JOIN trade_accounts t ON t.id = g.leader_acct WHERE g.status = 'paused' AND g.paused_by = 'system' AND g.paused_reason = $1 AND t.pay_lock IS NULL", [PAY_WHY]);
+    for (const x of R) {
+      // a leader that can't lead now (breached, paused...) stays paused; the trader resumes it later
+      try { await CG().resume(null, x.id, { by: 'system' }); } catch (e) { if (e && (e.status === 409 || e.status === 404)) continue; throw e; }
+      sendBell(x.user_id, 'Copying Resumed', `${CG().nameOf({ id: x.acct, kind: x.kind, fs_account: x.fs_account })}'s payout request is closed, so copying from it is on again, from the next order.`);
+    }
+  }
+  const onPayLock = () => { for (const ms of [300, 1500]) { const t = setTimeout(() => payLocks().catch((e) => warn('payout lock', e)), ms); if (t.unref) t.unref(); } };
   const DOWN = ['breached', 'passed', 'closed', 'paused'];
-  const onEvent = (e) => { if (e && DOWN.includes(e.kind)) accountDown(+e.acctId, e.kind).catch((x) => warn('down', x)); };
+  const onEvent = (e) => { if (e && DOWN.includes(e.kind)) accountDown(+e.acctId, e.kind, e.id ? 'ev-' + e.id : null).catch((x) => warn('down', x)); };
   const onLiq = (id) => { accountDown(+id, 'liquidated').catch((x) => warn('down', x)); };
   const onApplied = (x) => { for (const k of new Set((x && x.kinds) || [])) if (DOWN.includes(k)) accountDown(+x.acctId, k).catch((e) => warn('down', e)); };
-  // the leader's own risk settings closed its positions (loss limit or profit lock): the group pauses, once per hit
+  // the leader's own risk settings: the loss limit or profit lock closed its positions (the group pauses, once per hit); Max Trades Per
+  // Day or Lock Me Out cancelled its opening orders (nothing pauses: its closes are still copied). Either way the followers' copied
+  // pending entries are cancelled, once per lock (keyed by when it fired, so a restart never repeats one)
   const seenHit = new Map(); const lastLook = new Map();
   const onAcct = (id) => {
     const k = +id; if (!leaders || !leaders.has(k)) return; const now = Date.now(); if (now - (lastLook.get(k) || 0) < 1000) return; lastLook.set(k, now);
-    D().one('SELECT hit FROM trade_personal WHERE acct_id=$1 AND lock_until > now()', [k]).then((r) => {
-      const h = r && r.hit; if (!h) return null;
-      const at = ['loss', 'profit'].map((x) => h[x] && h[x].at).filter(Boolean).sort().pop(); if (!at || now - new Date(at).getTime() > 300000 || seenHit.get(k) === at) return null;
-      seenHit.set(k, at); return accountDown(k, 'personal');
+    D().one('SELECT hit, lock_until, out_until FROM trade_personal WHERE acct_id=$1 AND (lock_until > now() OR out_until > now())', [k]).then(async (r) => {
+      if (!r) return;
+      const h = (r.lock_until && new Date(r.lock_until).getTime() > now && r.hit) || {};
+      const fresh = (x) => x && x.at && now - new Date(x.at).getTime() <= 300000;
+      const flat = ['loss', 'profit'].map((x) => fresh(h[x]) && h[x].at).filter(Boolean).sort().pop();
+      if (flat && seenHit.get(k) !== flat) { seenHit.set(k, flat); await accountDown(k, 'personal', 'plock-' + k + '-' + flat); }
+      const locks = [fresh(h.trades) ? 'trades-' + h.trades.at : null, r.out_until && new Date(r.out_until).getTime() > now ? 'out-' + new Date(r.out_until).toISOString() : null].filter(Boolean);
+      if (!locks.length) return;
+      const role = await CG().roleOf(k); if (!role || role.role !== 'leader') return;
+      for (const l of locks) if (seenHit.get(k + ':' + l) !== true) { seenHit.set(k + ':' + l, true); await cancelFollowers(role.group, k, 'personal_lock', 'plock-' + k + '-' + l); }
     }).catch((e) => warn('personal', e));
   };
   // a group change (copygroups 'change'): the leaders again, and one 'copy' stream event { kind: 'group', action, group, by } to every
@@ -842,6 +889,8 @@ function create(deps) {
     await loadLeaders();
     const G = await D().all("SELECT DISTINCT group_id FROM copy_actions WHERE state <> 'done' AND created_at < now() - make_interval(secs => $1)", [o.orphanMs / 1000]);
     for (const g of G) if (!runs.has(+g.group_id)) kick(g.group_id);
+    // leaders with a payout request (and groups whose payout is over)
+    await payLocks().catch((e) => warn('payout lock', e));
     // stops not done: 'close' members (pendingCloses) and 'keep' members (pendingCancels: their copied pending orders)
     const P = (await CG().pendingCloses()).concat(await CG().pendingCancels());
     if (P.length) {
@@ -860,6 +909,7 @@ function create(deps) {
     if (started) return; started = true; stopped = false;
     const e = E(); e.on('event', onEvent); e.on('liquidated', onLiq); e.on('acct', onAcct);
     try { o.ingest().events.on('applied', onApplied); } catch (x) { /* no engine ingester here */ }
+    try { o.bridge().events.on('pay_lock', onPayLock); } catch (x) { /* no payout lock events here */ }
     CG().bus.on('change', onChange); HOOKS.add(onStop); hookOnce(CG());
     const tick = () => sweep().catch((x) => warn('sweep', x));
     timer = setInterval(tick, o.sweepMs); if (timer.unref) timer.unref(); setImmediate(tick);
@@ -868,6 +918,7 @@ function create(deps) {
     stopped = true; started = false; if (timer) clearInterval(timer); timer = null; HOOKS.delete(onStop);
     try { const e = E(); e.removeListener('event', onEvent); e.removeListener('liquidated', onLiq); e.removeListener('acct', onAcct); } catch (x) { /* not started */ }
     try { o.ingest().events.removeListener('applied', onApplied); } catch (x) { /* none */ }
+    try { o.bridge().events.removeListener('pay_lock', onPayLock); } catch (x) { /* none */ }
     try { CG().bus.removeListener('change', onChange); } catch (x) { /* none */ }
     for (const b of bells.values()) if (b.timer) clearTimeout(b.timer);
     const lc = lockConn; lockConn = null; held.clear(); if (lc) lc.then((c) => c.end()).catch(() => {});
@@ -875,7 +926,7 @@ function create(deps) {
   // wait until a group's (or every group's) queue is empty (tests, a clean shutdown)
   async function drain(gid) { for (let i = 0; i < 200; i++) { const L = gid != null ? [runs.get(+gid)].filter(Boolean) : [...runs.values()]; if (!L.length) return; await Promise.all(L.map((r) => r.p)); } }
 
-  return { wrap, kick, drain, sweep, start, stop, bus, loadLeaders, accountDown, stopQueue, groupChanged: onChange, started: () => started };
+  return { wrap, kick, drain, sweep, start, stop, bus, loadLeaders, accountDown, payLocks, personalCheck: onAcct, stopQueue, groupChanged: onChange, started: () => started };
 }
 
 // copygroups.onStop keeps every hook it is given: one dispatcher, registered once, hands each stop to the running fan-outs

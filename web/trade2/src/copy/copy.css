@@ -56,6 +56,10 @@ label.cp-row.off,.cp-row[aria-disabled=true]{cursor:default}
 .cp-tile{display:flex;flex:0 0 24px;width:24px}
 .cp-tile.off{filter:grayscale(1);opacity:.5}
 .cp-who{display:flex;flex-direction:column;gap:var(--sp-2);flex:1;min-width:0;font-size:13px}
+/* a long account name ends in one ellipsis ("Classic 2-Step 50K Comp…"), not one per part */
+.cp-who .ac-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-who .ac-name>span{display:inline;overflow:visible}
+.cp-who .ac-name>span+span{margin-left:var(--sp-4)}
 .cp-sub{font-size:11px;color:var(--mu);white-space:normal}
 .cp-staff{font-size:11px;line-height:1.45;color:var(--wa)}
 .cp-side{display:flex;flex-direction:column;align-items:flex-end;flex:0 0 auto;max-width:104px;text-align:right}

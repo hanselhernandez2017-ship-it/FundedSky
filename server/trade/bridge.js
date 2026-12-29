@@ -187,11 +187,15 @@ async function releaseIn(t, ta, p, actor) {
 // lock always matches the payouts table when the change commits. Audited as trade.pay_lock / trade.pay_unlock on T<id>.
 const LOCK_CANCEL = 'Cancelled: trading is paused while your payout is reviewed';
 const PAY_WORD = { paid: 'sent', denied: 'not approved', cancelled: 'cancelled' };
+// events 'pay_lock' (trade account id) after a lock was set or cleared: a nudge only, sent a moment later (the change commits with the
+// caller's transaction); Copy Trading re-reads pay_lock then (and its sweeper every few seconds anyway)
+const events = new (require('events'))(); events.setMaxListeners(20);
+const nudge = (ta, r) => { if (r && r.changed) setImmediate(() => { try { events.emit('pay_lock', +ta.id); } catch (e) { console.error('[trade] pay_lock listener', e && e.message); } }); return r; };
 async function payLockSync(t, ta, o = {}) {
   if (!ta || !ta.fs_account) return { locked: false, changed: false, cancelled: 0 };
   // PTE: server/pte/payouts.js lockSync keeps the same contract, audit rows and bell texts, plus the engine side (pay_lock stays set
   // while the engine account is CLOSE_ONLY for a final payout, until its worker reopens it; engine orders are cancelled by the worker)
-  if (ta.engine === 'pte') return PTE().lockSync(t, ta, o);
+  if (ta.engine === 'pte') return nudge(ta, await PTE().lockSync(t, ta, o));
   const open = await t.one('SELECT code FROM payouts WHERE account_id=$1 AND status = ANY($2) ORDER BY id LIMIT 1', [ta.fs_account, core().OPEN_PAY]);
   const want = open ? open.code : null; const had = ta.pay_lock || null;
   if (want === had) return { locked: !!want, code: want, changed: false, cancelled: 0 };
@@ -210,7 +214,7 @@ async function payLockSync(t, ta, o = {}) {
     const w = PAY_WORD[was && was.status] || (was && was.status) || 'closed';
     await core().notify(t, ta.user_id, `Trading resumed on ${ta.fs_account}`, `Payout ${had} was ${w}, so you can trade on this account again.`, 'account?acct=' + ta.fs_account);
   }
-  return { locked: !!want, code: want, changed: true, cancelled, from: had };
+  return nudge(ta, { locked: !!want, code: want, changed: true, cancelled, from: had });
 }
 // fn(t, tradeAcct, fsAccount) for a PTE trade account only (refuses an 'fs' one): server/pte/payouts.js withFs
 const withPte = (fsId, fn) => PTE().withFs(fsId, (t, ta, fs) => fn(t, ta, fs));
@@ -602,4 +606,4 @@ function stop() { stopped = true; for (const h of timers) { clearInterval(h); cl
 // quoteFor is set when this file loads too, so a caller that preloads works before start() (tests, scripts)
 PQ.quoteFor = quoteFor;
 
-module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, withPte, LOCK_CANCEL, preload, heldOf, inputsFor, quoteFor, drain, kick, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };
+module.exports = { PLATFORM, TRADE_CTA, tradeUrl, isPerps, use, attach, openFor, tradeOf, withFs, mirror, holdIn, releaseIn, payLockSync, payLockSweep, events, withPte, LOCK_CANCEL, preload, heldOf, inputsFor, quoteFor, drain, kick, deliverOne, handle, reconcile, nightly, openMissing, openMissingPhase2, changesText, fixComp, start, stop, _cache: CACHE, MAX_TRIES };

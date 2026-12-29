@@ -313,7 +313,7 @@ const cancelDone = async (memberId, q) => !!(await (q || db()).one('UPDATE copy_
 
 // Staff clear the staff lock of an account (Back Office): its latest stay in a group, in this group, switched off or stopped by staff.
 // A live member stays switched off (the trader can switch it back on); an account that left can join a group again. opt: { actor,
-// after(t, group) }. -> { changed, group view } (changed false: nothing to clear)
+// after(t, group) }. -> { changed, name, left, view } (changed false: nothing to clear; name: the account's, left: it had left the group)
 async function staffClear(groupId, acct, opt) {
   const o = opt || {};
   const out = await txn(async (t) => {
@@ -327,9 +327,9 @@ async function staffClear(groupId, acct, opt) {
     await t.q("UPDATE copy_members SET off_by='staff_cleared', updated_at=now() WHERE id=$1", [m.id]);
     await audit(t, o.actor || null, 'staff_clear', g, [m.acct_id], { by: 'staff', acct: +m.acct_id, name: nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), left: !!m.left_at });
     if (o.after) await o.after(t, g);
-    return { g, changed: true, view: await viewOf(t, g.id) };
+    return { g, changed: true, name: nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), left: !!m.left_at, view: await viewOf(t, g.id) };
   });
-  if (out.changed) emit('staff_clear', out.g, [], 'staff'); return { changed: out.changed, view: out.view };
+  if (out.changed) emit('staff_clear', out.g, [], 'staff'); return { changed: out.changed, name: out.name || null, left: !!out.left, view: out.view };
 }
 
 // pause (copies nothing until resumed) or resume. A group whose leader cannot trade stays paused.
@@ -361,15 +361,19 @@ async function resume(userId, groupId, opt) {
 }
 
 // ---------- reads ----------
-// the trader's groups (live; with ended: also the 20 that ended last) and the accounts that could join one now
+// the trader's groups (live; with ended: also the 20 that ended last), the accounts that could join one now, and the ones that
+// can't because of a staff lock (locked: [{ acct, name }])
 async function list(userId, opt) {
   const o = opt || {};
   const G = await db().all("SELECT * FROM copy_groups WHERE user_id=$1 AND status <> 'ended' ORDER BY id DESC", [userId]);
   const E = o.ended ? await db().all("SELECT * FROM copy_groups WHERE user_id=$1 AND status = 'ended' ORDER BY ended_at DESC, id DESC LIMIT 20", [userId]) : null;
   const free = await db().all(`${ACCT} WHERE ta.user_id=$1 AND ta.status='active' AND ta.kind IN ('eval','funded','practice')
     AND NOT EXISTS (SELECT 1 FROM copy_members m WHERE m.acct_id = ta.id AND m.left_at IS NULL) ORDER BY ta.kind = 'practice' DESC, ta.created_at DESC, ta.id DESC`, [userId]);
-  const out = { groups: await views(db(), G), available: free.filter((a) => !cannot(a)).map((a) => ({ acct: +a.id, name: nameOf(a), kind: a.kind, engine: a.engine || 'fs', start: +a.start_balance })),
-    maxFollowers: Object.assign({}, MAX) };
+  // staff-locked (latest stay switched off or stopped by FundedSky Support, not cleared): can't join, listed apart so setup greys them
+  const L = free.length ? await db().all('SELECT DISTINCT ON (acct_id) acct_id, off_by FROM copy_members WHERE acct_id = ANY($1::bigint[]) ORDER BY acct_id, id DESC', [free.map((a) => a.id)]) : [];
+  const lockedIds = new Set(L.filter((m) => m.off_by === 'staff').map((m) => String(m.acct_id)));
+  const out = { groups: await views(db(), G), available: free.filter((a) => !cannot(a) && !lockedIds.has(String(a.id))).map((a) => ({ acct: +a.id, name: nameOf(a), kind: a.kind, engine: a.engine || 'fs', start: +a.start_balance })),
+    locked: free.filter((a) => lockedIds.has(String(a.id))).map((a) => ({ acct: +a.id, name: nameOf(a) })), maxFollowers: Object.assign({}, MAX) };
   if (E) out.ended = await views(db(), E);
   return out;
 }

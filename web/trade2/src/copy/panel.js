@@ -28,7 +28,8 @@ const WHY = {
   'Payout Requested': 'It has a payout request, so it can\u2019t take new trades until that is paid, denied or cancelled.',
   Paused: 'This account is paused.',
   'In Another Group': 'Already leads (or follows) another Copy Trading group. An account can be in one group at a time.',
-  'Can\u2019t Copy Now': 'This account can\u2019t join right now.'
+  'Can\u2019t Copy Now': 'This account can\u2019t join right now.',
+  'Locked By Support': 'FundedSky Support stopped copying on this account. Contact Support for details.'
 };
 const whyTip = (a, why) => (why === 'Liquidated' && a.kind === 'practice' ? 'It was liquidated. Reset it to use it again.' : WHY[why] || '');
 
@@ -48,6 +49,8 @@ function refusal(ctx, a, engine) {
   if (s === 'passed') return 'Passed';
   if (s === 'closed') return 'Closed';
   if (s === 'liquidated') return 'Liquidated';
+  /* a staff lock (switched off or stopped by FundedSky Support, not cleared): never pickable */
+  if ((cs.locked || []).some((x) => x.acct === +num(a))) return 'Locked By Support';
   if (!(cs.available || []).some((x) => x.acct === +num(a))) return a.copy ? 'In Another Group' : s === 'paused' ? 'Paused' : a.payLock ? 'Payout Requested' : 'Can\u2019t Copy Now';
   if (a.payLock) return 'Payout Requested';
   if (engine && engineOf(a) !== engine) return 'Different Trading System';
