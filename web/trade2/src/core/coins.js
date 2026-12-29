@@ -1,5 +1,5 @@
 /* Asset logos. coinIcon(market | base, size?) returns an HTML string, first of:
-   1. for crypto, the coin's logo from cryptocurrency-icons (CC0-1.0, owner approved 2026-12-26);
+   1. for crypto, the coin's logo from cryptocurrency-icons (CC0-1.0, owner approved 2026-12-26; SOL after the engine's);
    2. the trading engine's logo for the market (owner, Dec 28 2026), served by our own server at /api/trade/logo/<id>
       (server/pte/logos.js; the market list row's logo, remembered here by setLogo so a bare id finds it too);
    3. a drawn FundedSky glyph (stocks, indices, commodities and coins with neither).
@@ -28,9 +28,11 @@ const GLYPHS = {
 
 /* coins with a logo file, web/trade2/coins/<base in lower case>.svg. Only bases whose logo in the set is the SAME asset the
    perp market trades: the set reuses some tickers for older, unrelated coins (ACT, BEAM, BLZ, OMNI), so those stay glyphs. */
-const FILES = new Set(('1INCH ALGO ANKR ANT APE ARDR ARK ATOM BAL BAND BAT BCH BNT BSV BTG BTT CHZ COMP CRV CVC DAI DASH DCR DENT DGB DOT ELF ENJ EOS ETC FIL FLUX FUN GAS GMT GNO GRT HOT ICP ICX IOST IOTX KMD KNC KSM LOOM LPT LRC LSK MANA MATIC MIOTA MKR MTL NANO NEO NMR OMG ONE ONT OXT PAXG POLY POWR QNT QTUM RAY REN REQ RLC RVN SAND SC SKL SNT SNX STEEM STORJ STX SUSHI SYS THETA TRX TUSD UMA UNI USDC USDT VET WAVES WAX WBTC XEM XLM XMR XTZ XVG YFI ZEC ZEN ZIL ZRX').split(' '));
+const FILES = new Set(('1INCH ALGO ANKR ANT APE ARDR ARK ATOM BAL BAND BAT BCH BNT BSV BTG BTT CHZ COMP CRV CVC DAI DASH DCR DENT DGB DOT ELF ENJ EOS ETC FIL FLUX FUN GAS GMT GNO GRT HOT ICP ICX IOST IOTX KMD KNC KSM LOOM LPT LRC LSK MANA MATIC MIOTA MKR MTL NANO NEO NMR OMG ONE ONT OXT PAXG POLY POWR QNT QTUM RAY REN REQ RLC RVN SAND SC SKL SNT SNX SOL STEEM STORJ STX SUSHI SYS THETA TRX TUSD UMA UNI USDC USDT VET WAVES WAX WBTC XEM XLM XMR XTZ XVG YFI ZEC ZEN ZIL ZRX').split(' '));
 /* the set's version: in the address so browsers cache the files for good. Change it whenever a file changes */
 const VER = '0.18.1';
+/* the set's mark for these is recoloured, so the engine's logo wins when there is one and the file is only the fallback */
+const ENGINE_FIRST = new Set(['SOL']);
 const ALIAS = { POL: 'MATIC', IOTA: 'MIOTA', WAXP: 'WAX', XBT: 'BTC' };
 /* "a thousand of" markets written with an upper case K (in market ids) */
 const KILO = ['KPEPE', 'KSHIB', 'KBONK', 'KFLOKI', 'KLUNC', 'KDOGS', 'KNEIRO'];
@@ -89,7 +91,7 @@ export function coinIcon(m, size = 20) {
     const file = own(ALIAS, coin) || coin;
     let ext = logoOf(obj && obj.logo) || EXT.get(id) || null;
     if (FAILED.has(ext)) ext = null;
-    if (crypto && FILES.has(file)) svg += '<img src="/static/coins/' + file.toLowerCase() + '.svg?v=' + VER + '" alt="" loading="lazy" decoding="async">';
+    if (crypto && FILES.has(file) && !(ext && ENGINE_FIRST.has(file))) svg += '<img src="/static/coins/' + file.toLowerCase() + '.svg?v=' + VER + '" alt="" loading="lazy" decoding="async">';
     else if (ext) {
       svg += '<img class="ext" src="' + esc(ext) + '" alt="" loading="lazy" decoding="async">';
       if (LOADED.has(ext)) cls += ' ld';

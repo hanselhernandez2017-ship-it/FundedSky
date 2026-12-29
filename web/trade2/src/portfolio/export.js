@@ -71,7 +71,7 @@ export function openExport(ctx, { kind = 'fills', days = 30 } = {}) {
           const rows = inRange(k, all, from, to);
           if (!rows.length) say('No ' + label.toLowerCase() + ' in this date range.');
           else {
-            download('fundedsky-' + file + '-' + String(account.id).replace(/[^A-Za-z0-9-]/g, '') + '-' + from + '-to-' + to + '.csv', toCsv(k, rows));
+            download('skyx-' + file + '-' + String(account.id).replace(/[^A-Za-z0-9-]/g, '') + '-' + from + '-to-' + to + '.csv', toCsv(k, rows));
             const cut = all.length >= MAX && timeOf(k, all[all.length - 1]) >= a;
             say('Downloaded ' + rows.length + (rows.length === 1 ? ' row.' : ' rows.') + (cut ? ' Only the newest ' + MAX.toLocaleString('en-US') + ' rows were read. Choose a shorter range for older ones.' : ''));
           }

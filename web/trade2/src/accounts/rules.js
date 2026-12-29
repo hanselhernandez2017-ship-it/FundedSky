@@ -1,5 +1,5 @@
 /* The account section under the ticket (design A), the full rules for the phone sheet and Account tab (variant 'page':
-   equity card with gauges, then each rule written out), and the phone rules strip. Values update in place, so an open
+   equity card with gauges (no graphs: owner, Dec 28 2026), then each rule written out), and the phone rules strip. Values update in place, so an open
    tooltip and focus survive ticks. */
 
 import { esc, on, setText } from '../core/dom.js';
@@ -7,7 +7,6 @@ import { usd, countdown, tone } from '../core/format.js';
 import { bindTips } from '../markets/tip.js';
 import { phaseLabel, statusPill, ruleRows, whole, gaugeHtml, paintGauge, WARN_AT } from './parts.js';
 import { confirmReset } from './switcher.js';
-import { paintEquity, hasEquity, isSample } from './equity.js';
 
 const TONE_TEXT = { sk: 'sk', ok: 'up', wa: 'wa', no: 'dn', '': '' };
 const width = (frac) => (Math.max(0, Math.min(1, frac || 0)) * 100).toFixed(1) + '%';
@@ -21,28 +20,23 @@ const resetLine = '<p class="ac-reset mu">Daily Reset In <span data-k="reset"></
 /* the loss rules show the room left; the target shows progress / target */
 const figure = (r) => '<b data-u></b>' + (r.key === 'target' ? ' <span class="mu">/ <span data-l></span></span>' : '');
 
-function compact(a, graph, sampled) {
-  /* takes whatever height the ticket leaves, so the column ends up full (see fitColumn) */
-  const fill = graph ? '<div class="ac-fill" hidden><div class="ac-eqg" data-k="graph"></div><span class="mu">Equity' + (sampled ? ' \u00b7 Sample History' : '') + '</span></div>' : '';
-  if (!a.rules) return idRow(a) + eqRow + practice + fill;
+function compact(a) {
+  if (!a.rules) return idRow(a) + eqRow + practice;
   const rows = ruleRows(a).map((r) => '<div class="ac-row" data-r="' + r.key + '" tabindex="0" data-tip=""><span>' + r.head + '</span><span class="ac-bar"><i></i></span><span class="ac-val">' + figure(r) + '</span>' + (r.key === 'target' ? '' : '<small class="ac-why-row mu" data-left></small>') + '</div>').join('');
-  return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + (a.rules.dailyLoss ? resetLine : '') + fill;
+  return idRow(a) + eqRow + rows + '<div class="ac-row ac-days"><span>Trading Days</span><span class="ac-val" data-k="days"></span></div>' + (a.rules.dailyLoss ? resetLine : '');
 }
 
-function full(a, graph, sampled) {
+function full(a) {
   const rows = ruleRows(a);
-  const eqGraph = graph ? '<div class="ac-eqg" data-k="graph"></div><span class="ac-key mu"><i class="start"></i>Starting Balance' + (a.rules ? '<i class="floor"></i>Max Loss Floor' : '') + (sampled ? '<span class="pill">Sample History</span>' : '') + '</span>' : '';
-  const hero = '<div class="ac-hero">' + idRow(a) + eqRow + '<span class="ac-sub mu" data-k="sub"></span>' + eqGraph + (a.rules ? '<div class="ac-gs">' + rows.map((r) => gaugeHtml(r)).join('') + '</div>' : '') + '</div>';
+  const hero = '<div class="ac-hero">' + idRow(a) + eqRow + '<span class="ac-sub mu" data-k="sub"></span>' + (a.rules ? '<div class="ac-gs">' + rows.map((r) => gaugeHtml(r)).join('') + '</div>' : '') + '</div>';
   if (!a.rules) return hero + practice + '<p class="ac-why" data-k="why" hidden></p>';
   const rules = rows.map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + r.head + '</b><span>' + figure(r) + '</span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left' + (r.key === 'target' ? '' : ' mu') + '" data-left></b><p class="mu" data-tx></p></section>').join('');
   return hero + '<p class="ac-why" data-k="why" hidden></p>' + rules + '<section class="ac-rule"><div class="ac-rh"><span>Trading Days</span><b data-k="days"></b></div><p class="mu">Days on which you traded.</p></section>' + (a.rules.dailyLoss ? resetLine : '');
 }
 
 /* Desktop ticket column: the account section never makes the ticket scroll if a smaller form of it would avoid that.
-   0 = full (plus an equity graph in any height left over), then the same drawn tighter, 1 = three short columns, 2 = equity line only, 3 = put away, used
+   0 = full, then the same drawn tighter, 1 = three short columns, 2 = equity line only, 3 = put away, used
    only when that is what stops the ticket scrolling (a banner and TP / SL at once). */
-const MIN_FILL = 48;
-const MAX_FILL = 180;
 
 function naturalHeight(box) {
   const top = box.getBoundingClientRect().top - box.scrollTop;
@@ -54,13 +48,10 @@ function naturalHeight(box) {
   return Math.ceil(bottom + parseFloat(getComputedStyle(box).paddingBottom));
 }
 
-/* graph: false while there is no history to draw (a flat line says nothing) */
-function fitColumn(el, graph) {
+function fitColumn(el) {
   const side = el.parentElement;
   const ticket = side && side.querySelector('.t2-ticket');
   if (!ticket) return;
-  const fill = el.querySelector('.ac-fill');
-  if (fill) fill.hidden = true;
   el.classList.remove('snug', 'l1', 'l2', 'l3');
   /* stacked layouts let the page scroll, so there is nothing to fit */
   if (getComputedStyle(ticket).overflowY === 'visible') return;
@@ -70,11 +61,6 @@ function fitColumn(el, graph) {
   if (el.offsetHeight > room) el.classList.replace('snug', 'l1');
   if (el.offsetHeight > room) el.classList.replace('l1', 'l2');
   if (el.offsetHeight > room && room >= 0) el.classList.add('l3');
-  const spare = room - el.offsetHeight;
-  if (!graph || !fill || el.classList.contains('snug') || el.classList.contains('l1') || el.classList.contains('l2') || el.classList.contains('l3') || spare < MIN_FILL) return;
-  fill.hidden = false;
-  /* 26px is the caption and the space above and below the graph */
-  fill.firstElementChild.style.height = Math.min(MAX_FILL, spare - 26) + 'px';
 }
 
 export function mountRulesCard(el, ctx, opts) {
@@ -91,7 +77,7 @@ export function mountRulesCard(el, ctx, opts) {
       key = next;
       if (!signedIn) el.innerHTML = '<div class="ac-out"><b>Practice Account</b><span class="mu">Start with $50,000 simulated. Sign in to trade.</span></div>';
       else if (!a) el.innerHTML = '<div class="empty"><b>No Account</b>Get an account to start trading.</div>';
-      else el.innerHTML = page ? full(a, hasEquity(ctx), isSample(ctx)) : compact(a, hasEquity(ctx), isSample(ctx));
+      else el.innerHTML = page ? full(a) : compact(a);
     }
     if (!a) { queueFit(); return; }
     const q = (k) => el.querySelector('[data-k="' + k + '"]');
@@ -129,7 +115,6 @@ export function mountRulesCard(el, ctx, opts) {
       why.hidden = a.status === 'active' || !a.statusReason;
       setText(why, why.hidden ? '' : a.statusReason);
     }
-    if (page) { paintEquity(ctx, q('graph'), a, { w: 320, h: 88, floor: true }); return; }
     queueFit();
   };
   let queued = 0;
@@ -137,10 +122,7 @@ export function mountRulesCard(el, ctx, opts) {
     if (page || queued) return;
     queued = requestAnimationFrame(() => {
       queued = 0;
-      const a = ctx.store.get().session.signedIn ? ctx.account() : null;
-      fitColumn(el, !!a && (a.tradingDays > 0 || a.equity !== a.startBalance));
-      const graph = el.querySelector('.ac-fill:not([hidden]) [data-k="graph"]');
-      if (a && graph) paintEquity(ctx, graph, a, { w: 288, h: graph.clientHeight });
+      fitColumn(el);
     });
   }
   /* the ticket grows and shrinks on its own (TP / SL, order type, errors), and the column with the window */

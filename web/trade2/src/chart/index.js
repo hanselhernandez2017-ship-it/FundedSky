@@ -1032,7 +1032,7 @@ function mountChart(el, ctx, opts) {
     try { c = chart.takeScreenshot(true); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
     const m = mkt();
     const d = new Date(ctx.now());
-    const stamp = 'FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+    const stamp = 'SkyX by FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
     const g = c.getContext('2d');
     const k = c.width / Math.max(1, box.clientWidth);
     const tsH = chart.timeScale().height();
@@ -1040,7 +1040,7 @@ function mountChart(el, ctx, opts) {
     g.fillStyle = t.fa;
     g.textBaseline = 'bottom';
     g.fillText(stamp, 10 * k, c.height - (tsH + 8) * k);
-    const name = 'FundedSky_' + pairName(m.id) + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
+    const name = 'SkyX_' + pairName(m.id) + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
     c.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);

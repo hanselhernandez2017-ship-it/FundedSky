@@ -110,3 +110,6 @@
 .bk-2 .bk-bids .bk-r b{left:8px}.bk-2 .bk-asks .bk-r b{left:auto;right:8px}
 .bk-ph .bk-mid{flex:0 0 40px}
 @media (max-width:767px){.bk-tr .bk-list{overflow:visible}.bk-tr{height:auto;min-height:240px}}
+/* phone: 32px targets around the small switches */
+html.t2-phone .bk-seg button,html.t2-phone .bk-chip{position:relative}
+html.t2-phone .bk-seg button::after,html.t2-phone .bk-chip::after{content:"";position:absolute;inset:-4px 0}

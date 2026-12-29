@@ -298,3 +298,5 @@ html[data-theme=light] .tk-tipline{background:var(--p1);box-shadow:inset 0 0 0 1
   .tk-sheet .tk-oc{margin-left:auto}
 }
 @media (max-width:359px){.tk-sheet .tk-pair{grid-template-columns:minmax(0,1fr)}}
+/* phone: 32px targets around the leverage presets */
+html.t2-phone .tk-levs .tk-ticks button::after{content:"";position:absolute;inset:-4px -2px}

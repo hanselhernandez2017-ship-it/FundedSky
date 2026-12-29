@@ -30,7 +30,7 @@ function mountCard(el, ctx, trade) {
   let turn = 0;
   let gone = false;
   const theme = () => chosen.theme || ctx.store.get().theme;
-  const name = () => 'fundedsky-' + pairName(trade.market).toLowerCase() + '-' + trade.side + '.png';
+  const name = () => 'skyx-' + pairName(trade.market).toLowerCase() + '-' + trade.side + '.png';
   const file = () => new File([blob], name(), { type: 'image/png' });
   const share = canShare && navigator.canShare({ files: [new File([new Uint8Array(1)], 'card.png', { type: 'image/png' })] });
   const acts = [share && ['share', 'Share'], canCopy && ['copy', 'Copy Image'], !inFrame && ['download', 'Download PNG']].filter(Boolean);
