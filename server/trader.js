@@ -416,4 +416,4 @@ async function live(user) {
   return { accounts: out, at: Date.now() };
 }
 
-module.exports = { live, migrateOrderNames, certId, certIdOld, boot, acctView, certOff, LIFE, lifeCerts, myCodes, pointsPage };
+module.exports = { live, perpsLive, migrateOrderNames, certId, certIdOld, boot, acctView, certOff, LIFE, lifeCerts, myCodes, pointsPage };
