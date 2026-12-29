@@ -14,7 +14,7 @@ const EventEmitter = require('events');
 const deadStream = () => Object.assign(new EventEmitter(), { market: () => () => {}, start() {}, stop() {} });
 
 test('ticker(id, account) does not join an in-flight bulk read; same or lower priority still joins', async (t) => {
-  const F = await fake.start({ port: 0, delayMs: 0 });
+  const F = await fake.start({ port: 0, delayMs: 0, bases: ['BTC', 'ETH', 'SOL'] });
   delete process.env.PTE_BASE;
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
   const calls = [];
@@ -26,7 +26,7 @@ test('ticker(id, account) does not join an in-flight bulk read; same or lower pr
       return tk && o.prio === 'bulk' && r && r.data ? Object.assign({}, r, { data: Object.assign({}, r.data, { ts: Date.now() - 60000, bid: '1', ask: '1', last: '1', mark: '1' }) }) : r;
     }
   });
-  const M = market.create({ client: slow, createStream: deadStream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10 }), ours: null, tickerMs: 10, fillWaitMs: 50, log: () => {} });
+  const M = market.create({ client: slow, offered: null, createStream: deadStream, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10 }), ours: null, tickerMs: 10, fillWaitMs: 50, log: () => {} });
   t.after(async () => { M.stop && M.stop(); await F.stop(); });
   // the market list starts the background refill ('bulk', held 3 s) and answers after fillWaitMs
   await M.markets();

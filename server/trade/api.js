@@ -28,6 +28,8 @@ const PTE = () => require('../pte/tradeapi');
 const isPte = (a) => !!a && a.engine === 'pte';
 // market logos from the engine's instrument list (memory only, filled when server/pte/market.js reads the list; no engine call here)
 const LOGOS = () => require('../pte/logos');
+// the markets SkyX offers (the trading engine's list, server/trade/offered.js)
+const OFF = () => require('./offered');
 // aka: the old ids of a market (a stock, index or commodity was AAPL-PERP on trading engine accounts before Dec 28 2026, now
 // XYZ-AAPL-PERP on both engines: server/pte/instruments.js aliases). Trade 2 moves stars, alerts, drawings and links saved under them.
 const AKA = (id) => require('../pte/instruments').aliases(id).slice(1);
@@ -114,7 +116,7 @@ function codeOf(st, msg) {
   if (st === 403) return 'forbidden';
   const POL = require('./policy');
   if (m === POL.MSG.halted || / is halted\b/.test(m)) return 'halted';
-  if (m === POL.MSG.close_only) return 'close_only';
+  if (m === POL.MSG.close_only || m === require('./offered').MSG) return 'close_only';
   if (/^Trading is paused while your payout/.test(m)) return 'pay_lock';
   if (/^New trades are locked by /.test(m)) return 'personal_lock';
   if (/^Rule checks on this account are waiting/.test(m)) return 'checks_wait';
@@ -220,8 +222,10 @@ function mount(app, { h, limit }) {
   const pteOf = async (req) => { if (!req.user || req.user.status !== 'active') return null; const id = acctParam(req); if (!id) return null; const a = await db().one('SELECT * FROM trade_accounts WHERE id=$1 AND user_id=$2', [id, req.user.id]); return isPte(a) ? a : null; };
   const priv = (res, s) => res.set('Cache-Control', `private, max-age=${s}`);
 
-  // status: the board's 'open' | 'close_only' | 'halted'; halted: a stale feed or a board halt (no orders, fills or triggers)
-  const mstat = (id) => ENG().statusNow(id);
+  // status: the board's 'open' | 'close_only' | 'halted'; halted: a stale feed or a board halt (no orders, fills or triggers).
+  // A market SkyX no longer offers (server/trade/offered.js) reads as close_only when the board has it open: both pages then show
+  // their close-only state for a position still held in it (the engine refuses new exposure with offered.MSG either way)
+  const mstat = (id) => { const s = ENG().statusNow(id); return s === 'open' && !OFF().has(id) ? 'close_only' : s; };
   // A market row. c: the engine's trade.cfg (fees, minimum order); s24: { high, low } over 24 h when known (else null).
   // pxDec / tick: Hyperliquid's price rule at the current mark (5 significant figures, at most 6 - szDec decimals), so they change
   // as the price crosses a power of ten; sizeStep 10^-szDec. takerFee / makerFee are fractions of notional (4.5 bps -> 0.00045), the pair for the market's class (engine.feesFor).
@@ -244,8 +248,13 @@ function mount(app, { h, limit }) {
     return H24.p;
   };
   const quoteOut = (id, q) => { if (!q) return q; const st = mstat(id); return Object.assign({}, q, { status: st }, st === 'halted' && !q.halted ? { halted: true, haltWhy: 'halted by FundedSky' } : {}); };
-  app.get('/api/trade/markets', h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().markets(); } pub(res, 2); const F = FEED(); const E = ENG(); await E.controls(); const [c, hl] = await Promise.all([E.config(), highLow()]);
-    return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: F.list().map((i) => marketRow(i, c, hl.get(i.id))), trending: F.trending(), feed: F.name, haltAll: E.marketStatus().all }; }));
+  // Our feed's list holds only the markets the trading engine offers (server/trade/offered.js): the engine's own pairs that we also
+  // price. A market we price but the engine does not list (removed Dec 28 2026) is left out here, so it is in no list, search or
+  // picker; it still answers ticker, book, candles and the stream so a position in it can be watched and closed. The engine's pairs
+  // we do not price are shown to engine accounts only (their list is the engine's, PTE().markets()).
+  app.get('/api/trade/markets', h(async (req, res) => { if (await pteOf(req)) { priv(res, 2); return PTE().markets(); } pub(res, 2); const F = FEED(); const E = ENG(); await Promise.all([E.controls(), OFF().ensure()]); const [c, hl] = await Promise.all([E.config(), highLow()]);
+    const L = F.list().filter((i) => OFF().has(i.id)); const top = new Set(L.map((i) => i.id));
+    return { cats: INS.CATS.map((k) => ({ id: k, name: INS.CAT_NAME[k] })), markets: L.map((i) => marketRow(i, c, hl.get(i.id))), trending: F.trending(F.list().length).filter((id) => top.has(id)).slice(0, 12), feed: F.name, haltAll: E.marketStatus().all }; }));
   // GET /api/trade/logo/:id: the market's logo from the engine's instrument list, read and checked by our server (server/pte/logos.js:
   // https to public hosts only, size and type limits, SVG without script, cached a day). Public; 404 when there is none. The
   // headers keep an SVG opened on its own from running anything.
@@ -394,7 +403,7 @@ function mount(app, { h, limit }) {
   }
   function openStream(req, res, acctId) {
     // a market asked for is that market or nothing (never another market's prices under its name); the top trending one only when none was asked
-    const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(1)[0] || 'BTC-PERP');
+    const F = FEED(); const E = require('./engine').get(); const want = clean(req.query.m, 60); const ins = want ? (INS.ID_RE.test(want) ? F.instrument(want) : null) : F.instrument(F.trending(F.list().length).find((id) => OFF().has(id)) || 'BTC-PERP');
     const iv = HL.INTERVALS.includes(req.query.iv) ? req.query.iv : '15m';
     const ip = String(req.ip || ''); const n = PER_IP.get(ip) || 0;
     // a market not (or no longer) listed: the stream still opens with hello { market: null, unavailable } and carries mids and the

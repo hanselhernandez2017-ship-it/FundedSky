@@ -21,8 +21,8 @@
 //   orders    at most trade.cfg maxOpenOrders (50) open orders; at least trade.cfg minNotional ($10) of value (not reduce-only)
 //   size      prop class cap as notional: |position after, with this market's waiting orders on the same side| x price <= equity x
 //             leverage cap for that market's class (rules.levCap: stocks and indices equity, commodities metals_energy, never
-//             above the engine instrument's maxLeverage or our thin-market ceiling); open-interest cap (policy.preOrder) on our
-//             Hyperliquid feed's open interest; a market missing there refuses new exposure (fails closed)
+//             above the engine instrument's maxLeverage or our thin-market ceiling); open-interest cap (policy.preOrder, oiOf): our
+//             Hyperliquid feed's open interest, else the engine's, else a fixed USD cap (kv trade.markets oiUsd, default $10,000)
 // Orders that only make a position smaller pass the size gates (a rule change must never trap a trader in a position).
 //
 // Uncertain answers (timeout, dropped connection, 5xx on a POST): the order is looked up by its clientOrderId and never sent
@@ -186,6 +186,16 @@ function create(deps) {
     return Math.max(0, Math.min(cap, ins.maxLev || cap));
   }
   async function cfg() { const e = E(); await e.controls(); return e.config(); }
+  // Where a market's open-interest cap comes from (Dec 28 2026), in this order:
+  //   feed    our Hyperliquid feed prices the same market and has its open interest: the plan's share of it (policy.oiFrac)
+  //   engine  the engine's ticker carries open interest (market.js quote.oi; the spec has none today): the same share of that
+  //   fixed   neither: a fixed cap in USD, kv trade.markets["<MARKET-ID>"].oiUsd or policy.FIXED_OI_USD ($10,000)
+  // -> { src, quote (for policy.preOrder), capUsd (fixed only) }. eq: the engine quote already read (else read here).
+  function oiOf(ins, fi, eq, markets) {
+    let fq = null; try { fq = fi ? o.feed().quote(ins.id) : null; } catch (err) { fq = null; }
+    let q = eq; if (!q && !(fq && +fq.oi > 0)) { try { q = M().quote(ins.id); } catch (err) { q = null; } }
+    return POL.oiSource(ins.id, fq, q, markets);
+  }
   const thinOi = (fi, c) => { try { return fi && E().thinOf(fi) && c.thinOiPct > 0 ? Math.min(1, c.thinOiPct / 100) : null; } catch (e) { return null; } };
 
   // ---------- account ----------
@@ -378,10 +388,9 @@ function create(deps) {
         .reduce((t, x) => t + Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)), 0);
       const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(psz + dirn * (sz + waiting));
       if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
-      // open-interest cap on our Hyperliquid feed (no figure there: new exposure is refused, policy.preOrder)
-      const fi = feedIns(ins.id); let fq = null; try { fq = fi ? o.feed().quote(ins.id) : null; } catch (err) { fq = null; }
-      const markets = (await e.controls()).markets;
-      POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: fq || {}, posSz: psz, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
+      // open-interest cap (oiOf): our Hyperliquid feed's figure, else the engine's own, else a fixed USD cap; never none
+      const fi = feedIns(ins.id); const markets = (await e.controls()).markets; const src = oiOf(ins, fi, q, markets);
+      POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: psz, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
     }
     return { sz, psz, dirn, refPx, q };
   }
@@ -544,10 +553,12 @@ function create(deps) {
     const ins = await insOf(String(market || '')); const c = await cfg(); const fi = feedIns(ins.id); const th = fi ? E().thinOf(fi) : null;
     const out = { market: ins.id, maxLev: capOf(a, ins), marketMaxLev: ins.maxLev, thin: th || null, thinMaxLev: th ? Math.max(1, Math.floor(c.thinMaxLev) || 1) : null, thinOiPct: th ? c.thinOiPct : null,
       execDelayMs: null, depthWindowMs: null, oiPct: null, oiCap: null, oiCapUsd: null, engine: 'pte' };
-    const frac = POL.oiFrac(a.rules, ins.id, (await E().controls()).markets, thinOi(fi, c));
+    const markets = (await E().controls()).markets; const src = oiOf(ins, fi, null, markets); out.oiSource = src.src;
+    if (src.src === 'fixed') { out.oiCapUsd = Math.round(src.capUsd); return out; }
+    const frac = POL.oiFrac(a.rules, ins.id, markets, thinOi(fi, c));
     if (frac) {
-      out.oiPct = r6(frac * 100); let q = null; try { q = fi ? o.feed().quote(ins.id) : null; } catch (e) { q = null; }
-      if (q && +q.oi > 0) { out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px); }
+      out.oiPct = r6(frac * 100); const q = src.quote;
+      out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px);
     }
     return out;
   }

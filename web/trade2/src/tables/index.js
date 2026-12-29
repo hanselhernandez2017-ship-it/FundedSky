@@ -608,7 +608,8 @@ function mountTables(el, ctx, opts) {
     on(el, 'click', '[data-days]', (e, b) => { view.range = b.dataset.days; paint(); }),
     on(el, 'click', '[data-signin]', (e) => { e.preventDefault(); ctx.signIn(); }),
     ctx.store.watch(['accountId', 'session'], watch),
-    ctx.store.watch(['accounts'], () => paint()),
+    /* heldAt: a held market's row arrived (boot.js heldMarket), so its decimals and name replace the stand-in */
+    ctx.store.watch(['accounts', 'heldAt'], () => paint()),
     ctx.store.watch(['market', 'prefs'], () => paint(true)),
     ctx.store.watch(['conn'], () => paint()),
     /* repaint only when a market opens, pauses or turns close only */

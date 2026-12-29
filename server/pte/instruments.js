@@ -4,18 +4,20 @@
 // Ours (server/trade/instruments.js)        PTE (Instrument.instrumentId, kind PERPETUAL_LINEAR)
 //   BTC-PERP                           <->    BTCUSDT-PERP
 //   KPEPE-PERP (Hyperliquid kPEPE)     <->    1000PEPEUSDT-PERP   (both are 1,000 PEPE per unit; confirm with the engine team)
-//   XYZ-AAPL-PERP (HIP-3 stocks etc.)  <->    AAPL-PERP (base AAPL, quote USD): an engine instrument in the engine's stock form
-//                                             (quote USD, or the instrumentId is exactly <BASE>-PERP) whose base is on our stock,
-//                                             index or commodity list (trade/instruments.js XYZ) is our feed's XYZ-<SYM>-PERP, so its
-//                                             category (tab), leverage class, maximum leverage and fee class are the same as on our
-//                                             engine (owner, Dec 28 2026). A USDT / USDC instrument is always crypto, also when its
-//                                             base is on a list: SPXUSDT-PERP (the SPX6900 coin) is SPX-PERP, never the S&P 500's
-//                                             XYZ-SPX-PERP. An explicit override still wins.
+//   XYZ-AAPL-PERP (HIP-3 stocks etc.)  <->    AAPLUSDT-PERP (base AAPL): every live engine instrument is quoted in USDT, stocks
+//                                             too, so the class comes from the reviewed market table (server/pte/classes.js), not
+//                                             the quote: a base the table classes as a stock, index or commodity is our
+//                                             XYZ-<SYM>-PERP (WTIOIL -> XYZ-CL-PERP, SKHY -> XYZ-SKHX-PERP, SP500 -> XYZ-SP500-PERP),
+//                                             so its tab, leverage class, maximum leverage and fee class are the same as on our
+//                                             engine (owner, Dec 28 2026). A crypto base, or one the table does not know, is
+//                                             <SYM>-PERP (SPX = the SPX6900 coin -> SPX-PERP); an unknown base is logged once for
+//                                             review. The quote does not matter (AAPL-PERP, AAPLUSD-PERP, AAPLUSDT-PERP map alike).
+//                                             An explicit override still wins.
 //
-// Old ids (before Dec 28 2026 the engine's AAPL-PERP was our AAPL-PERP, classed as crypto): canon('AAPL-PERP') -> 'XYZ-AAPL-PERP' and
-// aliases('XYZ-AAPL-PERP') -> ['XYZ-AAPL-PERP', 'AAPL-PERP'], so rows and links saved under the old id still resolve (trade_fills
-// rows are never rewritten: the table refuses UPDATE). canon is for an id no current list has: callers look the id up as it is
-// first (SPX-PERP can be a listed crypto market).
+// Old ids (before Dec 28 2026 the engine's AAPLUSDT-PERP was our AAPL-PERP, classed as crypto): canon('AAPL-PERP') -> 'XYZ-AAPL-PERP'
+// (canon('WTIOIL-PERP') -> 'XYZ-CL-PERP') and aliases('XYZ-AAPL-PERP') -> ['XYZ-AAPL-PERP', 'AAPL-PERP'], so rows and links saved under
+// the old id still resolve (trade_fills rows are never rewritten: the table refuses UPDATE). canon is for an id no current list has:
+// callers look the id up as it is first (SPX-PERP is a listed crypto market).
 //
 // The engine's instrument list (GET /v1/instruments) is the truth: pass it to map() and every id resolves from Instrument.base and
 // .quote. Without a list, toPte() falls back to the <SYM>USDT-PERP convention for main-dex crypto only and returns null for anything
@@ -24,6 +26,7 @@
 'use strict';
 const rules = require('../rules');
 const INS = require('../trade/instruments');
+const CLS = require('./classes');
 
 const QUOTES = ['USDT', 'USDC', 'USD'];
 // Hyperliquid's k-prefixed coins are 1,000 units of the coin, as Binance-style 1000<SYM> contracts are
@@ -36,14 +39,20 @@ const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const symFromBase = (b) => { b = up(b); return /^1000[A-Z0-9]+$/.test(b) ? 'K' + b.slice(4) : b; };
 const baseFromSym = (s) => { s = up(s); const m = K_PREFIX.exec(s); return m && ['KPEPE', 'KSHIB', 'KBONK', 'KFLOKI', 'KLUNC', 'KDOGS', 'KNEIRO'].includes(s) ? '1000' + m[1] : s; };
 
-// Our id for a stock, index or commodity symbol (on the xyz lists), else null: 'AAPL' -> 'XYZ-AAPL-PERP'
-const tradfiId = (sym) => { const s = up(sym); return s && INS.catOf('xyz', s) ? 'XYZ-' + s + '-PERP' : null; };
+// Our id for a stock, index or commodity: by the engine's market table first (an engine base: 'WTIOIL' -> 'XYZ-CL-PERP'; a crypto base
+// such as SPX -> null), else a symbol on the xyz lists ('LLY' -> 'XYZ-LLY-PERP'), else null
+const tradfiId = (sym) => { const s = up(sym); if (!s) return null; const r = CLS.ofBase(s); if (r) return r.cat === 'crypto' ? null : r.id; return INS.catOf('xyz', s) ? 'XYZ-' + s + '-PERP' : null; };
 // Our current id for any id we ever used for an engine instrument: the old one-part id of a stock, index or commodity
-// ('AAPL-PERP') becomes its xyz id; every other id (crypto, already xyz, not an id) comes back unchanged (upper case when it is an id)
+// ('AAPL-PERP', 'WTIOIL-PERP') becomes its xyz id; every other id (crypto, already xyz, not an id) comes back unchanged (upper case when it is an id)
 function canon(id) { const o = parseOurs(id); if (!o) return String(id == null ? '' : id); if (!o.dex) { const t = tradfiId(o.sym); if (t) return t; } return up(id); }
-// Every id a market of ours may be saved under: [id, old] for a current stock, index or commodity id (XYZ-AAPL-PERP), [id] for any
-// other id (a one-part id is never widened: SPX-PERP can be a crypto market of its own)
-function aliases(id) { const c = up(id); const o = parseOurs(c); return o && o.dex === 'XYZ' && tradfiId(o.sym) === c ? [c, o.sym + '-PERP'] : [String(id == null ? '' : id)]; }
+// Every id a market of ours may be saved under: [id, old one-part ids] for a current stock, index or commodity id (XYZ-AAPL-PERP ->
+// AAPL-PERP; XYZ-CL-PERP -> WTIOIL-PERP, the engine's base), [id] for any other id (a one-part id is never widened: SPX-PERP is a
+// crypto market of its own)
+function aliases(id) {
+  const c = up(id); const o = parseOurs(c); if (!o || o.dex !== 'XYZ') return [String(id == null ? '' : id)];
+  const r = CLS.ofId(c); const old = r ? [r.base + '-PERP'] : tradfiId(o.sym) === c ? [o.sym + '-PERP'] : [];
+  return [c].concat(old.filter((x) => x !== c && canon(x) === c));
+}
 
 // Split one of our ids: { dex: '' | 'XYZ', sym } or null
 function parseOurs(id) {
@@ -72,12 +81,16 @@ function parsePte(x) {
   if (parts.length !== 1) return null;
   const pair = parts[0]; const q = QUOTES.find((qq) => pair.endsWith(qq) && pair.length > qq.length);
   if (q) return { base: pair.slice(0, -q.length), quote: q, kind: 'PERPETUAL_LINEAR', id: String(x) };
-  // the engine's stocks, indices and commodities are <SYM>-PERP with no quote in the id (AAPL-PERP): read as quoted in USD, so
-  // a bare id (a webhook or position before the list loads) maps the same way as the listed instrument
+  // a bare <BASE>-PERP id with no quote (AAPL-PERP): only a base the market table or the xyz lists know, read as quoted in USD
   return tradfiId(pair) ? { base: pair, quote: 'USD', kind: 'PERPETUAL_LINEAR', id: String(x) } : null;
 }
 
-// Why an engine instrument does not map to one of our perps, or { ours } when it does. For the diagnostics page and map().
+// An engine base the market table does not know: shown as crypto, one log line per base (Back Office diagnostics lists them too)
+const unknownSaid = new Set();
+function unknownBase(base, pid) { const b = up(base).slice(0, 30); if (unknownSaid.has(b) || unknownSaid.size > 500) return; unknownSaid.add(b); console.log('[pte] engine base ' + b + ' (' + String(pid).slice(0, 40) + ') is not in the market table (server/pte/classes.js): shown as crypto until it is reviewed'); }
+
+// Why an engine instrument does not map to one of our perps, or { ours } (unclassed: true for a base the table does not know) when
+// it does. For the diagnostics page and map().
 function explain(x, overrides) {
   const pid = isObj(x) ? String(x.instrumentId || '') : String(x == null ? '' : x);
   if (!pid) return { reason: 'no instrumentId' };
@@ -86,10 +99,10 @@ function explain(x, overrides) {
   const p = parsePte(x);
   if (!p) return { reason: isObj(x) ? 'cannot read base/quote (base ' + JSON.stringify(x.base == null ? null : String(x.base).slice(0, 20)) + ', quote ' + JSON.stringify(x.quote == null ? null : String(x.quote).slice(0, 20)) + ', id not <BASE><QUOTE>-PERP)' : 'id is not <BASE><QUOTE>-PERP' };
   if (p.kind !== 'PERPETUAL_LINEAR') return { reason: 'kind ' + p.kind.slice(0, 30) + ' is not a linear perpetual' };
-  // the engine's stock form only (quote USD, or the bare <BASE>-PERP id); USDT / USDC is crypto whatever the base
-  const pid0 = up(isObj(x) ? x.instrumentId : x); const stockForm = p.quote === 'USD' || pid0 === up(p.base) + '-PERP';
-  const sym = symFromBase(p.base); const id = (stockForm && tradfiId(sym)) || sym + '-PERP';
-  return ID_RE.test(id) ? { ours: id } : { reason: 'base ' + p.base.slice(0, 30) + ' is not a valid symbol of ours' };
+  // the class is the market table's (server/pte/classes.js), whatever the quote; a base it does not know is crypto, logged once
+  const row = CLS.ofBase(p.base); if (!row) unknownBase(p.base, pid);
+  const id = row ? row.id : symFromBase(p.base) + '-PERP';
+  return ID_RE.test(id) ? Object.assign({ ours: id }, row ? {} : { unclassed: true }) : { reason: 'base ' + p.base.slice(0, 30) + ' is not a valid symbol of ours' };
 }
 
 // Our id for an engine instrument (object or id), or null when it is not one of our perps (FUTURE, unknown shape, or a base that

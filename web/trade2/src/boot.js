@@ -121,10 +121,35 @@ async function start(setup) {
 
   const router = createRouter(store, { knownMarket: (id) => listed.has(id), defaultMarket: home, aliasOf });
 
+  /* A market an account still holds that the list leaves out (SkyX no longer offers it, Dec 28 2026: positions and orders can
+     still be closed and cancelled). Until its row is read once (engine.getMarket), a stand-in from its id keeps the tables,
+     closing and alerts working; the row then replaces it (store heldAt repaints the tables). It never joins `listed`, so it is
+     in no list, search, picker, star or link. */
+  const heldRead = new Set();
+  function heldMarket(id) {
+    if (typeof id !== 'string' || !/^([A-Z0-9]+-)?[A-Za-z0-9]+-PERP$/.test(id)) return undefined;
+    if (engine.getMarket && !heldRead.has(id)) {
+      heldRead.add(id);
+      engine.getMarket(id).then((m) => {
+        if (!m) { setTimeout(() => heldRead.delete(id), 30000); return; }
+        if (byId.has(id)) return;
+        byId.set(id, { ...m, listed: false });
+        store.set({ heldAt: Date.now() });
+      }).catch(() => setTimeout(() => heldRead.delete(id), 30000));
+    }
+    const p = id.split('-');
+    const base = p.length > 2 ? p[1] : p[0];
+    return { id, base, quote: 'USD', name: base, category: p.length > 2 ? 'stocks' : 'crypto', tick: 0.0001, priceDecimals: 4, sizeStep: 0.0001, sizeDecimals: 4,
+      minNotional: 10, maxLeverage: 1, takerFee: 0.00045, makerFee: 0.00015, maintenanceRate: 0.5, fundingIntervalH: 1, hours: '24/7',
+      status: 'close-only', statusReason: 'This market is no longer offered. You can still close your position.', logo: null, aka: [], listed: false };
+  }
+
   const ctx = {
     engine, store, router, fmt,
     mounts: createMounts(chartMounts, bookMounts, ticketMounts, tablesMounts, marketsMounts, accountsMounts),
-    market: (id) => byId.get(id || store.get().market),
+    market: (id) => { const k = id || store.get().market; return byId.get(k) || heldMarket(k); },
+    /* true for a market the current list has (false for one only held: see heldMarket) */
+    listed: (id) => listed.has(id),
     account: (id) => store.get().accounts.find((a) => a.id === (id || store.get().accountId)) || null,
     sheet: (o) => openSheet(ctx, o),
     confirm: (o) => openConfirm(ctx, o),

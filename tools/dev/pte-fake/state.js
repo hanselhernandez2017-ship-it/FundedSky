@@ -41,11 +41,28 @@ const fakeLogoSvg = (sym, bg) => '<svg xmlns="http://www.w3.org/2000/svg" viewBo
 const COLOURS = { BTC: '#E8891B', ETH: '#5B6CC9', SOL: '#7E4FD8' };
 const colourOf = (sym) => COLOURS[sym] || ['#1C84DE', '#2E9E6B', '#C2453B', '#8A5CC9', '#C98A1C', '#3B8FA8'][[...String(sym)].reduce((a, c) => a + c.charCodeAt(0), 0) % 6];
 
-const INSTRUMENTS = [
-  { instrumentId: 'BTCUSDT-PERP', base: 'BTC', start: 65000, tickSize: '0.1', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, iconUrl: '/v1/instruments/BTCUSDT-PERP/icon' },
-  { instrumentId: 'ETHUSDT-PERP', base: 'ETH', start: 3200, tickSize: '0.01', stepSize: '0.001', minQty: '0.001', maxLeverage: 100, iconUrl: '/v1/instruments/ETHUSDT-PERP/icon' },
-  { instrumentId: 'SOLUSDT-PERP', base: 'SOL', start: 150, tickSize: '0.01', stepSize: '0.1', minQty: '0.1', maxLeverage: 50, iconUrl: '/v1/instruments/SOLUSDT-PERP/icon' },
-];
+// The live engine's 131 instruments (Dec 28 2026: every one <BASE>USDT-PERP, quote USDT, PERPETUAL_LINEAR, TRADING). Prices are
+// rough stand-ins; BTC, ETH and SOL keep their old start prices, grids and leverage (tests rely on them).
+const ENGINE_BASES = ('AAPL AAVE ADA AERO ALGO AMD AMZN APT ARB ASTER ATOM AVAX AVGO AZTEC BABA BB BCH BERA BE BMNR BNB BRENTOIL BTC CASHCAT ' +
+  'CBRS CC CHIP COIN COPPER COST CRCL CRV CRWD CRWV CXMT DASH DELL DOGE DOT DRAM EIGEN ENA ETHFI ETH EWY EWZ FARTCOIN FET FIL GLW GOLD GOOGL ' +
+  'GRAM GRASS HBAR HOOD HYPE ICP INIT INJ INTC IREN JUP KR200 LDO LINK LITE LIT LTC MEGA META MET MON MORPHO MRNA MRVL MSFT MSTR MU NATGAS ' +
+  'NBIS NEAR NET NVDA ONDO OP ORCL PANW PENDLE PENGU PLATINUM PLTR PONS PUMP RENDER RKLB SEI SILVER SKHY SMSN SNDK SOFTBANK SOL SOXL SP500 ' +
+  'SPCX SPX STRK SUI TAO TIA TRUMP TRX TSLA TSM UNITREE UNI USELESS VVV WIF WLD WLFI WTIOIL XLM XPL XRP XYZ100 ZEC ZETA ZHIPU ZRO').split(' ');
+const START = { BTC: 65000, ETH: 3200, SOL: 150, BNB: 600, XRP: 0.6, DOGE: 0.15, ADA: 0.45, AVAX: 30, LINK: 15, LTC: 80, BCH: 400, DOT: 6, HYPE: 25,
+  AAPL: 270, AMD: 160, AMZN: 220, AVGO: 330, BABA: 140, COIN: 300, COST: 900, GOOGL: 250, HOOD: 120, INTC: 35, META: 700, MSFT: 500, MSTR: 300,
+  MU: 200, NVDA: 180, ORCL: 250, PLTR: 180, TSLA: 400, TSM: 280, CRWD: 480, NET: 200, PANW: 190, DELL: 130, MRNA: 30, MRVL: 80, SP500: 6800,
+  XYZ100: 25000, KR200: 450, GOLD: 4000, SILVER: 50, COPPER: 5, PLATINUM: 1500, NATGAS: 4, BRENTOIL: 65, WTIOIL: 61, SPX: 0.9 };
+const GRID = { BTC: ['0.1', '0.001', 100], ETH: ['0.01', '0.001', 100], SOL: ['0.01', '0.1', 50] };
+// instrument maximum leverage the engine team gave for these (Dec 28 2026); the rest stand in at 20x
+const MAXLEV = { CRWD: 3, NET: 3, WTIOIL: 10, SP500: 20 };
+const startOf = (b) => START[b] || +(1 + ([...b].reduce((a, c) => a * 31 + c.charCodeAt(0), 7) % 9000) / 100).toFixed(2);
+const gridOf = (p) => (p >= 1000 ? ['0.1', '0.001'] : p >= 10 ? ['0.01', '0.01'] : p >= 1 ? ['0.001', '0.1'] : ['0.0001', '1']);
+// BTC, ETH and SOL first (older tests read state.instruments[0] as BTC)
+const FIRST = ['BTC', 'ETH', 'SOL'];
+const INSTRUMENTS = FIRST.concat(ENGINE_BASES.filter((b) => !FIRST.includes(b))).map((base) => {
+  const start = startOf(base); const g = GRID[base] || gridOf(start).concat([MAXLEV[base] || 20]); const instrumentId = base + 'USDT-PERP';
+  return { instrumentId, base, quote: 'USDT', start, tickSize: g[0], stepSize: g[1], minQty: g[1], maxLeverage: g[2], iconUrl: '/v1/instruments/' + instrumentId + '/icon' };
+});
 
 /* Emits: 'event' (after append; sequence 0 = platform item), 'mark' (instrumentId, price), 'tokens' (subject), 'reset'. */
 class State extends EventEmitter {
@@ -69,7 +86,9 @@ class State extends EventEmitter {
     this.apiRequests = 0;
     this.n = 0;
     this.seed = Number(this.opts.seed) >>> 0;
-    this.instruments = INSTRUMENTS.map(({ start, ...i }) => ({ ...i, price: start, open: start, high: start, low: start,
+    // opts.bases: list only these engine bases (tests written for a short list pass ['BTC', 'ETH', 'SOL'])
+    const only = Array.isArray(this.opts.bases) && this.opts.bases.length ? new Set(this.opts.bases) : null;
+    this.instruments = INSTRUMENTS.filter((i) => !only || only.has(i.base)).map(({ start, ...i }) => ({ ...i, price: start, open: start, high: start, low: start,
       depth: null, feed: 'LIVE', status: 'TRADING' }));
     this.emit('reset');
   }
@@ -762,4 +781,4 @@ class State extends EventEmitter {
   }
 }
 
-module.exports = { fakeLogoSvg, colourOf, State, Fail, dec, round };
+module.exports = { ENGINE_BASES, fakeLogoSvg, colourOf, State, Fail, dec, round };

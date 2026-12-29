@@ -258,7 +258,7 @@ test('market.js with the fake engine: relative iconUrl read through the engine t
   const client = require('../../server/pte/client');
   const market = require('../../server/pte/market');
   const fake = require('../dev/pte-fake/server');
-  const F = await fake.start({ port: 0, delayMs: 0 });
+  const F = await fake.start({ port: 0, delayMs: 0, bases: ['BTC', 'ETH', 'SOL'] });
   delete process.env.PTE_BASE;
   client.reset();
   client.setCredentials(async () => ({ gatewayUrl: F.url, apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
@@ -266,7 +266,7 @@ test('market.js with the fake engine: relative iconUrl read through the engine t
   const seen = [];
   const routes = { 'https://cdn.example.com/hype.png': { headers: { 'content-type': 'image/png' }, body: PNG } };
   const logos = LG.create({ log: () => {}, fetch: (u) => LG.fetchImage(u, { request: fakeRequest(routes, seen) }) });
-  const M = market.create({ logos, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, log: () => {} });
+  const M = market.create({ logos, offered: null, controls: async () => {}, statusOf: () => 'open', marketStatus: () => ({ all: false, status: {} }), config: async () => ({ minNotional: 10, takerBps: 4.5, makerBps: 1.5 }), ours: null, log: () => {} });
   const add = (b) => fetch(F.url + '/_fake/instrument', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) });
   try {
     await add({ instrumentId: 'HYPEUSDT-PERP', base: 'HYPE', quote: 'USDT', iconUrl: 'https://cdn.example.com/hype.png' });

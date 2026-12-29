@@ -33,6 +33,7 @@
 const HL = require('../trade/hl');
 const INS = require('../trade/instruments');
 const PI = require('./instruments');
+const CLS = require('./classes');
 const ids = require('./ids');
 const { bad, HttpError } = require('../util');
 
@@ -59,6 +60,8 @@ function defaults() {
     ours: (id) => { const F = require('../trade/feed').get(); const i = F.instrument(id); return i ? { maxLev: engine().marketMaxLev(i), thin: !!engine().thinOf(i) } : null; },
     // market logos from the instrument list (server/pte/logos.js; shared with server/trade/api.js)
     logos: require('./logos'),
+    // the shared offered-markets list (server/trade/offered.js); null in tests that make their own instance
+    offered: require('../trade/offered'),
     listMs: 60000, tickerMs: 10000, fillWaitMs: 3000, staleMs: 20000, bookMs: 10000, lingerMs: 30000, checkMs: 1000, failMs: 30000, candleConcurrency: 4,
     log: (s) => console.error(s)
   };
@@ -84,8 +87,9 @@ function create(deps) {
   function toIns(x, id) {
     const p = PI.parseOurs(id); const cat = INS.catOf(p.dex.toLowerCase(), p.sym); if (!cat) return null;
     const tiers = Array.isArray(x.maintenanceMarginTiers) ? x.maintenanceMarginTiers : [];
-    // a crypto coin whose symbol is also a stock, index or commodity (SPX, the SPX6900 coin) never takes that market's name (S&P 500)
-    const name = !p.dex && PI.tradfiId(p.sym) ? p.sym : INS.NAMES[p.sym] || p.sym;
+    // the market table's name (server/pte/classes.js: SPX-PERP is SPX6900, never the S&P 500); a coin it does not know keeps its symbol
+    // when the symbol is also a stock, index or commodity of ours
+    const name = CLS.nameOf(id) || (!p.dex && INS.catOf('xyz', p.sym) ? p.sym : INS.NAMES[p.sym] || p.sym);
     return { id, pteId: x.instrumentId, coin: p.sym, dex: p.dex.toLowerCase(), sym: p.sym, label: p.sym + '-USD', name, cat,
       szDec: decimals(x.stepSize), pxDec: decimals(x.tickSize), tick: num(x.tickSize), step: num(x.stepSize), minQty: num(x.minQty),
       maxLev: Math.max(1, Math.min(Math.floor(num(x.maxLeverage) || 1), INS.levCeiling())), mmr: tiers.length ? num(tiers[0].rate) : null,
@@ -103,8 +107,10 @@ function create(deps) {
       const ins = toIns(x, id); if (!ins) { skipped.push({ pteId: String(x.instrumentId), reason: 'no market class for ' + id + ' (catOf null)' }); continue; }
       next.set(id, ins); rev.set(ins.pteId, id); pairs.push([id, x]);
     }
-    lastLoad = { at: Date.now(), rows, skipped };
+    lastLoad = { at: Date.now(), rows, skipped, unclassed: rows.filter((x) => x && map.fromPte[x.instrumentId] && PI.explain(x, o.overrides).unclassed).map((x) => String(x.instrumentId).slice(0, 64)) };
     o.logos.setList(pairs);
+    // the engine's list is the market list for every account (server/trade/offered.js; also kept for when the engine is unreachable)
+    if (o.offered) { try { o.offered.fromEngine([...next.keys()]); } catch (e) { o.log('[pte] offered list: ' + e.message); } }
     for (const [id, d] of M) if (d.tkOff && (!next.has(id) || next.get(id).pteId !== list.get(id).pteId)) { d.tkOff(); d.tkOff = null; }
     list = next; byPid = rev; listAt = Date.now();
     await openStream(gen);
@@ -210,7 +216,9 @@ function create(deps) {
     const ins = instrument(id0); if (!ins) return null; const id = ins.id;
     const d = data(id); const t = d.tk || {}; const w = why(ins, d); const st = o.statusOf(id); const mid = midOf(t); const mark = num(t.mark) || mid;
     const vol = num(t.volume24h); const board = st === 'halted' && !w;
-    return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, oi: null,
+    // oi: the engine's open interest in contracts when its ticker carries one (the spec has none today; read tolerantly), else null
+    const oi = num(t.openInterest) || num(t.oi) || null;
+    return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, oi: oi > 0 ? oi : null,
       bid: num(t.bid) || mid, ask: num(t.ask) || mid, halted: !!w || st === 'halted', haltWhy: w || (board ? 'halted by FundedSky' : ''), midAt: d.tkAt, status: st };
   }
   function mids() { const out = {}; for (const [id, d] of M) { if (!list.has(id) || !d.tk) continue; const m = midOf(d.tk); if (m != null) out[id] = m; } return out; }
@@ -232,7 +240,7 @@ function create(deps) {
     let mine = null; try { mine = o.ours ? o.ours(ins.id) : null; } catch (e) { mine = null; }
     const maxLev = mine && mine.maxLev > 0 ? Math.min(ins.maxLev, mine.maxLev) : ins.maxLev;
     return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev, thin: !!(mine && mine.thin), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm), funding: q.funding, halted: q.halted, status: q.status,
-      mark: q.mark, oracle: q.oracle, oi: null, openInterest: null, high24: num(t.high24h), low24: num(t.low24h),
+      mark: q.mark, oracle: q.oracle, oi: q.oi, openInterest: q.oi > 0 && q.mark > 0 ? Math.round(q.oi * q.mark) : null, high24: num(t.high24h), low24: num(t.low24h),
       pxDec: ins.pxDec, tick: ins.tick, sizeStep: ins.step, minNotional: C.minNotional != null ? C.minNotional : 10, takerFee: (C.takerBps != null ? C.takerBps : 4.5) / 1e4, makerFee: (C.makerBps != null ? C.makerBps : 1.5) / 1e4,
       mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins), ...(o.logos.url(ins.id) ? { logo: o.logos.url(ins.id) } : {}), ...(aka(ins.id).length ? { aka: aka(ins.id) } : {}) };
   }
@@ -464,7 +472,9 @@ function create(deps) {
       // the first instrument's field names and which logo field was found on how many instruments (server/pte/logos.js describe)
       instrumentKeys: Object.assign(require('./logos').describe(rows), { engineBase: eh || null, served: o.logos.stats() }),
       mappedCount: list.size, mapped: [...list.values()].slice(0, 200).map((i) => ({ id: i.id, pteId: i.pteId, status: i.status })),
-      unmapped: L ? L.skipped.slice(0, 500) : []
+      unmapped: L ? L.skipped.slice(0, 500) : [],
+      // engine instruments whose base is not in the market table (server/pte/classes.js): shown as crypto until reviewed
+      unclassed: L && L.unclassed ? L.unclassed.slice(0, 200) : []
     };
   }
   // One raw read of each REST market endpoint for a market of ours, with exactly the params this file sends
