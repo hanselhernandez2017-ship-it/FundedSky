@@ -18,8 +18,12 @@ const practice = '<div class="ac-prac"><span>Practice \u00b7 No Rules</span><but
 const resetLine = '<p class="ac-reset mu">Daily Reset In <span data-k="reset"></span></p>';
 const daysRow = '<div class="ac-kv ac-days"><span class="mu">Trading Days</span><b class="num" data-k="days"></b></div>';
 
+/* an engine account not open yet (a.opening): its state and the dashboard's words, no rules room (nothing is open yet) */
+const openingHtml = (a) => '<p class="ac-why" data-k="why">' + esc(a.statusReason || '') + '</p>';
+
 function compact(a) {
   const head = idRow(a) + valueHtml() + rangeHtml(a);
+  if (a.opening) return head + openingHtml(a);
   if (!a.rules) return head + '<div class="ac-kvs">' + marginKvHtml() + '</div>' + practice;
   return head + '<div class="ac-kvs">' + ruleKvHtml(a) + marginKvHtml() + daysRow + '</div>';
 }
@@ -27,6 +31,7 @@ function compact(a) {
 /* the phone Account sheet: the same card, then each rule written out */
 function full(a) {
   const hero = '<div class="ac-hero">' + idRow(a) + valueHtml() + rangeHtml(a) + '<div class="ac-kvs">' + marginKvHtml() + '</div><span class="ac-sub mu" data-k="sub"></span></div>';
+  if (a.opening) return hero + openingHtml(a);
   if (!a.rules) return hero + practice + '<p class="ac-why" data-k="why" hidden></p>';
   const head = { target: 'Profit Target', daily: 'Daily Loss', max: 'Drawdown Used' };
   const rules = ruleRows(a).map((r) => '<section class="ac-rule" data-r="' + r.key + '"><div class="ac-rh"><b>' + head[r.key] + '</b><span><b data-u></b></span></div><span class="ac-bar' + (r.key === 'target' ? '' : ' marks') + '"><i></i></span><b class="ac-left' + (r.key === 'target' ? '' : ' mu') + '" data-left></b><p class="mu" data-tx></p></section>').join('');
@@ -71,7 +76,7 @@ export function mountRulesCard(el, ctx, opts) {
   const paint = () => {
     const signedIn = ctx.store.get().session.signedIn;
     const a = signedIn ? ctx.account() : null;
-    const next = !signedIn ? 'out' : !a ? 'none' : [a.id, a.status, ruleRows(a).length].join('|');
+    const next = !signedIn ? 'out' : !a ? 'none' : [a.id, a.status, a.opening, ruleRows(a).length].join('|');
     if (next !== key) {
       key = next;
       if (!signedIn) el.innerHTML = '<div class="ac-out"><b>Practice Account</b><span class="mu">Start with $50,000 simulated. Sign in to trade.</span></div>';
@@ -95,13 +100,13 @@ export function mountRulesCard(el, ctx, opts) {
       bar.classList.remove('sk', 'ok', 'wa', 'no');
       if (r.tone) bar.classList.add(r.tone);
       bar.firstElementChild.style.width = width(r.frac);
-      setText(row.querySelector('[data-left]'), r.key === 'target' ? r.left : r.value + ' Left \u00b7 ' + r.left);
+      setText(row.querySelector('[data-left]'), r.key === 'target' || r.stale ? r.left : r.value + ' Left \u00b7 ' + r.left);
       setText(row.querySelector('[data-tx]'), r.tip);
     }
     if (a.rules && q('days')) setText(q('days'), daysText(a));
     const why = q('why');
     if (why) {
-      why.hidden = a.status === 'active' || !a.statusReason;
+      why.hidden = (a.status === 'active' || !a.statusReason) && !a.opening;
       setText(why, why.hidden ? '' : a.statusReason);
     }
     queueFit();
@@ -142,7 +147,9 @@ export function mountRulesStrip(el, ctx) {
   const paint = () => {
     const a = ctx.store.get().session.signedIn ? ctx.account() : null;
     let html = '';
-    if (a && !a.rules) {
+    if (a && a.opening) {
+      html = '<div class="ac-sp"><span>' + statusPill(a) + ' <span class="mu">' + esc(a.statusReason || '') + '</span></span></div>';
+    } else if (a && !a.rules) {
       html = '<div class="ac-sp"><span><b>Practice</b> <span class="mu">No Rules</span></span><button type="button" class="btn sm" data-act="reset">Reset</button></div>';
     } else if (a) {
       const rows = ruleRows(a);

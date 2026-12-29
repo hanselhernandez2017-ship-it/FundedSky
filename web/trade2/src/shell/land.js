@@ -5,7 +5,7 @@
 
 import { coinIcon } from '../core/coins.js';
 import { h, on, setText, esc } from '../core/dom.js';
-import { price, pct, lossPct, pairName } from '../core/format.js';
+import { price, pct, lossPct, pairName, openingName } from '../core/format.js';
 import { ICON } from '../core/icons.js';
 import { mountSlots } from '../core/mounts.js';
 
@@ -21,6 +21,7 @@ export function landState(ctx, tick, pos) {
   if (!a) return { tone: '', text: 'No Account', why: 'Get an account to start trading.', block: 'all' };
   if (a.status === 'breached') return { tone: 'no', text: 'Account Breached \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
   if (a.status === 'passed') return { tone: 'sk', text: 'Account Passed \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
+  if (a.status === 'halted' && a.opening) return { tone: a.opening === 'setup' ? 'no' : 'wa', text: openingName(a), why: a.statusReason || '', block: 'all' };
   if (a.status === 'halted') return { tone: 'wa', text: 'Trading Paused', why: a.statusReason || 'Trading on this account is paused.', block: 'all' };
   const t = tick || {};
   if (t.status === 'halted') return { tone: 'wa', text: 'Market Paused', why: t.statusReason || 'Orders, fills and triggers wait until it reopens.', block: 'all' };
@@ -31,7 +32,7 @@ export function landState(ctx, tick, pos) {
     return { tone: '', text: (a.status === 'payout-review' ? 'Payout Review \u00b7 ' : '') + 'Close Only', why, block: pos ? (pos.side === 'long' ? 'buy' : 'sell') : 'all' };
   }
   const dl = a.rules && a.rules.dailyLoss;
-  const used = dl && dl.limit ? dl.used / dl.limit : 0;
+  const used = dl && dl.limit && !dl.stale ? dl.used / dl.limit : 0;
   if (used >= 0.75) return { tone: used >= 0.9 ? 'no' : 'wa', text: 'Daily Loss ' + lossPct(used) + '% Used', why: 'If equity falls to the Daily Loss floor before 00:00 UTC, ' + (a.kind === 'funded' ? 'the account is closed.' : 'the account is breached.'), block: null };
   return null;
 }

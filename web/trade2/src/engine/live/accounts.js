@@ -84,9 +84,13 @@ export function rulesOf(kind, start, equity, R, L) {
     const m = R.maxLoss;
     const t = R.profitTarget;
     return {
-      dailyLoss: d ? { limit: n(d.limit), used: n(d.used), left: left0(n(d.left)), floor: n(d.floor), resetsAt: n(d.resetsAt) || nextUtcMidnight() } : null,
+      /* stale: today's 00:00 UTC start has not come from the engine yet (server/pte/tradeapi.js rulesOut); left, used and floor are
+         null then and the screens say Updating */
+      dailyLoss: d ? { limit: n(d.limit), used: n(d.used), left: left0(n(d.left)), floor: n(d.floor), resetsAt: n(d.resetsAt) || nextUtcMidnight(), stale: !!d.stale } : null,
       maxLoss: m ? { limit: n(m.limit), used: n(m.used), left: left0(n(m.left)), floor: n(m.floor), type: m.type === 'trailing' ? 'trailing' : 'static' } : null,
-      profitTarget: t && n(t.target) != null ? { target: n(t.target), progress: n(t.progress), left: left0(n(t.left)) } : null
+      /* basis 'closed': progress and left on the closed balance (engine accounts: what the engine passes on); line: the target's equity
+         level; equityLeft: what is left at today's prices */
+      profitTarget: t && n(t.target) != null ? { target: n(t.target), progress: n(t.progress), left: left0(n(t.left)), line: n(t.line), basis: t.basis === 'closed' ? 'closed' : 'equity', equityLeft: left0(n(t.equityLeft)) } : null
     };
   }
   if (!L || !L.lines) return null;
@@ -157,6 +161,8 @@ export function toAccount(row, st) {
     currency: 'USD',
     createdAt: ms(base.createdAt),
     rules: engineRules !== undefined ? rulesOf(kindRaw, start, equity, engineRules, null) : rulesOf(kindRaw, start, equity, null, base.rules),
+    /* an engine account not open yet: 'opening' or 'setup' (server/pte/tradeapi.js openingState; status is 'halted', so nothing trades) */
+    opening: (A && A.opening) || base.opening || null,
     /* extra fields (allowed by ENGINE.md): the linked FundedSky account and the open payout code */
     fsAccount: base.fsAccount || (A && A.fsAccount ? { id: A.fsAccount } : null),
     payLock: payLock || null,

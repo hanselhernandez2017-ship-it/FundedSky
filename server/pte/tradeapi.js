@@ -36,6 +36,7 @@ const ids = require('./ids');
 const PI = require('./instruments');
 const POL = require('../trade/policy');
 const R = require('../rules');
+const LV = () => require('./live');
 const { bad, clean, HttpError } = require('../util');
 
 // what an engine account can do (Trade 2 capabilities for the selected account)
@@ -130,7 +131,14 @@ function create(deps) {
   const asOf = (a) => ({ role: 'trader', subject: ids.trader(a.user_id) });
   const pathOf = (a, s) => { if (!a.ext_id || !ids.valid(a.ext_id)) bad(SETUP, 409); return '/v1/accounts/' + encodeURIComponent(a.ext_id) + (s || ''); };
   const get = async (a, s, query) => (await C().call('GET', pathOf(a, s), Object.assign({ as: asOf(a), query }, prioOpt()))).data;
-  const send = (a, method, s, body) => C().call(method, pathOf(a, s), Object.assign({ as: asOf(a), body, read: false }, prioOpt()));
+  // An account still being opened (trade_accounts 'provisioning') is not on the engine yet: an order, close, cancel or change on it is
+  // refused with the dashboard's words (Opening or Setup Problem, live.openingOf) before anything is sent, not with "not found"
+  async function notOpenYet(a) {
+    if (!a || a.status !== 'provisioning') return;
+    const o = (((await LV().openingOf([Object.assign({}, a, { engine: 'pte' })]).catch(() => ({}))) || {})[a.id] || {}).opening === 'setup' ? 'setup' : 'opening';
+    bad(LV().OPENING_TEXT[o].reason, 409);
+  }
+  const send = async (a, method, s, body) => { await notOpenYet(a); return C().call(method, pathOf(a, s), Object.assign({ as: asOf(a), body, read: false }, prioOpt())); };
 
   // The engine error behind a DOWN answer (code, status, method and path; the engine's text, never a token), one line a minute
   // per kind, so "not available right now" in the logs says what the engine actually did
@@ -234,28 +242,21 @@ function create(deps) {
 
   // ---------- account ----------
   async function live(a) {
+    await notOpenYet(a);
     const [acc, open] = await Promise.all([get(a, ''), get(a, '/orders', { status: 'OPEN', limit: 200 })]);
     return { acc: acc || {}, open: (Array.isArray(open) ? open : []).filter((x) => x && x.status === 'OPEN') };
   }
-  // Our row as the gates see it: our own state wins when it is not active (risk pause, a mirrored breach, closed); otherwise the
-  // engine's (a breach or pass the mirror has not applied yet, a payout under review, a close-only mode).
+  // Our row as the gates see it, by the one rule the dashboard uses too (server/pte/live.js effective): our own state wins when it is
+  // not active (risk pause, a mirrored breach, closed); otherwise the engine's (a breach or pass the mirror has not applied yet, a
+  // payout under review, a close-only mode; a payout of ours keeps the payout message unless the engine halts).
   // halt: the engine refuses every order on the account (closes too; cancels still work), so it gets its own sentence (HALT_MSG),
-  // also when our row is already 'paused' by the mirror of that halt
+  // also when our row is already 'paused' by the mirror of that halt. acc: the engine's account object (null: not read, ours stands).
   function effective(row, acc) {
     const x = Object.assign({}, row);
     if (!acc) return x;
-    const m = acc.tradingMode || {};
-    if (x.status !== 'active') { if (x.status === 'paused' && [m.operator, m.platform].includes('HALT')) x.halt = true; return x; }
-    const st = String(acc.status || ''); const why = String(acc.statusReason || '');
-    if (st === 'FAILED') return Object.assign(x, { status: 'breached', closed_reason: x.closed_reason || (/DAILY/.test(why) ? 'Daily loss limit' : /DRAWDOWN/.test(why) ? 'Max loss' : /MAINTENANCE/.test(why) ? 'Maintenance margin' : 'a trading rule') });
-    if (st === 'PASSED') return Object.assign(x, { status: 'passed' });
-    if (st === 'CLOSED') return Object.assign(x, { status: 'closed' });
-    if (st === 'PAYOUT_REVIEW' && !x.pay_lock) return Object.assign(x, { status: 'paused', closed_reason: 'a payout is being reviewed' });
-    const mode = [m.operator, m.platform].includes('HALT') ? 'HALT' : [m.operator, m.platform].find((v) => v && v !== 'OPEN');
-    // a payout of ours holds the account (pay_lock, the engine in CLOSE_ONLY for it): the trader sees the payout message, as on our
-    // engine (api.js reasonOf); only a halt is stronger
-    if (x.pay_lock && mode !== 'HALT') return x;
-    if (mode) return Object.assign(x, { status: 'paused', closed_reason: mode === 'HALT' ? 'trading is halted' : 'close-only mode', halt: mode === 'HALT' });
+    const e = LV().effective(Object.assign({}, row, { engine: 'pte' }), { status: acc.status, reason: acc.statusReason, mode: acc.tradingMode || {} });
+    Object.assign(x, { status: e.status, closed_reason: e.closed_reason });
+    if (e.halt) x.halt = true;
     return x;
   }
   function posOut(a, p, ctrlStatus) {
@@ -327,21 +328,34 @@ function create(deps) {
     const health = equity > 0 ? Math.max(0, Math.min(1, 1 - maint / equity)) : 0;
     return { balance: r6(balance), upnl: r6(upnl), equity: r6(equity), used: r6(used), reserved: r6(reserved), maint: r6(maint), free: r6(equity - used - reserved), notional: r6(ntl), lev: equity > 0 ? r6(ntl / equity) : 0, health: r6(health), positions: pos };
   }
-  // Trade 2's rules shape (engine.js rulesView) from the snapshot; the daily base is the mirrored day start (ingest DAY_ROLLED)
-  function rulesOut(a, s) {
-    const S = a.rules && typeof a.rules === 'object' ? a.rules : null; if (!S || S.mode !== 'perps') return { view: null, k: { lines: {}, left: {} }, dse: null };
-    const dse = num(a.day_start_equity);
+  // Trade 2's rules shape (engine.js rulesView) from the snapshot, by the dashboard's rules (server/trader.js perpsLive), so SkyX and the
+  // dashboard show the same figures:
+  //   max loss line  the engine's own (maxDrawdownLevel) when it sends one, else ours from its config (live.withEngineMax)
+  //   daily base     the engine's startOfDayEquity, else our mirrored day start (ingest DAY_ROLLED). Not from today's UTC day (stale,
+  //                  live.dayBase): Daily Loss Left, its level and loss used are null and dailyLoss.stale is true, so SkyX shows
+  //                  Updating and the Breach Price uses the max loss line only, never yesterday's base
+  //   profit target  on the closed balance, the basis the engine passes on (target reached and no open position): left and progress
+  //                  from the balance (left.target too); equityLeft is what is left at today's prices, shown as secondary
+  // v: { sod, floor } from the engine's account (live.parse), or null. -> { view, k, dse, stale, dseSrc, floorSrc }
+  function rulesOut(a, s, v) {
+    const S0 = a.rules && typeof a.rules === 'object' ? a.rules : null; if (!S0 || S0.mode !== 'perps') return { view: null, k: { lines: {}, left: {} }, dse: null, stale: false, dseSrc: null, floorSrc: null };
+    const em = LV().withEngineMax(S0, v); const S = em.S;
+    const day = LV().dayBase(Object.assign({}, a, { engine: 'pte' }), v, s.equity); const stale = day.stale; const dse = stale ? null : num(day.dse);
     const k = R.perpsCheck(S, { equity: s.equity, dayStartEquity: dse, open: s.positions.length > 0, status: 'active' });
+    const tl = k.lines.target; const eqLeft = tl != null && num(s.equity) != null ? r2(Math.max(0, tl - s.equity)) : null;
+    if (tl != null && num(s.balance) != null) k.left = Object.assign({}, k.left, { target: r2(Math.max(0, tl - s.balance)) });
     const used = (lim, left) => (lim != null && left != null ? r2(Math.max(0, lim - left)) : null);
     const dll = num(S.dll) > 0 ? num(S.dll) : null; const ml = num(S.maxLoss) > 0 ? num(S.maxLoss) : null; const tg = num(S.target) > 0 ? num(S.target) : null; const trail = R.isTrail(S);
     const view = {
       start: num(S.start), ddType: S.ddType || 'static',
-      dailyLoss: dll ? { limit: dll, floor: k.lines.daily, left: k.left.daily, used: used(dll, k.left.daily), base: dse, resetsAt: R.utcMidnight(new Date(), 1).getTime(), action: 'breach' } : null,
-      maxLoss: ml || k.lines.max != null ? { limit: ml, floor: k.lines.max, left: k.left.max, used: used(ml, k.left.max), type: trail ? 'trailing' : 'static', high: trail ? num((S.trail || {}).high) : null, locked: trail ? !!(S.trail || {}).locked : null } : null,
-      profitTarget: k.lines.target != null ? { target: tg, line: k.lines.target, left: k.left.target, progress: tg != null && k.left.target != null ? r2(Math.max(0, Math.min(tg, tg - k.left.target))) : null } : null
+      dailyLoss: dll ? { limit: dll, floor: k.lines.daily, left: k.left.daily, used: used(dll, k.left.daily), base: dse, resetsAt: R.utcMidnight(new Date(), 1).getTime(), action: 'breach', stale } : null,
+      maxLoss: ml || k.lines.max != null ? { limit: ml, floor: k.lines.max, left: k.left.max, used: used(ml, k.left.max), type: trail ? 'trailing' : 'static', high: trail ? num((S.trail || {}).high) : null, locked: trail ? !!(S.trail || {}).locked : null, src: em.src } : null,
+      profitTarget: tl != null ? { target: tg, line: tl, left: k.left.target, progress: tg != null && k.left.target != null ? r2(Math.max(0, Math.min(tg, tg - k.left.target))) : null, basis: 'closed', equityLeft: eqLeft } : null
     };
-    return { view, k, dse };
+    return { view, k, dse, stale, dseSrc: day.src, floorSrc: em.src };
   }
+  // the engine's own lines a state() was built with (acct.dayStartSrc / floorSrc), so remark() moves the figures on the same lines
+  const engLinesOf = (A) => ({ sod: A && A.dayStartSrc === 'engine' ? num(A.dayStartEquity) : null, floor: A && A.floorSrc === 'engine' && A.lines ? num(A.lines.max) : null });
 
   // The last state() with each position's mark, P&L and the account and rule figures moved to the current engine mark (the stream
   // sends it every second between full reads, so Daily Loss Left / Max Loss Left follow the price). null when no mark moved.
@@ -357,31 +371,43 @@ function create(deps) {
     });
     if (!moved) return null;
     const s0 = st.sum; const upnl = pos.reduce((t, p) => t + p.upnl, 0);
-    const s = totals(s0.balance, s0.equity - s0.upnl + upnl, upnl, pos, s0.reserved); const R2 = rulesOut(row, s);
-    return Object.assign({}, st, { sum: s, acct: Object.assign({}, st.acct, { lines: R2.k.lines, left: R2.k.left, rules: R2.view }) });
+    const s = totals(s0.balance, s0.equity - s0.upnl + upnl, upnl, pos, s0.reserved); const R2 = rulesOut(row, s, engLinesOf(st.acct));
+    return Object.assign({}, st, { sum: s, acct: Object.assign({}, st.acct, { lines: R2.k.lines, left: R2.k.left, rules: R2.view, dayStartEquity: R2.dse, dayStale: R2.stale }) });
   }
 
   // GET /api/trade/account (and boot, the stream's acct event): engine.js state() shape
   async function state(row) {
     const e = E(); await e.controls(); const c = await e.config(); const st = (id) => mstatus(id);
     try { await M().ready(); } catch (err) { /* positions keep the engine's ids until the instrument list loads */ }
+    if (row.status === 'provisioning') return openingState(row, c, e);
     let L = null; let down = null;
     if (row.ext_id) { try { L = await live(row); } catch (err) { if (err instanceof C().HttpError && (err.status === 404 || err.code === 'NOT_FOUND')) down = SETUP; else if (err instanceof C().HttpError) down = DOWN; else throw err; } } else down = SETUP;
     const acc = L ? L.acc : { balance: row.balance, equity: row.balance, unrealizedPnl: 0, positions: [] };
     const open = L ? L.open : [];
     const eff = effective(row, L ? acc : null);
-    const s = sumOut(row, acc, open, st); const R2 = rulesOut(row, s);
+    const s = sumOut(row, acc, open, st); const R2 = rulesOut(row, s, L ? LV().parse(acc, Date.now()) : null);
     const hm = (s.positions.find((p) => p.status === 'halted') || {}).market || null;
     const lev = {}; for (const p of s.positions) lev[p.market] = p.lev; for (const x of open) { const m = oursOf(x.instrumentId); const ins = M().instrument(m); if (ins && lev[m] == null) lev[m] = capOf(row, ins) || 1; }
     const d = await DB().one('SELECT count(*)::int AS n FROM trade_days WHERE acct_id=$1 AND trades > 0', [row.id]).catch(() => null);
     const canTrade = !down && eff.status === 'active' && !eff.pay_lock;
     const acct = { id: row.id, kind: row.kind, status: eff.status, start: +row.start_balance, epoch: row.epoch || 1, resets: 0, liquidatedAt: null, lev, checksWait: !!hm, haltedMarket: hm, payLock: eff.pay_lock || null,
-      fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: row.day_start_at || null, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
+      fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
       lines: R2.k.lines, left: R2.k.left, rules: R2.view, tradingDays: d ? d.n : 0, minDays: R2.view && +(row.rules || {}).minDays > 0 ? +row.rules.minDays : null,
       engine: 'pte', caps: CAPS, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
     const fee = (v, d0) => (num(v) != null ? r6(num(v) * 1e4) : d0);
     return { acct, sum: s, orders: ordersOut(row, open), fees: { taker: fee((acc.config || {}).takerFeeRate, c.takerBps), maker: fee((acc.config || {}).makerFeeRate, c.makerBps) },
       defaultLev: 100, minNotional: c.minNotional, markets: e.marketStatus() };
+  }
+  // An engine account still being opened (trade_accounts 'provisioning', server/pte/provision.js): the dashboard's state (live.openingOf:
+  // 'opening', or 'setup' when opening failed or is stuck) with its words, no engine call, no trading, and no rule room or target
+  // progress (nothing is open on the engine yet). acct.opening carries the state for Trade 2.
+  async function openingState(row, c, e) {
+    const o = (((await LV().openingOf([Object.assign({}, row, { engine: 'pte' })]).catch(() => ({}))) || {})[row.id] || {}).opening === 'setup' ? 'setup' : 'opening';
+    const bal = num(row.balance) != null ? num(row.balance) : num(row.start_balance) || 0;
+    const acct = { id: row.id, kind: row.kind, status: 'provisioning', opening: o, start: +row.start_balance, epoch: row.epoch || 1, resets: 0, liquidatedAt: null, lev: {}, checksWait: false, haltedMarket: null, payLock: null,
+      fsAccount: row.fs_account, dayStartEquity: null, dayStartAt: null, dayStale: false, highWater: null, closedReason: null, stale: false, lines: {}, left: {}, rules: null, tradingDays: 0, minDays: null,
+      engine: 'pte', caps: CAPS, canTrade: false, reason: LV().OPENING_TEXT[o].reason };
+    return { acct, sum: totals(bal, bal, 0, [], 0), orders: [], fees: { taker: c.takerBps, maker: c.makerBps }, defaultLev: 100, minNotional: c.minNotional, markets: e.marketStatus() };
   }
   // GET /api/trade/accounts: the engine's numbers on the row api.js built from our tables (base); the row is kept when the engine
   // does not answer, with canTrade false and the reason
@@ -389,8 +415,8 @@ function create(deps) {
     const out = Object.assign({}, base, { caps: CAPS, engine: 'pte' });
     try {
       const st = await state(row); const A0 = st.acct; const s = st.sum;
-      const rules = A0.rules ? { lines: A0.lines, left: A0.left, target: num((row.rules || {}).target), dll: num((row.rules || {}).dll), maxLoss: num((row.rules || {}).maxLoss) } : base.rules;
-      return Object.assign(out, { status: A0.status, canTrade: A0.canTrade, reason: A0.reason, payLock: A0.payLock, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: s.positions.length,
+      const rules = A0.rules ? { lines: A0.lines, left: A0.left, target: num((row.rules || {}).target), dll: num((row.rules || {}).dll), maxLoss: num((row.rules || {}).maxLoss) } : A0.opening ? null : base.rules;
+      return Object.assign(out, { status: A0.status, opening: A0.opening || null, canTrade: A0.canTrade, reason: A0.reason, payLock: A0.payLock, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: s.positions.length,
         orders: st.orders.filter((x) => x.status === 'open').length, rules, markets: s.positions.filter((p) => p.status !== 'open').map((p) => ({ id: p.market, status: p.status })), checksWait: A0.checksWait });
     } catch (e) {
       if (e instanceof HttpError) return Object.assign(out, { canTrade: false, reason: e.message });
@@ -552,6 +578,7 @@ function create(deps) {
   // POST /api/trade/close { market, cid }: the whole position at market (reduce-only)
   async function closePosition(a, b0, info) {
     const b = b0 && typeof b0 === 'object' ? b0 : {}; const ins = await insOf(typeof b.market === 'string' ? b.market : '');
+    await notOpenYet(a);
     const acc = await get(a, '');
     const p = (Array.isArray(acc && acc.positions) ? acc.positions : []).find((x) => x.instrumentId === ins.pteId && num(x.qty));
     if (!p) bad('There is no open position in that market.', 404);
@@ -965,6 +992,8 @@ function create(deps) {
   }
   // GET /api/trade/history?kind=orders|fills|funding&limit&before&after (newest first; after: the next rows, oldest first)
   async function history(a, kind, q0) {
+    // an account still being opened has no history on the engine yet (it would answer 404)
+    if (a && a.status === 'provisioning') return [];
     const q = q0 || {}; const n = Math.max(1, Math.min(500, parseInt(q.limit, 10) || 200)); const before = cursor(q.before); const after = before ? undefined : cursor(q.after);
     if (kind === 'fills' || kind === 'funding') {
       const bs = seqIn(before); const as = seqIn(after);
@@ -993,6 +1022,7 @@ function create(deps) {
 
   // GET /api/trade/equity?from&to: [[ms, equity, balance]] oldest first
   async function equity(a, q0) {
+    if (a && a.status === 'provisioning') return { acct: a.id, points: [], engine: 'pte' };
     const q = q0 || {}; const P = await get(a, '/equity', { limit: 5000 });
     const pts = (Array.isArray(P) ? P : []).map((p) => [num(p.ts) || (num(p.tsUs) ? Math.floor(+p.tsUs / 1000) : null), num(p.equity), num(p.balance)]).filter((p) => p[0] != null && (q.from == null || p[0] >= q.from) && (q.to == null || p[0] <= q.to)).sort((x, y) => x[0] - y[0]);
     return { acct: a.id, points: pts, engine: 'pte' };

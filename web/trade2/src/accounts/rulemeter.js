@@ -40,7 +40,9 @@ export function finalHtml(a, short) {
 
 /* the limit that would be hit first: Max Loss when it has less room than the day's and is 75% used, else Daily Loss */
 function pillKey(a) {
-  const { dailyLoss: d, maxLoss: m } = a.rules;
+  const { dailyLoss: d0, maxLoss: m } = a.rules;
+  /* Daily Loss still updating (today's start not in yet): the pill shows Max Loss */
+  const d = d0 && !d0.stale ? d0 : null;
   const maxHot = !!m && usedPct(m.used / m.limit) >= WARN_PCT;
   const maxFirst = !!m && (!d || m.left < d.left);
   if (!d || (maxHot && maxFirst)) return m ? 'max' : null;

@@ -75,6 +75,11 @@ async function many(tas) {
 //   'opening'  the request is queued or the engine is still opening it (normally under a minute)
 //   'setup'    the engine refused it (pte_provision 'failed'), it is still not open after provision.ALERT_AT tries (staff were alerted
 //              then), or there is no opening request at all (nothing would ever open it). Staff fix it from the Trading Engine page.
+// The trader's words for each opening state, the same on the dashboard (server/trader.js) and in SkyX (server/pte/tradeapi.js state)
+const OPENING_TEXT = Object.freeze({
+  opening: { name: 'Opening', reason: 'This account is being opened on the trading platform. It usually takes under a minute.' },
+  setup: { name: 'Setup Problem', reason: 'We could not finish opening this account on the trading platform. Our team has been alerted and is fixing it.' }
+});
 async function openingOf(tas) {
   const ids = (Array.isArray(tas) ? tas : Object.values(tas || {})).filter((ta) => isPte(ta) && ta.status === 'provisioning').map((ta) => ta.id);
   if (!ids.length) return {};
@@ -105,6 +110,26 @@ function effective(ta, v) {
   return x;
 }
 
+// The day's base for Daily Loss, one rule for the dashboard (server/trader.js perpsLive), SkyX (server/pte/tradeapi.js rulesOut) and
+// the Back Office account card (server/perpsw.js engineView). v: read()'s answer or null; eq: the equity to fall back on when we have
+// no day start at all. -> { dse, stale, src }
+//   src 'engine'  the engine sent startOfDayEquity on the account (engine question Q-E2): used as it is, never stale
+//   src 'ours'    our mirrored day start (ingest sets day_start_equity / day_start_at on DAY_ROLLED); stale when it is not from today's
+//                 UTC day on an engine account that can trade, so Daily Loss Left and its level are not shown from yesterday's base
+function dayBase(ta, v, eq, now) {
+  const R = require('../rules');
+  if (v && v.sod != null) return { dse: v.sod, stale: false, src: 'engine' };
+  const dse = ta.day_start_equity != null ? Number(ta.day_start_equity) : R.dayStartEquity(ta.balance, eq);
+  const stale = canHold(ta) && !(ta.day_start_at && new Date(ta.day_start_at) >= R.utcMidnight(now || new Date()));
+  return { dse, stale, src: 'ours' };
+}
+// The rule snapshot with the engine's own max loss line when it sends one (maxDrawdownLevel, Q-E2), else as it is (our line from the
+// engine's config, server/pte/ingest.js engineLine). -> { S, src: 'engine' | 'calculated' }
+function withEngineMax(S, v) {
+  if (!(v && v.floor != null)) return { S, src: 'calculated' };
+  return { S: Object.assign({}, S, { lines: Object.assign({}, (S && S.lines) || {}, { max: v.floor }) }), src: 'engine' };
+}
+
 // What the dashboard shows for a trade account. P: our engine's positions (trade_positions) for an 'fs' account.
 // L: many()'s answer ({} or undefined when nothing was read). -> { eq, live, open, unknown }
 //   unknown: an engine account that may hold positions but could not be read; eq is the balance only so the maths does not break,
@@ -119,4 +144,4 @@ function view(ta, L) {
 
 function reset() { CACHE.clear(); FLIGHT.clear(); }
 
-module.exports = { read, many, view, parse, canHold, effective, openingOf, reset, _opts: opts, _cache: CACHE };
+module.exports = { read, many, view, parse, canHold, effective, openingOf, dayBase, withEngineMax, OPENING_TEXT, reset, _opts: opts, _cache: CACHE };

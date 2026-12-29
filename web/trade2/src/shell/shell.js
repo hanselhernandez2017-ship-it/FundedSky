@@ -21,7 +21,7 @@
 import { mountSlots } from '../core/mounts.js';
 import { on, setText, esc } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
-import { timeUtc, pairName } from '../core/format.js';
+import { timeUtc, pairName, openingName } from '../core/format.js';
 import { chooseTheme } from '../core/theme.js';
 import { inFrame } from '../core/env.js';
 import { initResize } from './resize.js';
@@ -308,7 +308,7 @@ export function mountShell(root, ctx, { forceLayout = null, demo = false } = {})
   /* phone: the bottom Buy / Sell are off on an account that cannot trade, for the same reasons as the ticket's button */
   function paintActs() {
     const a = store.get().session.signedIn ? ctx.account() : null;
-    const why = !a ? '' : a.status === 'breached' ? 'Trading Stopped' : a.status === 'passed' ? 'Evaluation Passed' : a.status === 'halted' ? 'Trading Paused' : '';
+    const why = !a ? '' : a.status === 'breached' ? 'Trading Stopped' : a.status === 'passed' ? 'Evaluation Passed' : a.status === 'halted' ? (a.opening ? openingName(a) : 'Trading Paused') : '';
     root.querySelectorAll('.t2-pact button').forEach((b) => {
       b.disabled = !!why;
       b.title = why;

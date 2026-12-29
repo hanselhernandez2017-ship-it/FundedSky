@@ -144,12 +144,12 @@ async function endReview(fsId) {
 async function engineView(fsId, q) {
   const ta = await tradeOf(fsId, q); if (!ta) return null;
   // equity on live prices from the engine; with a position whose market has no live price it is unknown (null, stale: true)
-  let equity = null, stale = false, positions = 0, personal = null;
+  let equity = null, stale = false, positions = 0, personal = null, rd = null;
   // an engine (PTE) account: its positions are on the engine only (server/pte/live.js); unreadable -> equity and positions unknown
   if (ta.engine === 'pte') {
     const L = require('./pte/live');
     if (!L.canHold(ta)) equity = +ta.balance;
-    else { const v = await L.read(ta).catch(() => null); if (v) { equity = v.equity; positions = v.positions; } else { stale = true; positions = null; } }
+    else { const v = await L.read(ta).catch(() => null); if (v) { rd = v; equity = v.equity; positions = v.positions; } else { stale = true; positions = null; } }
   } else try {
     const st = await eng().state(ta.id);
     positions = st && st.sum && Array.isArray(st.sum.positions) ? st.sum.positions.length : 0; stale = !!(st && st.acct && st.acct.stale && positions);
@@ -159,10 +159,18 @@ async function engineView(fsId, q) {
   } catch (e) { equity = null; }
   const personalLog = ta.engine === 'pte' ? [] : (await (q || db).all("SELECT l.created_at at, l.action, l.meta, s.first, s.last, s.role FROM audit l LEFT JOIN users s ON s.id=l.actor_id WHERE l.target=$1 AND l.action LIKE 'trade.personal.%' ORDER BY l.id DESC LIMIT 30", ['T' + ta.id]).catch(() => []))
     .map((l) => ({ at: l.at, action: l.action.replace('trade.personal.', ''), meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : null, role: l.role || null }));
-  const dse = ta.day_start_equity == null ? null : +ta.day_start_equity;
+  // Day Start Equity on an engine account: the dashboard's and SkyX's rule (server/pte/live.js dayBase). dayStale: the engine's day roll
+  // for today's UTC day has not reached us (shown, with when the base was last set); the engine's own startOfDayEquity is never stale.
+  // The max loss line is the engine's when it sends one (floorSrc 'engine'), else ours from its config.
+  let dse = ta.day_start_equity == null ? null : +ta.day_start_equity; let dayStale = false; let dayStartSrc = null; let S = ta.rules || {}; let floorSrc = null;
+  if (ta.engine === 'pte') {
+    const L = require('./pte/live'); const d = L.dayBase(ta, rd, equity); dayStale = d.stale; dayStartSrc = d.src; if (d.src === 'engine') dse = d.dse;
+    const em = L.withEngineMax(S, rd); S = em.S; floorSrc = em.src;
+  }
   return { id: ta.id, tid: 'T' + ta.id, engine: ta.engine === 'pte' ? 'pte' : 'fs', kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
+    dayStartAt: ta.day_start_at || null, dayStale, dayStartSrc, floorSrc,
     // lev: the leverage caps by market class from the rules snapshot (btc_eth, top10, ...; 0 = off); levChosen: the trader's own choice per market
-    lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(ta.rules || {}, dse), updatedAt: ta.updated_at, personal, personalLog };
+    lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(S, dayStale ? null : dse), updatedAt: ta.updated_at, personal, personalLog };
 }
 
 // Health board: SkyX at a glance. Each part is null when it is not known here.

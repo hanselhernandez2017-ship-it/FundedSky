@@ -25,11 +25,13 @@ export function breachPrice({ side, size, mark, equity, rules }) {
   return price == null ? null : { price, rule };
 }
 
-/* The equity the Profit Target needs. The server sends how much is left (line - equity) and the target's size; once nothing is
-   left the line is the starting balance plus the target. null when the account has no target. */
+/* The equity the Profit Target needs: the server's line when it sends one (engine accounts, whose left is on the closed balance);
+   else from how much is left (line - equity) and the target's size; once nothing is left the line is the starting balance plus the
+   target. null when the account has no target. */
 export function targetLine({ equity, startBalance, rules }) {
   const t = rules && rules.profitTarget;
   if (!t || !fin(t.target)) return null;
+  if (fin(t.line)) return t.line;
   if (t.left > 0 && fin(equity)) return equity + t.left;
   return fin(startBalance) ? startBalance + t.target : null;
 }
