@@ -500,6 +500,21 @@ T2('stop with close: only this group\'s copies close; a position kept from an ea
   assert.equal(r.code, 'stop_closed'); assert.match(r.reason, /Closed 1 copied position at market\. Cancelled 1 copied pending order\./); near(+r.size, 2);
 });
 
+// ordinary leader closes count only the current group's copies too (owner, Dec 29 2026): size kept from an earlier group is the follower's own
+T2('leader closes in a later group: partial, full and a flip close only this group\'s copies; the earlier group\'s size stays', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+  await CG.end(S.uid, S.g.id, { positions: 'keep' }); await sleep(30); await fan.drain(); near(await pos(f.id), 2, 1e-9);
+  const L2 = await acct(S.uid, 50000); await CG.create(S.uid, { leader: L2.id, followers: [f.id], consent: true }); await fan.loadLeaders();
+  await order(L2, { side: 'buy', sz: 1 }); near(await pos(f.id), 4);
+  await order(L2, { side: 'sell', sz: 0.5, reduceOnly: true }); near(await pos(f.id), 3, 1e-9, 'half of this group\'s 2');
+  const c = cid(); await lead('close', L2, { market: 'BTC-PERP', cid: c }, () => E.closePosition(L2.id, 'BTC-PERP', c)); near(await pos(f.id), 2, 1e-9);
+  const r = (await results((await lastAction(L2.id, 'close')).id))[0]; assert.equal(r.status, 'done'); near(+r.filled, 1);
+  // a flip in this group: its closing part closes only this group's copy, the kept 2 are not closed
+  await order(L2, { side: 'buy', sz: 1 }); await order(L2, { side: 'sell', sz: 3 }); near(await pos(L2.id), -2);
+  near(await pos(f.id), -2, 1e-9, 'the flip closes this group\'s 2 and opens 4: kept 2 + 2 - 2 - 4');
+});
+
 // Too Small: the sentence and the stored size carry the amount it would have been (not rounded to the step), so bell, toast and history match
 T2('too small: the amount in the sentence and in size is the unrounded copy size', async () => {
   prices(); const S = await setup(50000, [1000]); const f = S.F[0]; NOTES.length = 0;

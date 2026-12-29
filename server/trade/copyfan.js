@@ -26,7 +26,8 @@
 // Sizing (sizeFor): market orders copy what filled on the leader, limit and stop orders the whole order (limits copy the price, stops
 //   the trigger, brackets their TP/SL prices). The leader's order is split into the part that closes its position before the order
 //   and the part that opens; the follower closes the same fraction of the position it holds from copying (copiedOf: its own fills of
-//   copied orders since the position last opened, capped at the position, same direction; manual size is never closed), and opens
+//   orders THIS group copied since the position last opened, capped at the position, same direction; manual size, and size kept from
+//   an earlier group, is never closed), and opens
 //   leader opening x scale, rounded down to the market's size step. Too small -> skipped (Too Small). A flip the follower cannot open
 //   is retried as its closing part only (Close Only Copied): a follower never ends up opposite its leader because of a skip.
 // Gates: each copy is a normal order on the follower: its rules, margin, caps, market status and engine gates all apply, and a refusal
@@ -390,6 +391,12 @@ function create(deps) {
     return set({ payload: { res: { unknown: true } } });
   }
 
+  // -> (cid) => true when the cid is an order this group copied onto this follower (copy_results.follower_cid is the base)
+  async function groupCopies(groupId, followerAcct) {
+    const mine = new Set((await D().all('SELECT DISTINCT follower_cid FROM copy_results WHERE group_id=$1 AND follower_acct=$2 AND follower_cid IS NOT NULL', [groupId, followerAcct])).map((r) => r.follower_cid));
+    return (cid) => isCopied(cid) && mine.has(baseOf(cid));
+  }
+
   // ---------- one action ----------
   const late = () => ({ status: 'skipped', code: 'late', reason: "This couldn't be copied in time, so it wasn't placed." + LATER });
   const pausedRes = () => ({ status: 'skipped', code: 'paused', reason: "Copying was paused, so this wasn't copied." + LATER });
@@ -467,7 +474,10 @@ function create(deps) {
     const opensOnly = !(L0 && sgn(L0) !== dirn);
     const plans = await Promise.all(F.map(async (f) => {
       try {
-        const A = adapter(f.row); const bk = opensOnly && A.meta ? await A.meta(market) : await A.run(() => A.book(f.row, market)); const cp = copiedOf(bk.pos, bk.fills);
+        const A = adapter(f.row); const bk = opensOnly && A.meta ? await A.meta(market) : await A.run(() => A.book(f.row, market));
+        // the closing part counts only what THIS group copied (owner, Dec 29 2026): a position kept from an earlier group is the follower's own
+        const ours = opensOnly ? null : await groupCopies(act.group_id, f.acct);
+        const cp = ours ? copiedOf(bk.pos, bk.fills.map((x) => ({ s: x.s, copied: ours(x.cid) }))) : 0;
         return { f, A, bk, cp, sz: sizeFor({ L0, dirn, qty, reduceOnly, cp, scale: f.scale, step: bk.step, min: bk.min }), why: null };
       } catch (e) { return { f, err: e }; }
     }));
@@ -713,8 +723,7 @@ function create(deps) {
     const had = await D().one('SELECT 1 FROM copy_results WHERE action_id=$1 AND follower_acct=$2', [act.id, s.acct]);
     if (row && !had) {
       const A = adapter(row); let cancelled = 0; const closed = []; const notClosed = [];
-      const mine = new Set((await D().all('SELECT DISTINCT follower_cid FROM copy_results WHERE group_id=$1 AND follower_acct=$2 AND follower_cid IS NOT NULL', [act.group_id, row.id])).map((r) => r.follower_cid));
-      const ours = (cid) => isCopied(cid) && mine.has(baseOf(cid));
+      const ours = await groupCopies(act.group_id, row.id);
       try { cancelled = await cancelCopied(row, A, null, true, ours); } catch (e) { warn('stop cancel T' + row.id, e); notClosed.push({ market: null, reason: FAILED }); }
       if (s.close) {
         // closes made by an earlier run of this action that stopped before its result was saved (a crash): kept on the action row
