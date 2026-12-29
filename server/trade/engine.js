@@ -44,7 +44,9 @@
 // Margin      cross margin for v1 (one pool per account; isolated can come later): equity = balance + unrealized P&L;
 //             initial margin = |size| x mark / leverage; maintenance = |size| x mark / (2 x Hyperliquid's max leverage), the
 //             same rule Hyperliquid uses. Open limit orders reserve their margin. An order is refused when
-//             equity - margin in use - reserved < its margin + fee.
+//             equity - margin in use - reserved < its margin + fee. An order that closes the opposite position and opens the
+//             other way (Reverse) needs margin only for the opening part; the part that fills at once first frees the closed
+//             position's margin (closeFrees), which counts as available for it. A resting limit frees nothing until it fills.
 // Leverage    per market, 1 to min(Hyperliquid max, TRADE_LEV_CAP 20), chosen with setLeverage (default 10 or the max if lower).
 //             A change applies to the waiting limit orders of that market too: lowering it is refused when the position and
 //             those orders together would need more margin than is free (cancel orders or pick a higher leverage first).
@@ -112,7 +114,7 @@ const INS = require('./instruments');
 const POL = require('./policy');
 const OFF = require('./offered');
 const R = require('../rules');
-const { bad, clean } = require('../util');
+const { bad, clean, money2 } = require('../util');
 const PROP = (a) => !!a && a.kind !== 'practice';
 // accounts that live on another engine (trade_accounts.engine 'pte', server/pte): this engine never changes or sweeps them
 const notOurs = (a) => !!a && a.engine != null && a.engine !== 'fs';
@@ -178,6 +180,19 @@ function summary(acct, P, O, quote, inst) {
   const health = equity > 0 ? Math.max(0, Math.min(1, 1 - maint / equity)) : 0;
   return { balance: r6(bal), upnl: r6(upnl), equity: r6(equity), used: r6(used), reserved: r6(reserved), maint: r6(maint), free: r6(free), notional: r6(ntl), lev: equity > 0 ? r6(ntl / equity) : 0, health: r6(health), positions: pos };
 }
+// What closing sz of position p (a summary() position) at price px gives back to free, for an order that closes it and opens the
+// other way in the same fill (Reverse, a flip): that part's margin (|size| x mark / leverage, as summary() counts it) plus the
+// gap between px and the mark (equity already holds the unrealized P&L at the mark; the close realizes it at px instead, so a
+// worse fill than the mark lowers it). Fees are not in it (the order's margin check adds the fee for its whole size).
+function closeFrees(p, sz, px) {
+  const held = p ? Math.abs(+p.sz) : 0; if (!(held > 0) || !(sz > 0) || !(px > 0)) return 0;
+  const k = Math.min(1, sz / held);
+  return k * +p.margin + k * held * (px - +p.mark) * sgn(+p.sz);
+}
+// the trader-facing refusal for an order the margin cannot carry; frees: what closing the opposite position gives back first
+const marginMsg = (need, free, frees, ins) => (frees > 0
+  ? `Not enough margin. This order needs ${money2(need)}: closing your ${ins.sym || ins.label} position frees ${money2(frees)} and you have ${money2(Math.max(0, free))} available.`
+  : `Not enough margin. This order needs ${money2(need)} and you have ${money2(Math.max(0, free))} available.`);
 
 // ---------- engine ----------
 function create(o) {
@@ -631,16 +646,22 @@ function create(o) {
 
   // ---------- orders ----------
   const CID = /^[A-Za-z0-9_-]{8,64}$/;
+  // the smallest size as text on the market's own step (10 ** -5 prints as 0.000009999999999999999)
+  const stepTxt = (ins) => INS.sizeStepOf(ins.szDec).toFixed(Math.max(0, ins.szDec));
+  // reduceOnly: true (or the text "true"), false (or "false") or left out; anything else is refused rather than read as an opening order
+  const roIn = (v) => (v === true || v === 'true' ? true : v == null || v === false || v === 'false' ? false : bad('Reduce Only must be true or false.'));
+  // number text: plain decimals with an optional exponent ("0x10", "Infinity" and "1_0" are not numbers here)
+  const NUMTXT = /^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?\s*$/i;
   function parse(input) {
-    const b = input || {}; const m = String(b.market || ''); const ins = INS.ID_RE.test(m) ? inst(m) : null;
+    const b = input || {}; const m = typeof b.market === 'string' ? b.market : ''; const ins = INS.ID_RE.test(m) ? inst(m) : null;
     if (!ins) bad('That market is not available.');
-    if (!CID.test(String(b.cid || ''))) bad('The order is missing its id. Refresh the page and try again.');
+    if (typeof b.cid !== 'string' || !CID.test(b.cid)) bad('The order is missing its id. Refresh the page and try again.');
     const side = b.side === 'buy' || b.side === 'sell' ? b.side : bad('Choose Buy / Long or Sell / Short.');
     const type = b.type === 'market' || b.type === 'limit' ? b.type : bad('Choose Market or Limit.');
     // numbers come as numbers or number text only: a list ([1]) or true is not read as a number
-    const num = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN);
+    const num = (v) => (typeof v === 'number' || (typeof v === 'string' && NUMTXT.test(v)) ? +v : NaN);
     const sz0 = num(b.sz); if (!(sz0 > 0) || !Number.isFinite(sz0)) bad('Enter a size above zero.');
-    const sz = INS.roundSz(sz0, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${10 ** -ins.szDec}.`);
+    const sz = INS.roundSz(sz0, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${stepTxt(ins)}.`);
     let px = null; if (type === 'limit') { const p = num(b.px); if (!(p > 0) || !Number.isFinite(p)) bad('Enter a limit price.'); px = INS.roundPx(p, ins.szDec); }
     const opt = (k) => (b[k] == null || b[k] === '' ? null : num(b[k]) > 0 && Number.isFinite(num(b[k])) ? INS.roundPx(num(b[k]), ins.szDec) : bad(`Enter a valid ${k === 'tp' ? 'take profit' : 'stop loss'} price.`));
     const sl = opt('sl'); const trail = trailIn(b.trail, ins) || null;
@@ -648,7 +669,8 @@ function create(o) {
     const tp = opt('tp'); const tps = legsIn(b.tps, ins); if (tps && tp != null) bad(BOTH_TP);
     const be = b.beAfterTp1 === true; const trailAfter = trailIn(b.trailAfterTp1, ins) || null;
     if ((be || trailAfter) && !tps) bad(NEED_LEGS);
-    return { ins, market: m, cid: String(b.cid), side, type, sz, px, reduceOnly: b.reduceOnly === true, tp, sl, trail, tps, onFill: be || trailAfter ? Object.assign({}, be ? { be: true } : {}, trailAfter ? { trail: { by: trailAfter.by, value: trailAfter.val } } : {}) : null };
+    const reduceOnly = roIn(b.reduceOnly);
+    return { ins, market: m, cid: b.cid, side, type, sz, px, reduceOnly, tp, sl, trail, tps, onFill: be || trailAfter ? Object.assign({}, be ? { be: true } : {}, trailAfter ? { trail: { by: trailAfter.by, value: trailAfter.val } } : {}) : null };
   }
   const halted = (ins) => { if (statusNow(ins.id) === 'halted') POL.marketGate('halted'); const q = quote(ins.id); if (!q || q.halted) bad(`Trading in ${ins.label} is paused because its price feed is not live${q && q.haltWhy ? ' (' + q.haltWhy + ')' : ''}. Try again in a moment.`, 409); return q; };
   // the status gate under the row lock (api.js gate() checks the same before the lock). op: 'open' (can add risk, leverage) | 'reduce'
@@ -668,10 +690,17 @@ function create(o) {
     if (a && PROP(a) && !notOurs(a) && LIVE.includes(a.status) && (!a.day_start_at || new Date(a.day_start_at) < R.utcMidnight())) await enforce(acctId).catch((e) => console.error('[trade] roll T' + acctId, e.message));
   }
 
+  // An order this account already made with this cid -> { order, dup: true }, or null. A cid used before a Practice reset (an older
+  // epoch) is refused: it is never answered with a pre-reset order as if it were today's (cids stay unique per account, schema.sql)
+  async function byCid(q, acctId, cid) {
+    const r = await q.one('SELECT o.*, a.epoch AS acct_epoch FROM trade_orders o JOIN trade_accounts a ON a.id=o.acct_id WHERE o.acct_id=$1 AND o.cid=$2', [acctId, cid]); if (!r) return null;
+    if (String(r.epoch) !== String(r.acct_epoch)) bad('That order id was used before this account was reset. Refresh the page and try again.', 409);
+    return { order: orderOut(r), dup: true };
+  }
   async function placeOrder(acctId, input) {
     const c = await config(); const o = parse(input); const { ins } = o;
     // an order already made with this cid is returned as it is, before any price checks
-    const dup = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [acctId, o.cid]); if (dup) return { order: orderOut(dup), dup: true };
+    const dup = await byCid(db, acctId, o.cid); if (dup) return dup;
     await controls(); await OFF.ensure(); halted(ins);
     const t0 = clock.now(); const crossing = (b) => !!b && o.type === 'limit' && (o.side === 'buy' ? o.px >= b.asks[0][0] : o.px <= b.bids[0][0]);
     let book = await feed.bookFor(o.market, c.bookMaxAge); const mk = await marketsCfg();
@@ -690,7 +719,7 @@ function create(o) {
     }
     await rollFirst(acctId);
     return locked(acctId, async (t, a, P, O) => {
-      const again = await t.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [a.id, o.cid]); if (again) return { order: orderOut(again), dup: true };
+      const again = await byCid(t, a.id, o.cid); if (again) return again;
       gateIn(a, o.reduceOnly ? 'reduce' : 'open');
       const q = halted(ins); const lev = levOf(a, o.market);
       if (O.filter((x) => x.status === 'open').length >= c.maxOpenOrders) bad(`You can have at most ${c.maxOpenOrders} open orders.`);
@@ -732,7 +761,13 @@ function create(o) {
         if (inc > 0 && (Math.abs(psz) + inc) * refPx > c.maxPositionNotional && (!psz || sgn(psz) === dirn)) bad(`A position can be at most $${c.maxPositionNotional.toLocaleString('en-US')} of value.`);
         const s = summary(a, P, O, quote, inst);
         const need = inc * refPx / lev + ntl * feesFor(c, ins).taker / 1e4;
-        if (inc > 0 && s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+        // an order that closes the opposite position and opens the other way (Reverse, a flip): the part that fills now closes the
+        // position first, so its margin is back before the new side opens. Only the opening part (inc) needs margin, checked
+        // against free plus what that close frees (closeFrees, at this order's average fill price). A limit's resting part frees
+        // nothing until it fills (its margin stays reserved in full), so a flip that rests is checked against free alone, as before.
+        const sp = inc > 0 && psz && sgn(psz) !== dirn && w && w.filled > 0 ? s.positions.find((p) => p.market === o.market) : null;
+        const frees = sp ? closeFrees(sp, Math.min(Math.abs(psz), w.filled), w.avg) : 0;
+        if (inc > 0 && s.free + frees < need) bad(marginMsg(need, s.free, frees, ins));
         // TP / SL must be on the right side of the price this order opens at
         const isLong = dirn > 0;
         if (o.tp != null && (isLong ? o.tp <= refPx : o.tp >= refPx)) bad(`Take profit must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`);
@@ -776,7 +811,7 @@ function create(o) {
     const c = await config(); const ins = INS.ID_RE.test(String(marketId || '')) ? inst(marketId) : null; if (!ins) bad('That market is not available.', 404);
     const a = acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null; const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
     const out = { market: ins.id, maxLev: capOf(a || { kind: 'practice' }, ins), marketMaxLev: marketMaxLev(ins), thin: th, thinMaxLev: th ? thinLev() : null, thinOiPct: th && PROP(a) ? c.thinOiPct : null,
-      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, oiPct: null, oiCap: null, oiCapUsd: null };
+      execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, maxNotional: c.maxPositionNotional, oiPct: null, oiCap: null, oiCapUsd: null };
     if (PROP(a)) {
       const frac = POL.oiFrac(a.rules, ins.id, (await controls()).markets, thinOiOf(ins));
       if (frac) { out.oiPct = r6(frac * 100); if (+q.oi > 0) { out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px); } }
@@ -800,6 +835,8 @@ function create(o) {
     return locked(acctId, async (t, a) => { const r = await t.q("UPDATE trade_orders SET status='cancelled', reason='Cancelled by you', updated_at=now() WHERE acct_id=$1 AND status IN ('open','waiting') AND ($2::text IS NULL OR market=$2)", [a.id, market || null]); return { cancelled: r.rowCount }; });
   }
   async function closePosition(acctId, market, cid) {
+    // a retried close (same cid) gets its first answer back, even though the position is gone by now
+    if (typeof cid === 'string' && CID.test(cid)) { const dup = await byCid(db, acctId, cid); if (dup) return dup; }
     const p = await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1 AND market=$2', [acctId, String(market || '')]); if (!p) bad('There is no open position in that market.', 404);
     // dust (under half a size step, left by partial fills before sizes were kept on the step): cleared, never a 400
     if (isDust(+p.sz, market)) return clearDust(acctId, market, 'close');
@@ -854,7 +891,8 @@ function create(o) {
   }
   async function setLeverage(acctId, market, lev) {
     const ins = INS.ID_RE.test(String(market || '')) ? inst(market) : null; if (!ins) bad('That market is not available.');
-    const L = parseInt(lev, 10); if (!(L >= 1 && L <= ins.maxLev)) bad(`Leverage for ${ins.label} can be 1× to ${ins.maxLev}×.`);
+    // a whole number (or whole-number text): "5abc", "1e1", 2.9 and [5] are refused, not read as 5, 1, 2 and 5
+    const L = Number.isInteger(lev) ? lev : typeof lev === 'string' && /^\s*\d{1,4}\s*$/.test(lev) ? +lev : NaN; if (!(L >= 1 && L <= ins.maxLev)) bad(`Leverage for ${ins.label} can be 1× to ${ins.maxLev}×.`);
     // a halted market takes cancels only (its margin would be judged on a halted price)
     await controls(); if (statusNow(ins.id) === 'halted') POL.marketGate('halted');
     return locked(acctId, async (t, a, P, O) => {
@@ -868,7 +906,7 @@ function create(o) {
       const before = summary(a, P, O, quote, inst); let extra = 0;
       if (pos) { const n = Math.abs(+pos.sz) * (quote(market) || {}).mark; extra += n / L - n / pos.lev; }
       for (const x of W) { const n = (+x.sz - +x.filled_sz) * +x.px; extra += n / L - n / (x.lev || 1); }
-      if (extra > 1e-9 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: ${pos && W.length ? 'your position and open orders' : W.length ? 'your open orders' : 'it'} in ${ins.label} need $${extra.toFixed(2)} more and you have $${Math.max(0, before.free).toFixed(2)} available.${W.length ? ' Cancel some of those orders or choose a higher leverage.' : ''}`);
+      if (extra > 1e-9 && before.free < extra) bad(`Not enough margin to lower leverage to ${L}×: ${pos && W.length ? 'your position and open orders' : W.length ? 'your open orders' : 'it'} in ${ins.label} need ${money2(extra)} more and you have ${money2(Math.max(0, before.free))} available.${W.length ? ' Cancel some of those orders or choose a higher leverage.' : ''}`);
       if (pos) await t.q('UPDATE trade_positions SET lev=$3, updated_at=now() WHERE acct_id=$1 AND market=$2', [a.id, market, L]);
       if (W.length) await t.q('UPDATE trade_orders SET lev=$2, updated_at=now() WHERE id = ANY($1::bigint[])', [W.map((x) => x.id), L]);
       const nl = Object.assign({}, a.lev || {}, { [market]: L }); await t.q('UPDATE trade_accounts SET lev=$2 WHERE id=$1', [a.id, JSON.stringify(nl)]); a.lev = nl;
@@ -876,7 +914,7 @@ function create(o) {
     });
   }
   // ---------- Trade 2: position TP / SL, order changes, equity history ----------
-  const numIn = (v) => (typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN);
+  const numIn = (v) => (typeof v === 'number' || (typeof v === 'string' && NUMTXT.test(v)) ? +v : NaN);
   // a price from the request, rounded like parse(): undefined = not sent, null / '' = remove, else a positive number
   const priceIn = (v, ins, what) => { if (v === undefined) return undefined; if (v === null || v === '') return null; const x = numIn(v); if (!(x > 0) || !Number.isFinite(x)) bad(`Enter a valid ${what} price.`); return INS.roundPx(x, ins.szDec); };
   const TPSL_NAME = { tp: 'take profit', sl: 'stop loss' };
@@ -948,7 +986,7 @@ function create(o) {
   function legsCheck(L, ref, isLong, ins, sz) {
     L.forEach((x, i) => { if (isLong ? x.px <= ref : x.px >= ref) bad(`Take profit ${i + 1} must be ${isLong ? 'above' : 'below'} the entry price for a ${isLong ? 'long' : 'short'}.`); });
     for (let i = 1; i < L.length; i++) if (isLong ? L[i].px <= L[i - 1].px : L[i].px >= L[i - 1].px) bad('Take profit levels must go from the nearest to the farthest (TP1 nearest).');
-    const S = legShares(L.map((x) => x.pct), sz, ins.szDec); const step = 10 ** -ins.szDec;
+    const S = legShares(L.map((x) => x.pct), sz, ins.szDec); const step = stepTxt(ins);
     S.forEach((x, i) => { if (!(x > 0)) bad(`Take profit ${i + 1} is too small: ${L[i].pct}% of ${sz} ${ins.sym || ''} is below the smallest size (${step}).`.replace('  ', ' ')); });
     return S;
   }
@@ -1145,7 +1183,7 @@ function create(o) {
       if (!has('price') && !has('size')) bad('Enter a new price or size.');
       gateIn(a, r.reduce_only ? 'reduce' : 'open');
       const px = has('price') ? priceIn(b.price, ins, 'limit') : +r.px; let sz = +r.sz;
-      if (has('size')) { const x = numIn(b.size); if (!(x > 0) || !Number.isFinite(x)) bad('Enter a size above zero.'); sz = INS.roundSz(x, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${10 ** -ins.szDec}.`); }
+      if (has('size')) { const x = numIn(b.size); if (!(x > 0) || !Number.isFinite(x)) bad('Enter a size above zero.'); sz = INS.roundSz(x, ins.szDec); if (!(sz > 0)) bad(`The smallest size for ${ins.label} is ${stepTxt(ins)}.`); }
       if (sz < filled - 1e-12) bad(`The size cannot be less than the ${filled} already filled.`);
       const dirn = r.side === 'buy' ? 1 : -1; let rest = r10(sz - filled);
       if (r.reduce_only) { if (!psz || sgn(psz) === dirn) bad('A reduce-only order can only make an open position smaller.'); if (rest > Math.abs(psz)) { rest = Math.abs(psz); sz = r10(filled + rest); } }
@@ -1168,7 +1206,8 @@ function create(o) {
         const lev = r.lev || levOf(a, r.market); const oldRes = r.reduce_only ? 0 : (+r.sz - filled) * +r.px / lev; const newRes = r.reduce_only ? 0 : rest * px / lev;
         if (newRes > oldRes + 1e-9 && inc > 0) {
           const s = summary(a, P, O.filter((x) => String(x.id) !== String(r.id)), quote, inst); const need = inc * px / lev + rest * px * feesFor(c, inst(r.market)).taker / 1e4;
-          if (s.free < need) bad(`Not enough margin. This order needs $${need.toFixed(2)} and you have $${Math.max(0, s.free).toFixed(2)} available.`);
+          // a waiting limit frees nothing until it fills, so a flipping one gets no credit for the position it would close
+          if (s.free < need) bad(marginMsg(need, s.free, 0, ins));
         }
         // its own TP / SL still waiting for it: still on the right side of the new entry price
         // (a trailing stop is measured from the fill, so only its distance and activation are checked again and its placeholder moves)
@@ -1658,4 +1697,4 @@ function get() {
   return ENGINE;
 }
 
-module.exports = { create, get, walk, applyFill, summary, mmrOf, feesFor, isTradfi, DEF };
+module.exports = { create, get, walk, applyFill, summary, closeFrees, mmrOf, feesFor, isTradfi, DEF };

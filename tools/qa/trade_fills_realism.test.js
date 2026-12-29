@@ -184,7 +184,7 @@ T2('leverage: lowering it with limits waiting re-checks their margin (refused, n
   clock.add(10000); F.live = true; mid('BTC-PERP', 100); F.setBook('BTC-PERP', [[99.9, 1000]], [[100, 1000]]); const A = await practice();
   const big = await E.placeOrder(A.id, lim({ market: 'BTC-PERP', side: 'buy', sz: 900, px: 99 }));
   let st = await E.state(A.id); near(st.sum.reserved, 900 * 99 / 10);
-  await assert.rejects(E.setLeverage(A.id, 'BTC-PERP', 5), /Not enough margin to lower leverage to 5×: your open orders in BTC-USD need \$8910\.00 more.*Cancel some of those orders/);
+  await assert.rejects(E.setLeverage(A.id, 'BTC-PERP', 5), /Not enough margin to lower leverage to 5×: your open orders in BTC-USD need \$8,910\.00 more.*Cancel some of those orders/);
   assert.equal((await order(big.order.id)).lev, 10); assert.equal((await E.state(A.id)).acct.lev['BTC-PERP'], undefined, 'nothing changed');
   await E.setLeverage(A.id, 'BTC-PERP', 20); assert.equal((await order(big.order.id)).lev, 20); near((await E.state(A.id)).sum.reserved, 900 * 99 / 20);
   await E.cancel(A.id, big.order.id);

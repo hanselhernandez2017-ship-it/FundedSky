@@ -156,6 +156,8 @@ export function mountArea(mountChart, el, ctx, opts) {
   function apply() {
     const fits = el.clientWidth >= MIN_W;
     const n = fits ? saved.n : 1;
+    /* on the root: the layout menu is put on the page, outside the chart */
+    document.documentElement.dataset.chfits = fits ? '1' : '0';
     el.dataset.n = String(n);
     el.dataset.dir = el.clientWidth >= 900 ? 'cols' : 'rows';
     if (n === shown) return;
@@ -175,6 +177,7 @@ export function mountArea(mountChart, el, ctx, opts) {
     mainEl.remove();
     el.classList.remove('chm');
     delete el.dataset.tour;
+    delete document.documentElement.dataset.chfits;
     delete el.dataset.n;
     delete el.dataset.dir;
   };

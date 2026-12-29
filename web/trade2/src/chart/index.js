@@ -23,10 +23,10 @@
 import { pairName } from '../core/format.js';
 import { coinIcon } from '../core/coins.js';
 import { on, esc, setText } from '../core/dom.js';
-import { tokens } from '../core/theme.js';
+import { themeColors } from '../core/theme.js';
 import { inFrame } from '../core/env.js';
 import * as calc from './calc.js';
-import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, setOwner, openPop, closePop, menuRows, alpha, DEFAULT_PREFS } from './ui.js';
+import { CI, loadPrefs, savePrefs, loadDrawings, saveDrawings, setOwner, openPop, closePop, menuRows, alpha, DEFAULT_PREFS, ownColor } from './ui.js';
 import { createIndicators } from './indicators.js';
 import { DEFS, ORDER, SOURCES, MAX_PANES, MAX_INDICATORS, newIndicator, cleanList, isHex, plotColor, label as indLabel } from './ind/registry.js';
 import { createAux } from './feed.js';
@@ -48,12 +48,6 @@ const GROUP_NAME = { lines: 'Line Tools', cursor: 'Cursors', fib: 'Fibonacci Too
 
 function isDark(t) {
   return t.bg === '#08080A';
-}
-
-/* Theme tokens plus sf, the chart surface: the page background on dark, white on light (Direction A: no panel boxes). */
-function themeTokens(theme) {
-  const x = tokens(theme);
-  return { ...x, sf: isDark(x) ? x.bg : x.p1 };
 }
 
 function crossTime(t, tf) {
@@ -103,7 +97,7 @@ function mountChart(el, ctx, opts) {
   const served = (ctx.engine.capabilities && ctx.engine.capabilities.timeframes) || calc.TF_MAIN;
   setOwner(ctx.store.get().session);
   let prefs = loadPrefs(cellId);
-  let t = themeTokens(ctx.store.get().theme);
+  let t = themeColors();
   const st = { mode: phoneVariant ? 'phone' : 'desktop', land: false, max: false, strip: false, fit: 0, group: {} };
   /* the preview link opens in a sandboxed frame that blocks downloads, so the camera button hides there */
   const framed = inFrame;
@@ -453,7 +447,8 @@ function mountChart(el, ctx, opts) {
     if (a >= 1e4) return (v / 1e3).toFixed(2) + 'K';
     return v.toFixed(2);
   }
-  const paintLegendSoon = (() => { let q = false; return () => { if (q) return; q = true; requestAnimationFrame(() => { q = false; paintLegend(); }); }; })();
+  let legendRaf = 0;
+  function paintLegendSoon() { if (!legendRaf) legendRaf = requestAnimationFrame(() => { legendRaf = 0; paintLegend(); }); }
 
   /* ---------- main series ---------- */
   function mainData() {
@@ -954,7 +949,7 @@ function mountChart(el, ctx, opts) {
     root.addEventListener('input', (e) => {
       const k = e.target.dataset.candle;
       if (!k) return;
-      prefs.colors = { ...prefs.colors, [k]: e.target.value };
+      prefs.colors = { ...prefs.colors, [k]: ownColor(k, e.target.value) };
       persist();
       repaintColors();
     });
@@ -1032,7 +1027,7 @@ function mountChart(el, ctx, opts) {
     try { c = chart.takeScreenshot(true); } catch (e) { ctx.toast({ title: 'Screenshot Failed', body: 'The chart could not be captured.', tone: 'no' }); return; }
     const m = mkt();
     const d = new Date(ctx.now());
-    const stamp = 'FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
+    const stamp = 'SkyX by FundedSky \u00b7 ' + pairName(m.id) + ' \u00b7 ' + calc.TFS[tf].label + ' \u00b7 Simulated \u00b7 ' + d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ' UTC';
     const g = c.getContext('2d');
     const k = c.width / Math.max(1, box.clientWidth);
     const tsH = chart.timeScale().height();
@@ -1040,7 +1035,7 @@ function mountChart(el, ctx, opts) {
     g.fillStyle = t.fa;
     g.textBaseline = 'bottom';
     g.fillText(stamp, 10 * k, c.height - (tsH + 8) * k);
-    const name = 'FundedSky_' + pairName(m.id) + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
+    const name = 'SkyX_' + pairName(m.id) + '_' + calc.TFS[tf].label + '_' + d.getUTCFullYear() + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate()) + '_' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + '.png';
     c.toBlob((blob) => {
       if (!blob) return;
       const url = URL.createObjectURL(blob);
@@ -1312,8 +1307,8 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch('prefs', () => overlay.sync()),
     ctx.store.watch('alerts', () => overlay.sync()),
     ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
-    ctx.store.watch(['theme', 'themeRev'], (s) => {
-      t = themeTokens(s.theme);
+    ctx.store.watch(['theme', 'themeRev'], () => {
+      t = themeColors();
       chart.applyOptions(chartOptions(t, tf, fmtPrice));
       applyCursor();
       main.applyOptions(seriesOptions());
@@ -1326,8 +1321,34 @@ function mountChart(el, ctx, opts) {
       paintMark();
       makeWatermark();
       buildLegend();
+      repaint();
     })
   ];
+  /* The library draws on the next animation frame and asks for no other until that one arrives. Safari can restore a page from
+     Back, or wake a hidden one, without ever delivering it: the canvas then keeps its old colours whatever options it is given.
+     A forced resize drops the waiting frame and draws at once; resize only works with autoSize off. */
+  function repaint() {
+    const w = box.clientWidth;
+    const h = box.clientHeight;
+    if (!alive || !w || !h) return;
+    chart.applyOptions({ autoSize: false });
+    chart.resize(w, h - 2, true);
+    chart.resize(w, h, true);
+    chart.applyOptions({ autoSize: true });
+  }
+  /* our own frame loops can have lost their frame the same way */
+  function onShow(e) {
+    if (!e.persisted) return;
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(frame);
+    cancelAnimationFrame(legendRaf);
+    legendRaf = 0;
+    paintLegendSoon();
+    repaint();
+  }
+  function onWake() { if (!document.hidden) repaint(); }
+  window.addEventListener('pageshow', onShow);
+  document.addEventListener('visibilitychange', onWake);
   el.addEventListener('keydown', onKey);
   el.addEventListener('pointerdown', (e) => { if (!e.target.closest('input,select,textarea,button,.ch-pop')) el.focus({ preventScroll: true }); });
 
@@ -1347,6 +1368,8 @@ function mountChart(el, ctx, opts) {
     if (barObs) barObs.disconnect();
     el.removeEventListener('keydown', onKey);
     document.removeEventListener('fullscreenchange', onFs);
+    window.removeEventListener('pageshow', onShow);
+    document.removeEventListener('visibilitychange', onWake);
     box.removeEventListener('pointerdown', onTapDown);
     box.removeEventListener('pointerup', onTapUp);
     document.documentElement.classList.remove('ch-lock');

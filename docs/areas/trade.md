@@ -48,7 +48,14 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   the feed keeps its last good data. One log line when a hold starts and one when that type answers again.
   Market data older than 5 min raises one `risk` alert (and one when fresh again); Back Office › Platforms › Feed Health shows
   its age and any hold (`/api/admin/trade/control` `feed.ctxAgeMs`, `ctxStale`, `limited`). Tests `tools/qa/trade_feed429.test.js`.
-- **Streams:** at most 500 at once (8 per address); the market-list mids are built once a second and shared.
+- **Streams:** at most 500 at once (8 per address); mids are sent every 250 ms as changes only (the full list on connect and after a quiet second); held markets also get `marks` within ~50 ms of a tick.
+- **Our rate limits** (`api.js` `U` / `W`, `index.js limit(n, ms, name, by)`): signed in, counted per trader (user id), then per
+  address against a looser cap (10× for writes, 5× for reads; a request the trader's own limit refuses does not count against the
+  address); signed out, per address. Per 10 s per trader: order and modify 40, close 120, tpsl 60, cancel 60, Cancel All 20 (its
+  own count), leverage 30; reads (ticker, book, trades, limits) and candles 120/min, equity 60/min, reset 10/hour.
+  Order input is strict: `reduceOnly` true/false (or "true"/"false"), `market` and `cid` text, number text plain decimals only,
+  leverage a whole number. A cid from before a Practice reset is refused (409); a retried Close with the same cid answers
+  `dup: true`. Tests `tools/qa/trade_api_limits.test.js`.
 - **Guard:** `TRADE_JUMP_PCT` (0.08), `TRADE_CONFIRM_N` (3 prints over 2 s accept a real gap), `TRADE_STALE_MS` (20000: halt).
   Halted markets refuse orders, do not fill or trigger, and postpone liquidation.
 - **Engine settings:** kv `trade.cfg` (`startBalance`, `takerBps`, `makerBps`, `maxSlipPct`, `minNotional`, `maxOpenOrders`,
@@ -67,6 +74,15 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
     everyone; prop accounts' open-interest cap at most `thinOiPct` % unless kv `trade.markets` sets one. The ticket shows them
     (`GET /api/trade/limits?m=&acct=`).
 - **Mark:** Hyperliquid's mark while under 5 s old, else the last good mid (liquidation and TP/SL).
+- **Live figures** (Dec 29 2026): the stream's `marks` event carries the mark the server's own figures use for each market the
+  account holds (our engine: `feed.quote().mark`, sent within 50 ms of a tick and checked every 100 ms; engine accounts: `remark()`'s
+  rule, every 100 ms), only when one moved. Trade 2 (`engine/live/marks.js`) moves positions, P&L, equity, margin, free margin,
+  liquidation prices, rule figures and Risk Settings figures to them with the server's formulas and draws once per animation frame;
+  every `acct` state replaces them. The `acct` read follows an engine event after 25 ms (was 120), one read at a time. Market-list
+  `mids` go out every 250 ms with only the markets that moved (the whole list on connect and after a quiet second). Measured on the
+  lane: price tick to P&L / equity on screen 1.4-1.6 s mean (2.7-3.7 s worst) before, about 35-70 ms mean (under 250 ms worst) after;
+  fill to screen about 200 ms before, 75-110 ms after. Tests `tools/qa/trade_live_marks.test.js` (against `engine.summary`,
+  `rules.perpsCheck` and the engine accounts' `remark`).
 - **Margin:** cross margin (v1). Initial = notional / leverage; maintenance = notional / (2 × Hyperliquid max leverage).
 - **Payout lock** (owner, Dec 22 2026): a payout request on a funded account needs no open positions (payquote) and cancels its
   waiting orders. `trade_accounts.pay_lock` = the open payout's code (requested, approved or failed, a held Rise send included) until

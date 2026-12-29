@@ -7,7 +7,7 @@
 // Not linked: "Link your FundedSky account first", with a button to Settings › Profile. Banned or deleted profiles get nothing.
 // Mock and test traders are not filtered: they see their own data like anyone else.
 //
-// The numbers are SkyX's own (the account is a SkyX account, shown as T<id>):
+// The numbers are SkyX's own (the account is a SkyX account, shown by its FundedSky id, like FS-10K-6025):
 // - the trade account row (trade_accounts, linked by fs_account) holds the rules snapshot (trade_accounts.rules, from rules.js
 //   snapshotForTrade) and the day start equity; the engine (trade/engine.js state) gives the live equity and the rule lines, the same
 //   numbers the trade screen and the back office show. Without the engine the balance is shown and the live fields say so.
@@ -112,7 +112,7 @@ async function viewOf(L, a) {
   const kind = a.comp ? 'comp' : a.kind === 'evaluation' ? 'eval' : 'funded'; const lv = t ? await liveOf(t) : null;
   return { a, t, S, kind, lv, tid: t ? 'T' + t.id : null, name: `$${Number(a.size) / 1000}K ${planName(L, a)} ${KIND[kind]}`, size: Number(a.size), start: num(S.start) != null ? num(S.start) : Number(a.size) };
 }
-const titleOf = (v) => `${v.tid || 'Pending'} · ${v.name}`;
+const titleOf = (v) => `${v.a.id} · ${v.name}`;
 const LEV_NAMES = [['btc_eth', 'BTC and ETH'], ['top10', 'Top 10 Coins'], ['crypto', 'Other Crypto'], ['equity', 'Stocks and Indices'], ['metals_energy', 'Commodities']];
 // Leverage by market class as the account's own snapshot has it; a class at 0x is not offered
 function levText(lev) {
@@ -132,7 +132,7 @@ function eligibility(a, x, pay, u) {
   const rs = pay.reasons.slice(0, 3).map((r) => '• ' + String(r).replace(/\.\s*$/, ''));
   return 'Not yet:\n' + rs.join('\n') + (pay.reasons.length > 3 ? `\n• and ${pay.reasons.length - 3} more (see Payouts in your dashboard)` : '');
 }
-// One account's embed: the SkyX account (T<id>), equity, day start equity and the rule lines. pay: finconn's payoutState for a
+// One account's embed: the SkyX account (its FundedSky id), equity, day start equity and the rule lines. pay: finconn's payoutState for a
 // funded account. cm: the competition, for a competition account; u: the asker
 function accountEmbed(v, pay, now, cm, u) {
   const a = v.a; const S = v.S; const lv = v.lv; const F = []; const reset = DC().tstamp(resetAt(now), 't');
@@ -206,8 +206,8 @@ async function accountChoices(ctx) {
   const cat = await require('./core').catalog();
   const rows = await db.all("SELECT a.id, a.kind, a.plan, a.size, a.phase, a.comp, (SELECT 'T' || x.id FROM trade_accounts x WHERE x.fs_account=a.id ORDER BY x.id DESC LIMIT 1) AS tid FROM accounts a WHERE a.user_id=$1 AND a.phase IN ('active','review','passed') ORDER BY a.created_at DESC LIMIT 200", [t.id]);
   const plan = (id) => ((cat.plans || []).find((p) => p.id === id) || {}).name || id;
-  return rows.map((a) => ({ name: cut(`${a.id}${a.tid ? ' · ' + a.tid : ''} · $${Number(a.size) / 1000}K ${a.comp ? 'Competition' : plan(a.plan)}${a.kind === 'funded' ? ' · Funded' : a.phase === 'passed' ? ' · Passed' : ''}`, 100), value: a.id }))
-    .filter((c) => !q || c.name.toLowerCase().includes(q)).slice(0, 25);
+  return rows.map((a) => ({ tid: a.tid, name: cut(`${a.id} · $${Number(a.size) / 1000}K ${a.comp ? 'Competition' : plan(a.plan)}${a.kind === 'funded' ? ' · Funded' : a.phase === 'passed' ? ' · Passed' : ''}`, 100), value: a.id }))
+    .filter((c) => !q || `${c.name} ${c.tid || ''}`.toLowerCase().includes(q)).slice(0, 25).map(({ name, value }) => ({ name, value }));
 }
 
 // ---------- /promo ----------

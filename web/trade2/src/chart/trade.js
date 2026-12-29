@@ -73,10 +73,10 @@ export async function sendChartOrder(ctx, req, m) {
   }
   const o = r.order;
   if (r.pending) pendingToast(ctx, what);
-  /* filled in part, the rest cancelled: the shell's one Partly Filled message says it (notify-ui.js, 'partial' event) */
-  else if (o.status === 'cancelled' && o.filled > 0) { /* told by the shell */ }
+  /* filled in part (the rest cancelled, or a limit whose rest still waits): the shell's one Partly Filled message says it
+     (notify-ui.js, 'partial' event) */
+  else if (o.filled > 0 && (o.status === 'cancelled' || o.status === 'partially-filled')) { /* told by the shell */ }
   else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
-  else if (o.status === 'partially-filled' && o.reason) ctx.toast({ title: 'Partly Filled', body: 'Filled ' + ctx.fmt.size(o.filled, m) + ' / ' + ctx.fmt.size(o.size, m) + '. ' + o.reason, tone: 'wa' });
   else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + ctx.fmt.price(o.price, m) : '') + (o.triggerPrice ? ' \u00b7 Trigger ' + ctx.fmt.price(o.triggerPrice, m) : '') + ' \u00b7 ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });
   return r;
 }

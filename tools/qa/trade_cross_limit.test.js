@@ -118,7 +118,7 @@ T2('unchanged: a crossing limit within the slippage bound fills as before, a res
   near(s.fills[0].sz, 2, 1e-9); near(s.fills[0].px, 99.85, 1e-9, '99.9 then 99.8'); assert.equal(s.order.status, 'open'); near(+(await order(s.order.id)).px, 99.75, 1e-9, 'rest at its own price');
   clock.add(5000); const C = await prop(); const r = await E.placeOrder(C.id, lim({ market: 'BTC-PERP', side: 'sell', sz: 1, px: 105 }));
   assert.equal(r.fills.length, 0); assert.equal(r.order.status, 'open'); near(+(await order(r.order.id)).px, 105, 1e-9);
-  // a market order still walks to the bound and cancels the rest
+  // a market order larger than the depth within the bound is refused before anything fills (Max size at market)
   clock.add(5000); book(null, [[100, 1], [120, 10]]); const D = await practice();
-  const m = await E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 3 })); near(m.fills[0].sz, 1, 1e-9); assert.equal(m.order.status, 'cancelled');
+  const m = await E.placeOrder(D.id, mkt({ market: 'BTC-PERP', side: 'buy', sz: 3 })).catch((e) => e); assert.equal(m.status, 409); assert.match(m.message, /Max size at market right now is 1 BTC/);
 });

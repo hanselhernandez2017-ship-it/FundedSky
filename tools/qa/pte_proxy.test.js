@@ -41,7 +41,7 @@ function req(method, path, { tok, body } = {}) {
   });
 }
 const get = (p, tok) => req('GET', p, { tok });
-// the order routes allow 40 requests a minute per IP (api.js W(40, 'trade-order')); a lane started without QA_NO_LIMIT=1 answers
+// the order route allows 40 requests per 10 s per trader (api.js W(40, 'trade-order')); a lane started without QA_NO_LIMIT=1 answers
 // 429 during the 50-open-orders check, so a 429 waits for the window and sends the same request again (same cid: never a second order)
 async function post(p, tok, body) {
   for (let i = 0; ; i++) {

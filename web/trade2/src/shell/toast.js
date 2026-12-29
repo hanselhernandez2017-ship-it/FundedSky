@@ -1,5 +1,5 @@
 /* Toasts (spec §11): bottom-right on desktop above the footer, under the sticky header on phone. At most 3. A 3px side-colour
-   bar, a Title Case title and a mono detail line. Polite live region; errors use an assertive one, stay 8s and are
+   bar, a Title Case title and a detail line with its figures in mono. Polite live region; errors use an assertive one, stay 8s and are
    cleared by an account switch (clearErrors), so one is never read as being about the next account.
    toast({ title, body, tone: 'ok' | 'no' | 'wa' | 'sk' | '', ms, key, action: { label, onClick } }) -> dismiss(). A toast with the
    same key replaces the older one (used to aggregate partial fills into one toast). An action (Undo) is a button that runs once
@@ -11,12 +11,18 @@ import { ICON } from '../core/icons.js';
 let host = null;
 let hostErr = null;
 let watch = 0;
+let squeezed = null;
 
-/* Phone: the toasts keep clear of an open bottom sheet's header (above the sheet when there is room, else under its header)
-   and of the rule banner under the sticky header. Re-checked while a toast is up: sheets grow and the page scrolls. */
+function unsqueeze() {
+  if (squeezed) squeezed.style.maxHeight = '';
+  squeezed = null;
+}
+
+/* Phone: the toasts keep off an open bottom sheet (above it; a tall sheet is made shorter while they show, and only when
+   that would leave too little of it they sit under its header) and of the rule banner under the sticky header. Re-checked while a toast is up: sheets grow and the page scrolls. */
 function place() {
   if (!host) return;
-  if (!host.firstChild) { clearInterval(watch); watch = 0; host.style.top = ''; return; }
+  if (!host.firstChild) { clearInterval(watch); watch = 0; host.style.top = ''; unsqueeze(); return; }
   if (!watch) watch = setInterval(place, 250);
   const root = document.documentElement.classList;
   let top = '';
@@ -25,7 +31,11 @@ function place() {
     const base = parseFloat(getComputedStyle(host).top) || 0;
     const high = host.offsetHeight;
     const sheet = [...document.querySelectorAll('.t2-scrim[data-open="1"] .t2-sheet.bottom')].pop();
+    if (squeezed && squeezed !== sheet) unsqueeze();
     if (sheet) {
+      const room = innerHeight - (parseFloat(getComputedStyle(sheet).bottom) || 0) - high - 8;
+      const short = sheet.offsetHeight > room;
+      if (short && room >= 280) { squeezed = sheet; sheet.style.maxHeight = room + 'px'; }
       const at = innerHeight - (parseFloat(getComputedStyle(sheet).bottom) || 0) - sheet.offsetHeight;
       const above = Math.min(base, at - high - 4);
       top = (above >= 4 ? above : at + sheet.querySelector('.t2-drag').offsetHeight + 4) + 'px';
@@ -59,13 +69,16 @@ export function clearErrors() {
   if (host) host.querySelectorAll('.t2-toast.no:not([data-key]), .t2-toast.wa:not([data-key])').forEach((x) => x.remove());
 }
 
+/* a sentence stays in the UI font; only its figures are mono (the text is split first, so escaping adds no digits to wrap) */
+const detail = (s) => String(s).split(/((?<![A-Za-z0-9])[+\u2212-]?\$?\d+(?:[.,]\d+)*%?(?![A-Za-z0-9]))/).map((x, i) => (i % 2 ? '<span class="num">' + esc(x) + '</span>' : esc(x))).join('');
+
 export function toast({ title, body = '', tone = '', ms, key = '', action = null } = {}) {
   hosts();
   if (key) host.querySelectorAll('[data-key="' + CSS.escape(key) + '"]').forEach((x) => x.remove());
   const el = document.createElement('div');
   el.className = 't2-toast ' + tone;
   if (key) el.dataset.key = key;
-  el.innerHTML = '<div><b>' + esc(title) + '</b>' + (body ? '<p class="num">' + esc(body) + '</p>' : '') + '</div>' + (action ? '<button type="button" class="t2-tact">' + esc(action.label) + '</button>' : '') + '<button type="button" class="t2-tx" aria-label="Dismiss">' + ICON.close + '</button>';
+  el.innerHTML = '<div><b>' + esc(title) + '</b>' + (body ? '<p>' + detail(body) + '</p>' : '') + '</div>' + (action ? '<button type="button" class="t2-tact">' + esc(action.label) + '</button>' : '') + '<button type="button" class="t2-tx" aria-label="Dismiss">' + ICON.close + '</button>';
   host.prepend(el);
   const max = document.documentElement.classList.contains('t2-phone') ? 2 : 3;
   while (host.children.length > max) host.lastElementChild.remove();

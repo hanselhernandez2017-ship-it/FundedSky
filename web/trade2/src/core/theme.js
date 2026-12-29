@@ -80,3 +80,10 @@ function followSaved(store, isForced) {
 export function tokens(theme) {
   return TOKENS[theme || document.documentElement.dataset.theme] || TOKENS.dark;
 }
+
+/* The one source of chart canvas colours: the theme the page is showing now (<html data-theme>), never a value kept from
+   earlier. sf is the chart surface: the page background on dark, white on light (Direction A: no panel boxes). */
+export function themeColors() {
+  const x = tokens();
+  return { ...x, sf: x === TOKENS.dark ? x.bg : x.p1 };
+}

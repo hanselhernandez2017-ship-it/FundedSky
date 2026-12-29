@@ -9,7 +9,7 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { num, price as fmtPrice, size as fmtSize, usd, pairName } from '../core/format.js';
 import { roundTo } from '../engine/adapter.js';
-import { floorStep, parseNum, grouped, walkBook, split, maxOpen, estLiq, pctToPrice, priceToPct, depthAt } from './math.js';
+import { floorStep, parseNum, grouped, walkBook, split, maxOpen, flipFrees, estLiq, pctToPrice, priceToPct, depthAt } from './math.js';
 import { ticketHtml, chipsHtml, TIPS } from './view.js';
 import { slider } from './slider.js';
 import { openLeverage } from './leverage.js';
@@ -202,9 +202,22 @@ function mountTicket(el, ctx, opts) {
     const closeOnly = !!a && (a.status === 'payout-review' || a.status === 'close-only' || (!!tick && tick.status === 'close-only'));
     const ro = closeOnly || st.ro;
     const opposite = !!pos && (pos.side === 'long') !== (st.side === 'buy');
+    /* a market order that flips the position: the close fills first and gives its margin back (the engine's closeFrees) */
+    const frees = t === 'market' ? flipFrees(pos, st.side, ref) : 0;
     let max = 0;
     if (ro) max = opposite ? pos.size : 0;
-    else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref, fee: m.takerFee, pos, side: st.side, step: m.sizeStep });
+    else if (a && st.lev) max = maxOpen({ available: a.available, lev, ref, fee: m.takerFee, pos, side: st.side, step: m.sizeStep, frees });
+    /* the account's position limit in this market (the server's rule, /api/trade/limits): what is left after the open position
+       and the orders already waiting on this side. Closing the opposite position is never held back. */
+    const marginMax = max;
+    const cap = ro ? null : capOf(m, ref, mark);
+    let capMax = null;
+    if (cap != null) {
+      const waiting = ((pay && pay.orders) || []).filter((o) => o.market === m.id && o.side === st.side && !o.reduceOnly).reduce((n, o) => n + Math.max(0, o.size - (o.filled || 0)), 0);
+      const held = pos ? (opposite ? -pos.size : pos.size) : 0;
+      capMax = Math.max(opposite ? pos.size : 0, floorStep(cap - held - waiting, m.sizeStep));
+      max = Math.min(max, capMax);
+    }
     /* a market order that opens or adds can be at most Max At Market (closing the opposite position never is held back) */
     const depth = t === 'market' && !ro ? depthNow(m, st.side) : null;
     if (depth != null) max = Math.min(max, Math.max(depth, opposite ? pos.size : 0));
@@ -248,7 +261,7 @@ function mountTicket(el, ctx, opts) {
     const feeRate = maker ? m.makerFee : m.takerFee;
     const walk = t === 'market' && qty && book ? walkBook(st.side === 'buy' ? book.asks : book.bids, qty) : null;
     const fill = walk && walk.avg ? walk.avg : ref;
-    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, depth, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
+    const d = { m, a, t, pos, mark, px, tg, ref, lev, closeOnly, ro, opposite, max, frees, marginMax, cap, capMax, depth, has, typed, qty, sp, crosses, maker, feeRate, walk, fill, tpslOk, long, risk, riskUsd, riskStop };
     /* take profit levels take the place of the one take profit */
     d.lvls = tpslOk && st.tpsl && st.lv > 1 ? levelsOf(d) : null;
     d.tp = tpslOk && st.tpsl && !d.lvls ? tpslPrice(d, 'tp') : null;
@@ -256,6 +269,17 @@ function mountTicket(el, ctx, opts) {
     d.sl = risk ? riskStop : tpslOk && st.tpsl ? (tr ? tr.start : tpslPrice(d, 'sl')) : null;
     d.safe = safeFor(d, entryFor, slip, funding);
     return d;
+  }
+
+  /* The most one position in this market may be on this account, in coin: its open-interest share, a fixed dollar limit
+     (engine markets without open interest) or the most a position may be worth, whichever is smallest. null: none known. */
+  function capOf(m, ref, mark) {
+    const lim = st.lev || {};
+    const list = [];
+    if (lim.oiCap) list.push(lim.oiCap);
+    else if (lim.oiCapUsd && mark > 0) list.push(lim.oiCapUsd / mark);
+    if (lim.maxNotional && ref > 0) list.push(lim.maxNotional / ref);
+    return list.length ? Math.min(...list) : null;
   }
 
   function unitQty(typed, ref, m) {
@@ -404,12 +428,18 @@ function mountTicket(el, ctx, opts) {
     if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
     if (!d.qty) return { ...out, label: 'Below Minimum Size', help: { size: 'The smallest size is ' + num(m.sizeStep, m.sizeDecimals) + ' ' + m.base + '.' } };
     if (!d.ro && d.sp.increase > 0 && d.qty * d.ref < m.minNotional) return { ...out, label: 'Minimum Order ' + usd(m.minNotional, { d: 0 }), help: { size: 'The order must be worth at least ' + usd(m.minNotional, { d: 0 }) + '.' } };
+    /* the account's position limit: the server refuses a bigger position, so say so before it is sent */
+    if (d.capMax != null && d.sp.increase > 0 && d.qty > d.capMax + m.sizeStep / 2) {
+      const lim = st.lev || {};
+      const most = lim.oiCapUsd && !lim.oiCap ? usd(lim.oiCapUsd, { d: 0 }) + ' of value' : fmtSize(floorStep(d.cap, m.sizeStep), m) + ' ' + m.base;
+      return { ...out, label: 'Above Position Limit', help: { size: 'A position in ' + m.base + ' can be at most ' + most + ' on this account. This order can be up to ' + fmtSize(d.capMax, m) + ' ' + m.base + ' with your open position and waiting orders.' } };
+    }
     /* the same refusal as the server's (engine.js maxAtMarketMsg): a market order that opens or adds, bigger than the book holds */
     if (d.depth != null && d.sp.increase > 0 && d.qty > d.depth + m.sizeStep / 2) return { ...out, label: 'Above Max At Market', help: { size: depthText(d) } };
     if (d.ro && d.qty > d.pos.size + m.sizeStep / 2) return { ...out, label: 'Above Position Size', help: { size: 'Reduce Only can close at most ' + fmtSize(d.pos.size, m) + ' ' + m.base + '.' } };
     const need = d.sp.increase * d.ref / d.lev + d.qty * d.ref * m.takerFee;
-    if (!d.ro && d.sp.increase > 0 && need > a.available + 1e-9) {
-      const cant = d.max * d.ref < m.minNotional;
+    if (!d.ro && d.sp.increase > 0 && need > a.available + (d.sp.opposite ? d.frees : 0) + 1e-9) {
+      const cant = d.marginMax * d.ref < m.minNotional;
       return { ...out, label: cant ? 'Insufficient Margin' : 'Above Max Size', help: { size: cant ? 'Not enough margin: ' + usd(a.available) + ' is available.' : 'Max is ' + fmtSize(d.max, m) + ' ' + m.base + ' with ' + usd(a.available) + ' available at ' + d.lev + '×.' }, banner: cant ? banner('wa', 'Insufficient Margin', 'This order needs ' + usd(need) + ' and ' + usd(a.available) + ' is available. Lower the size, or close a position or an open order.') : out.banner };
     }
     if ((d.t === 'limit' || d.t === 'stop-limit') && !d.px) return { ...out, label: 'Enter A Price' };
@@ -490,11 +520,13 @@ function mountTicket(el, ctx, opts) {
     /* Max At Market: market orders that open or add, on our engine */
     lastDepth = d.depth;
     const mxr = q('[data-row="mxm"]');
-    mxr.hidden = d.depth == null;
-    if (d.depth != null) {
+    /* hidden on an account that cannot trade (close only already has no depth: it is Reduce Only) */
+    const mx = d.depth == null || (d.a && ['breached', 'passed', 'halted'].includes(d.a.status)) ? null : Math.min(d.depth, d.max);
+    mxr.hidden = mx == null;
+    if (mx != null) {
       const me = q('[data-k="mxm"]');
-      setText(me, fmtSize(d.depth, m) + ' ' + m.base);
-      me.className = 'num' + (d.qty > d.depth + m.sizeStep / 2 && d.sp.increase > 0 ? ' wa' : '');
+      setText(me, fmtSize(mx, m) + ' ' + m.base);
+      me.className = 'num' + (d.qty > mx + m.sizeStep / 2 && d.sp.increase > 0 ? ' wa' : '');
       const tip = TIPS.mxm.replace('5%', slipPct());
       const lab = mxr.querySelector('span');
       if (lab.title !== tip) lab.title = tip;
@@ -892,10 +924,10 @@ function mountTicket(el, ctx, opts) {
     const o = r.order;
     const what = (req.side === 'buy' ? 'Buy ' : 'Sell ') + fmtSize(o.size, m) + ' ' + m.base;
     if (r.pending) pendingToast(ctx, what);
-    /* filled in part, the rest cancelled: the shell's one Partly Filled message says it (notify-ui.js, 'partial' event) */
-    else if (o.status === 'cancelled' && o.filled > 0) { /* told by the shell */ }
+    /* filled in part (the rest cancelled, or a limit whose rest still waits): the shell's one Partly Filled message says it
+       (notify-ui.js, 'partial' event) */
+    else if (o.filled > 0 && (o.status === 'cancelled' || o.status === 'partially-filled')) { /* told by the shell */ }
     else if (o.status === 'cancelled') ctx.toast({ title: 'Order Cancelled', body: what + ': ' + (o.reason || 'nothing filled.'), tone: 'wa' });
-    else if (o.status === 'partially-filled' && o.reason) ctx.toast({ title: 'Partly Filled', body: 'Filled ' + fmtSize(o.filled, m) + ' / ' + fmtSize(o.size, m) + '. ' + o.reason, tone: 'wa' });
     else if (!r.fills || !r.fills.length) ctx.toast({ title: 'Order Placed', body: what + (o.price ? ' @ ' + fmtPrice(o.price, m) : '') + (o.triggerPrice ? ' · Trigger ' + fmtPrice(o.triggerPrice, m) : '') + ' · ' + ctx.fmt.TYPE_LABEL[o.type], tone: req.side === 'buy' ? 'ok' : 'sell' });
     /* keep everything but the size */
     force('size', '');

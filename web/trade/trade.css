@@ -28,7 +28,6 @@ a{color:var(--skytx)}
 .top>.logo{margin-right:-6px}
 @media (max-width:860px){.top>.logo{margin-right:6px}}
 @media (max-width:767px){.logo::after{margin-left:10px}.top>.logo{margin-right:2px}}
-@media (max-width:767px){.logo .skx{width:1em;height:1em;border-radius:0}}
 .mpick{display:flex;align-items:center;gap:10px;height:40px;padding:0 12px;border:1px solid var(--ln);border-radius:8px;background:var(--p2);font-weight:600;font-size:15px;white-space:nowrap}
 .mpick:hover{border-color:var(--mu)}
 .mpick .cat{font-size:11px;font-weight:500;color:var(--mu);padding:2px 6px;border-radius:999px;background:var(--ln2)}
@@ -234,6 +233,8 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
   .body[data-mtab=chart] .botp.keep{display:flex;min-height:0}
   .tick{display:none}
   .ctool{overflow-x:auto}
+  .ctool{height:auto;min-height:44px;flex:0 0 auto}.ctool button{height:32px;flex:0 0 auto}
+  .mtabs{flex:0 0 auto}
   .mlist{position:fixed;left:0;right:0;width:auto;top:0;bottom:0;z-index:65;transform:translateY(8px)}
   .mcats{display:flex}
   .mcols,.mrow{grid-template-columns:28px minmax(0,1.4fr) 1fr .9fr}
@@ -252,6 +253,8 @@ input[type=range]{width:100%;accent-color:var(--sky);height:24px;margin:0}
   .tb{font-size:12px}
   .pop{left:12px!important;right:12px;min-width:0}
 }
+/* narrow phones: the tools take a second row, so the last one is never off the edge */
+@media (max-width:389px){.ctool{flex-wrap:wrap;padding:4px 8px}}
 @media (min-width:861px){.grab,.sheet-h{display:none}}
 @media (min-width:861px) and (max-width:1560px){.tstats .st.x:last-child{display:none}}
 @media (min-width:861px) and (max-width:1240px){.body{grid-template-columns:76px minmax(0,1fr) 260px 300px}.tstats .st.x{display:none}}

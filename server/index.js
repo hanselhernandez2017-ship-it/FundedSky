@@ -149,7 +149,9 @@ const hits = new Map();
 // name: one shared count for a route whose path carries an id (/cert/:id), so walking through ids does not get a fresh limit each time
 // Only requests let through are counted: a refused one does not push the window on, so a client that keeps asking gets in again
 // once its oldest counted request is older than ms (Retry-After says when).
-const limit = (n, ms, name) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = req.ip + (name || String((req.route && req.route.path) || req.path).toLowerCase().replace(/\/+$/, '')); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); hits.set(k, h); if (h.length >= n) { if (name && name.startsWith('trade-')) require('./trade/refusals').hit(name); return res.status(429).set('Retry-After', String(Math.max(1, Math.ceil((h[0] + ms - now) / 1000)))).json({ error: 'Too many tries. Wait a minute and try again.' }); } h.push(now); next(); };
+// by (optional): (req) -> the key to count under instead of the address (the trade API counts a signed-in trader by user id); a falsy
+// answer falls back to the address
+const limit = (n, ms, name, by) => (req, res, next) => { if (process.env.QA_NO_LIMIT === '1' && !require('./prodcheck').isProd()) return next(); const k = ((by && by(req)) || req.ip) + (name || String((req.route && req.route.path) || req.path).toLowerCase().replace(/\/+$/, '')); const now = Date.now(); const h = (hits.get(k) || []).filter((t) => now - t < ms); hits.set(k, h); if (h.length >= n) { if (name && name.startsWith('trade-')) require('./trade/refusals').hit(name); return res.status(429).set('Retry-After', String(Math.max(1, Math.ceil((h[0] + ms - now) / 1000)))).json({ error: 'Too many tries. Wait a minute and try again.' }); } h.push(now); next(); };
 setInterval(() => hits.clear(), 10 * 60 * 1000).unref();
 
 // Newsletter sign-up from the home page form
@@ -318,7 +320,9 @@ app.all(require('./finconn').ACT_PATH + '/:name', (req, res) => require('./finco
 const T = express.Router(); T.use((req, res, next) => (req.path.startsWith('/admin/') ? next('router') : auth.needUser(req, res, next)));
 // A suspended trader can sign in, read their dashboard and talk to support, but cannot buy, get paid or redeem
 T.use((req, res, next) => { if (req.method !== 'POST' || !req.user || req.user.status !== 'suspended') return next(); if (/^\/(tickets|privacy-request|privacy\/export|articles|notifications|settings|password|profile|kyc|tax|sessions|journal|courses)/.test(req.path)) return next(); return res.status(403).json({ error: 'Your account is suspended. Contact support for details.' }); });
-T.get('/trader/boot', h(async (req) => { const host = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/^https?:\/\//, ''); return trader.boot(req.user, req.sess, host); }));
+const traderByUser = (req) => (req.user && req.user.id ? 'u:' + req.user.id + ':' : null);
+T.get('/trader/live', limit(120, 60000, 'trader-live', traderByUser), h(async (req, res) => { res.set('Cache-Control', 'no-store'); return trader.live(req.user); }));
+T.get('/trader/boot', h(async (req, res) => { res.set('Cache-Control', 'no-store'); const host = (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/^https?:\/\//, ''); return trader.boot(req.user, req.sess, host); }));
 const maintOn = async () => { const r = await db.one("SELECT v FROM kv WHERE k='settings.maint'"); return r && r.v.on ? r.v.msg : ''; };
 // Settings > Maintenance Mode says staff can still use the site: a staff session that passed two-step login skips the purchase stop
 // (so they can test checkout; payments.maintGuard logs it). Traders get the maintenance message.
