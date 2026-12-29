@@ -153,8 +153,12 @@ const retryAfterMs = (v, t = Date.now()) => { if (v == null || v === '') return 
 const limited = (type) => { const { HttpError } = require('../util'); const e = new HttpError(503, 'Market data is busy right now. Try again in a moment.'); e.code = 'HL_429'; e.quiet = true; e.hlType = type; return e; };
 
 // ---------- live transport ----------
-// info(body): POST to the info endpoint (8 s timeout), inside the weight budget and the 429 backoff. socket(handlers): one
+// info(body, prio, o): POST to the info endpoint, inside the weight budget and the 429 backoff. Timeout 8 s, or o.timeoutMs
+// (100 ms to 8 s; feed.js depthFor uses ~1.2 s so a fill never waits long for depth): the request is aborted and the call fails
+// with code HL_TIMEOUT when no full answer came in time (even if a stand-in fetch ignores the abort signal). socket(handlers): one
 // websocket (Node 22's built-in WebSocket). opts.fetch, opts.budget and opts.backoff are for tests.
+const INFO_TIMEOUT_MS = 8000;
+const timedOut = (type, ms) => { const e = new Error(`Hyperliquid info ${type}: no answer within ${ms} ms`); e.code = 'HL_TIMEOUT'; e.timeoutMs = ms; return e; };
 function live(opts = {}) {
   const budget = opts.budget || new Budget({ perMin: Math.max(100, Math.min(1100, parseInt(process.env.HL_WEIGHT_PER_MIN, 10) || 900)) });
   const backoff = opts.backoff || new Backoff();
@@ -163,17 +167,25 @@ function live(opts = {}) {
   let saidBusy = 0; let busyN = 0;
   const noteBusy = (type, prio) => { busyN++; const t = Date.now(); if (t - saidBusy < 60000) return; saidBusy = t;
     (opts.log || ((m) => console.error(m)))(`[trade] Hyperliquid weight budget full: ${type}${prio ? ' (' + prio + ')' : ''} refused, ${budget.used()}/${budget.perMin} used in the last minute, ${busyN} refused since the last line`); busyN = 0; };
-  async function info(body, prio) {
+  async function info(body, prio, o) {
     const type = (body && body.type) || '?';
+    const ms = o && +o.timeoutMs > 0 ? Math.max(100, Math.min(INFO_TIMEOUT_MS, Math.round(+o.timeoutMs))) : INFO_TIMEOUT_MS;
     if (backoff.held(type)) throw limited(type);
     if (!budget.take(body, prio)) { noteBusy(type, prio); throw busy(); }
-    const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 8000);
+    // the timer aborts the request and settles `gone`; racing it bounds the wait for the answer and its body alike
+    const ac = new AbortController(); let t = null;
+    const gone = new Promise((res, rej) => { t = setTimeout(() => { rej(timedOut(type, ms)); ac.abort(); }, ms); });
+    gone.catch(() => {});
     try {
-      const r = await doFetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal });
+      const r = await Promise.race([doFetch(apiUrl(), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ac.signal }), gone]);
       if (!r.ok && r.body && typeof r.body.cancel === 'function') r.body.cancel().catch(() => {});
       if (r.status === 429) { backoff.hit(type, retryAfterMs(r.headers && typeof r.headers.get === 'function' ? r.headers.get('retry-after') : null)); throw limited(type); }
       if (!r.ok) throw new Error('Hyperliquid info ' + type + ': HTTP ' + r.status);
-      const j = await r.json(); backoff.ok(type); return j;
+      const j = await Promise.race([r.json(), gone]); backoff.ok(type); return j;
+    } catch (e) {
+      // an abort from our own timer surfaces from fetch as AbortError: report it as the timeout it is
+      if (ac.signal.aborted && e && e.code !== 'HL_TIMEOUT' && e.code !== 'HL_429') throw timedOut(type, ms);
+      throw e;
     } finally { clearTimeout(t); }
   }
   function socket({ onOpen, onMessage, onClose }) {
@@ -191,4 +203,4 @@ function live(opts = {}) {
   return { name: 'hyperliquid', info, socket, budget, backoff, limits: () => backoff.list() };
 }
 
-module.exports = { API, WS, INTERVALS, IV_MS, Budget, PRIO, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseBbo, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };
+module.exports = { API, WS, INTERVALS, IV_MS, INFO_TIMEOUT_MS, Budget, PRIO, Backoff, retryAfterMs, weightOf, num, parseCtx, parseMeta, parseMids, parseBook, parseBbo, parseTrades, parseCandle, parseMessage, subMsg, live, apiUrl, wsUrl };

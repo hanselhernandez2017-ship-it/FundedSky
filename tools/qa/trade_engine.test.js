@@ -261,6 +261,27 @@ T2('fills: a walk past a fast book\'s top levels asks the feed for depth first (
   const B = await user(); F.setBook('BTC-PERP', ladder(99.9, 0.1, 1, 30, -1), ladder(100.1, 0.1, 1, 5, 1));
   await assert.rejects(E.placeOrder(B, market({ market: 'BTC-PERP', side: 'buy', sz: 7 })), /Max size at market right now is 5 BTC/);
 });
+T2('fills: a depth read that throws or gives nothing back leaves the fill, a resting limit and a liquidation on the book held', async () => {
+  const modes = [async () => { throw new Error('boom'); }, async () => undefined]; const errLog = console.error; console.error = () => {};
+  try {
+    for (const dfail of modes) {
+      F.depthFor = dfail;
+      // a market order: walks the 5 asks held
+      freshPrices(); const A = await user(); F.setBook('BTC-PERP', ladder(99.9, 0.1, 1, 30, -1), ladder(100.1, 0.1, 1, 5, 1));
+      const r = await E.placeOrder(A, market({ market: 'BTC-PERP', side: 'buy', sz: 4 })); assert.equal(r.order.status, 'filled');
+      // a resting limit (execResting): fills when the price crosses
+      freshPrices(); const B = await user();
+      const l = await E.placeOrder(B, { cid: 'dfail-' + Math.random().toString(36).slice(2, 10), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 98 }); assert.equal(l.order.status, 'open');
+      F.setBook('BTC-PERP', ladder(97.8, 0.1, 1, 10, -1), ladder(97.9, 0.1, 1, 10, 1)); F.set('BTC-PERP', { mid: 97.85 });
+      await E.processMarket('BTC-PERP'); assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [l.order.id])).status, 'filled');
+      // a liquidation (liquidate): closes on the book held
+      freshPrices(); const C = await user(); await E.setLeverage(C, 'BTC-PERP', 20);
+      F.setBook('BTC-PERP', ladder(99.9, 0.1, 1000, 5, -1), ladder(100.1, 0.1, 1000, 5, 1)); await E.placeOrder(C, market({ market: 'BTC-PERP', side: 'buy', sz: 1900 }));
+      F.set('BTC-PERP', { mid: 95, mark: 95 }); F.setBook('BTC-PERP', ladder(94.9, 0.1, 1000, 5, -1), ladder(95.1, 0.1, 1000, 5, 1));
+      await E.processMarket('BTC-PERP'); const st = await E.state(C); assert.equal(st.acct.status, 'liquidated'); assert.equal(st.sum.positions.length, 0);
+    }
+  } finally { delete F.depthFor; console.error = errLog; }
+});
 T2('fills: a resting limit fills as a maker when the price crosses; a crossing limit takes at once and rests the rest', async () => {
   freshPrices(); const A = await user();
   const r = await E.placeOrder(A, { cid: 'lim-rest-01', market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 98 }); assert.equal(r.order.status, 'open'); assert.equal(r.fills.length, 0);

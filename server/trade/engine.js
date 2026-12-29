@@ -324,8 +324,13 @@ function create(o) {
     return { sz: INS.roundSz(w.filled, ins.szDec), skipped: r10(skip) };
   }
   // a walk past a fast book's top 5 levels whose deeper levels are old reads REST depth first (feed.depthFor; on failure the book as
-  // it was). sz is the order's own size (depth this trader took in the window is not added: at worst no extra read)
-  const deep = (m, book, side, sz, bound) => (book && typeof feed.depthFor === 'function' ? feed.depthFor(m, book, side, sz, bound) : book);
+  // it was). sz is the order's own size (depth this trader took in the window is not added: at worst no extra read).
+  // The feed bounds the wait (about 1.2 s, then a 10 s per-market cooldown, one shared read); whatever happens there, a fill,
+  // a resting order (execResting) or a liquidation goes on with the book it already holds, never with none
+  const deep = async (m, book, side, sz, bound) => {
+    if (!book || typeof feed.depthFor !== 'function') return book;
+    try { return (await feed.depthFor(m, book, side, sz, bound)) || book; } catch (e) { console.error('[trade] order book depth ' + m, e.message); return book; }
+  };
   const slipText = (c) => `${r6(c.maxSlipPct * 100)}%`;
   const baseOf = (ins) => ins.sym || ins.coin || ins.label;
   const maxAtMarketMsg = (ins, mx, c) => `Max size at market right now is ${mx.sz.toLocaleString('en-US', { maximumFractionDigits: ins.szDec })} ${baseOf(ins)} (not enough liquidity within ${slipText(c)}). Lower the size or use a limit order.`;

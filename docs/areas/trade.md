@@ -50,7 +50,12 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   marked fast with at most 5 levels a side, on a coin holding a fast subscription, is taken as top-only too (never replaces the
   depth; counted "short unmarked", logged once). Engine walks (market fills, max size at market, TP/SL and limit fills,
   liquidation) that need more than a fast top's 5 levels while the depth under it is older than `TRADE_BOOK_DEEP_STALE_MS` (6 s)
-  read REST depth first (`feed.depthFor`; on failure the book as it was). The first
+  read REST depth first (`feed.depthFor`; on failure the book as it was). That read waits at most `TRADE_BOOK_DEPTH_TIMEOUT_MS`
+  (1.2 s; `hl.js info(body, prio, { timeoutMs })`, code `HL_TIMEOUT`; every other REST read keeps 8 s); after a timeout or failure
+  the market is not read again for `TRADE_BOOK_DEPTH_COOL_MS` (10 s; a budget refusal or 429 hold sets none); callers at the same
+  time share one read per market; fills, `execResting` and `liquidate` always go on with the book held. Counted per market and
+  in total in the minute line (`depth reads N (ok, slowest, timed out, failed, busy), K skipped in cooldown, S shared a read`) and
+  `bookStats()` (`depthRest`, `notes.depth`). Tests `tools/qa/trade_book_depth.test.js`. The first
   `subscriptionResponse` of each kind is logged whole. Every socket `l2Book` frame
   updates the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
   views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). The socket
