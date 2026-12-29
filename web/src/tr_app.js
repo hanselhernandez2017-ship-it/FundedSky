@@ -13,7 +13,7 @@
     return { left: lf, text: money(lf), why }; };
   const pct = (v, d = 0) => v.toFixed(d) + '%';
   const MOBILE = root.dataset.mobile === '1'; const KEEP = window.__FS_KEEP || {};
-  const S = { page: root.dataset.page || 'journal', tab: KEEP.tab || {}, af: KEEP.af, afm: KEEP.afm, acct: KEEP.acct || (ACC[0] || {}).id, drawer: null, toast: '', bell: false, more: false, theme: root.dataset.theme || 'dark', jYM: KEEP.jYM || null, jDay: KEEP.jDay || null, jAcct: KEEP.jAcct || 'all', q: '', tkt: KEEP.tkt || null, course: null, pts: ME.pts, redeemed: COUPONS.filter((c) => !c.used).map((c) => ({ id: c.code, code: c.code, label: c.label })), payReq: null, joined: (ME.settings.comps || {}), set: Object.assign({ twofa: false, nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: false, nComp: true, mfaPay: true, hideBr: true }, ME.settings), read: new Set(NOTES.filter((n) => n.read).map((n) => n.id)), pm: Math.max(0, METHODS.findIndex((m) => m.def)), wallet: 'ok', busy: false };
+  const S = { page: root.dataset.page || 'journal', tab: KEEP.tab || {}, af: KEEP.af, afm: KEEP.afm, cm: KEEP.cm || null, acct: KEEP.acct || (ACC[0] || {}).id, drawer: null, toast: '', bell: false, more: false, theme: root.dataset.theme || 'dark', jYM: KEEP.jYM || null, jDay: KEEP.jDay || null, jAcct: KEEP.jAcct || 'all', q: '', tkt: KEEP.tkt || null, course: null, pts: ME.pts, redeemed: COUPONS.filter((c) => !c.used).map((c) => ({ id: c.code, code: c.code, label: c.label })), payReq: null, joined: (ME.settings.comps || {}), set: Object.assign({ twofa: false, nEmail: true, nSms: false, nPush: true, nNews: true, nMkt: false, nComp: true, mfaPay: true, hideBr: true }, ME.settings), read: new Set(NOTES.filter((n) => n.read).map((n) => n.id)), pm: Math.max(0, METHODS.findIndex((m) => m.def)), wallet: 'ok', busy: false };
   const IC = {
     accounts: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
     journal: '<path d="M4 19V5M4 19h16M8 15l4-4 3 3 5-6"/>', payouts: '<rect x="2" y="6" width="20" height="13" rx="2"/><path d="M2 10h20M6 15h4"/>', billing: '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
@@ -30,7 +30,7 @@
     { g: 'You', items: [['packs', 'Packs', () => (FS.PACKS && FS.PACKS.waiting.length ? FS.PACKS.waiting.length + ' New' : null), 'n'], ['rewards', 'Rewards'], ['competitions', 'Competitions', () => (COMPS.some((c) => c.st === 'running' || c.st === 'live') ? 'Live' : null), 'n'], ['affiliates', 'Affiliates']] },
     { g: 'Learn', items: [['education', 'Education', () => { const n = COURSES.filter((c) => c.done < c.l).length; return n ? String(n) : null; }], ['resources', 'Resources'], ['support', 'Support', () => { const n = TICKETS.filter((t) => t.st !== 'solved').length; return n ? String(n) : null; }], ['settings', 'Settings']] },
   ];
-  const TITLES = { empty: 'Accounts', accounts: 'Accounts', analytics: 'Analytics', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', packs: 'Packs', competitions: 'Competitions', support: 'Support', settings: 'Settings', account: 'Account', notfound: 'Page Not Found' };
+  const TITLES = { empty: 'Accounts', accounts: 'Accounts', journal: 'Journal', payouts: 'Payouts', billing: 'Billing', education: 'Education', affiliates: 'Affiliates', resources: 'Resources', rewards: 'Rewards', packs: 'Packs', competitions: 'Competitions', support: 'Support', settings: 'Settings', account: 'Account', notfound: 'Page Not Found' };
   const LIGHT = () => S.theme === 'light';
   // on app.fundedsky.com the dashboard lives at the root (/journal); elsewhere under /app
   const APPB = /^app\./.test(location.hostname) ? '' : '/app';
@@ -46,7 +46,7 @@
   root.classList.toggle('norw', !FLAG('rewards')); // rewards switched off: every link to Rewards is hidden (tr_fix.css)
   PAGES.forEach((g) => { g.items = g.items.filter((x) => FLAG(x[0]) && (x[0] !== 'packs' || !!FS.PACKS)); });
   if (!FS.PACKS) delete TITLES.packs;
-  const navItem = ([id, label, bf, cls]) => { const bdg = NEWT && id !== 'competitions' && id !== 'education' ? null : bf ? bf() : null; const on = S.page === id || (id === 'accounts' && (S.page === 'account' || S.page === 'analytics' || S.page === 'empty'));
+  const navItem = ([id, label, bf, cls]) => { const bdg = NEWT && id !== 'competitions' && id !== 'education' ? null : bf ? bf() : null; const on = S.page === id || (id === 'accounts' && (S.page === 'account' || S.page === 'empty'));
     const al = label + (bdg ? ', ' + String(bdg).replace(/<[^>]*>/g, '') : ''); return `<a class="ni${on ? ' on' : ''}" href="${go(id)}"${on ? ' aria-current="page"' : ''} aria-label="${esc(al)}" data-tip="${esc(label)}">${ico(id)}<span class="lb">${label}</span>${bdg ? `<em class="${cls || ''}"><span class="bn">${bdg}</span></em>` : ''}</a>`; };
   // Market holidays from the server's calendar (FS.CAL, Eastern Time): the same list the engine uses to decide if the market is open
   const CALX = (FS.CAL || []); const isoAdd = (iso, n) => new Date(new Date(iso + 'T12:00:00Z').getTime() + n * 864e5).toISOString().slice(0, 10);

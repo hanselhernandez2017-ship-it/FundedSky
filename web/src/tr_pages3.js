@@ -249,7 +249,7 @@
   // ===== render and events =====
   // an address that is not a dashboard page (/app/foobar) says so instead of showing another page
   function pNotFound() { return `<div class="sec first"><div class="eyebrow">Page Not Found</div><h2 class="hero">This Page <em class="s">Doesn't Exist.</em></h2><p class="lede">Check the address, or pick a page from the menu.</p><div class="hbtns"><a class="btn pri" href="#accounts">Go to Accounts</a><a class="btn" href="#support">Get Help</a></div></div>`; }
-  const VIEWS = { empty: pEmpty, accounts: pAccounts, account: pAccount, analytics: pAnalytics, journal: pJournal, payouts: pPayouts, billing: pBilling, education: pEducation, affiliates: pAffiliates, resources: pResources, rewards: pRewards, competitions: pCompetitions, support: pSupport, settings: pSettings, packs: pPacks, notfound: pNotFound };
+  const VIEWS = { empty: pEmpty, accounts: pAccounts, account: pAccount, journal: pJournal, payouts: pPayouts, billing: pBilling, education: pEducation, affiliates: pAffiliates, resources: pResources, rewards: pRewards, competitions: pCompetitions, support: pSupport, settings: pSettings, packs: pPacks, notfound: pNotFound };
   // Updated legal documents: must be accepted before buying or asking for a payout
   // A locked (suspended) trader who still has a session sees why most actions are refused
   // Two-Step for Payouts: on unless switched off (settings.mfaPay), and only asked when Two-Step Login is on (as on the server)
@@ -327,14 +327,20 @@
   window.addEventListener('resize', () => { if (root.isConnected && (S.bell || S.prof)) popAt(); });
   // The 60-second data refresh and a phone rotation rebuild the page: they keep the tab, the open ticket and anything typed
   window.__FS_LAST_KEEP = () => keep({ form: formSnap() });
-  function route(fresh) { if (!VIEWS[S.page]) S.page = 'notfound'; S.lesson = null; S.lessonBad = 0; { const am = !location.hash && /\/accounts\/([^/]+)\/analytics\/?$/.exec(location.pathname); if (am) { const q = new URLSearchParams(location.search); S.page = 'analytics'; try { S.anId = decodeURIComponent(am[1]); } catch (e) { S.anId = am[1]; } S.anRange = q.get('range') || 'all'; S.tab.an = q.get('tab') || 'overview'; return; } } const hraw = decodeURIComponent((location.hash || '').slice(1)); const raw = hraw || (location.search ? S.page + location.search : ''); if (!raw) return; const [p, qs] = raw.split('?'); const P = {}; (qs || '').split('&').forEach((kv2) => { const [k, v] = kv2.split('='); if (k) P[k] = v || ''; });
+  // /accounts/<id>/analytics was the dashboard's Analytics page: it now opens that account's analytics in SkyX (replace, so Back
+  // skips it). <id> is the account number or SkyX's trade account id; an account SkyX does not have shows its account page
+  function toSkyxStats(seg) { let id = seg; try { id = decodeURIComponent(seg); } catch (e) { /* not encoded */ }
+    const a = ACC.concat(HIST || []).find((x) => x.id === id || (x.perps && x.perps.tid === id));
+    if (a && a.perps) { S.page = 'account'; S.acct = a.id; location.replace(skyxStats(a)); return; }
+    S.page = 'account'; if (a) { S.acct = a.id; S.acctBad = null; } else S.acctBad = id; }
+  function route(fresh) { if (!VIEWS[S.page]) S.page = 'notfound'; S.lesson = null; S.lessonBad = 0; { const am = /\/accounts\/([^/]+)\/analytics\/?$/.exec(location.pathname); if (am) { toSkyxStats(am[1]); return; } } const hraw = decodeURIComponent((location.hash || '').slice(1)); const raw = hraw || (location.search ? S.page + location.search : ''); if (!raw) return; const [p, qs] = raw.split('?'); const P = {}; (qs || '').split('&').forEach((kv2) => { const [k, v] = kv2.split('='); if (k) P[k] = v || ''; });
     if (P.th) S.theme = P.th === 'l' ? 'light' : 'dark'; if (p && VIEWS[p]) S.page = p; if (S.page === 'accounts' && NEWT) S.page = 'empty'; /* no accounts yet: #accounts shows the welcome page, not an all-zero dashboard */ if (p === 'calendar') { S.page = 'resources'; S.tab.res = 'news'; } { const known = P.acct && (acc(P.acct) || (HIST || []).some((x) => x.id === P.acct)); /* #journal?acct= filters the Journal; anywhere else an account id opens that account, and an unknown one says so (never another account) */
       if (P.acct && S.page === 'journal') S.jAcct = known ? P.acct : 'all'; else if (known) { S.acct = P.acct; S.acctBad = null; S.page = 'account'; } else if (P.acct && S.page === 'account') S.acctBad = decodeURIComponent(P.acct); else if (S.page === 'account') S.acctBad = null; } if (P.day) { S.jDay = P.day.slice(0, 10); const dd = new Date(S.jDay + 'T12:00:00'); S.jYM = dd.getFullYear() * 12 + dd.getMonth(); if (!P.acct || S.page === 'journal') S.page = 'journal'; } if (P.tkt) { S.tkt = +P.tkt; S.tab.sup = 'tickets'; } if (P.order && S.page === 'billing') { S.tab.bill = 'orders'; S.ordOpen = P.order; if (fresh) S.ordScroll = P.order; } if (S.page === 'support') { const ha = hcArt(P.art); S.art = ha ? ha.id : null; S.hcol = !ha && P.col && hcCol(P.col) ? String(P.col) : null; if (P.art != null || P.col != null) S.tab.sup = 'help'; } if (P.tab) { const tk = { settings: 'set', billing: 'bill', resources: 'res', rewards: 'rw', competitions: 'cmp', support: 'sup', account: 'acct' }[S.page] || 'x'; if (hraw || !(KEEP.tab && KEEP.tab[tk])) S.tab[tk] = P.tab; /* a ?tab= in the address picks the first tab only: a data refresh keeps the tab the trader moved to */ } if (P.pay && acc(P.pay)) S.drawer = { k: 'pay', id: P.pay, m: 0 }; if (P.course && FLAG('education') && COURSES.find((c) => c.id === P.course && c.l > 0 && !(c.modules && c.modules.length))) S.drawer = { k: 'course', id: P.course }; if (S.page === 'education' && P.lesson != null && FLAG('education')) edRoute(P.lesson); /* #education?lesson=<key> opens that lesson as a page (tr_edu.js) */ if (P.codes === 'new' && S.page === 'settings' && ME.mfa) { S.tab.set = 'security'; S.drawer = { k: 'tfaNew' }; } if (P.codes != null) { try { const u = new URL(location.href); u.searchParams.delete('codes'); u.hash = u.hash.replace(/[?&]codes=[^&]*/, ''); history.replaceState(history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* keep the address */ } } /* "Make New Codes" on the backup-code notice opens Regenerate Backup Codes, once (a data refresh does not open it again) */ if (P.cert && CERTS.some((c) => c.id === P.cert)) { S.page = 'rewards'; S.tab.rw = 'certs'; S.drawer = { k: 'cert', id: P.cert }; } /* a "Your certificate is ready" notification opens that certificate */ }
   // fresh: the page was opened or its link followed (not the 60-second refresh or a phone rotation, which rebuild the app with KEEP)
   route(!KEEP.tab);
   // ?notifications=1 (the bell on SkyX) opens the notifications list once, then leaves the address
   { const q = new URLSearchParams(location.search); if (q.get('notifications') === '1') { q.delete('notifications'); history.replaceState(history.state, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); setTimeout(() => { const b = [...root.querySelectorAll('[data-act="bell"]')].find((x) => x.getClientRects().length); if (b && !S.bell) b.click(); }, 60); } }
-  window.addEventListener('hashchange', () => { if (!root.isConnected) return; S.sbm = false; S.bell = false; S.more = false; S.drawer = null; S.pal = false; S.prof = false; S.afm = false; route(true); render(true); window.scrollTo(0, 0); });
+  window.addEventListener('hashchange', () => { if (!root.isConnected) return; S.sbm = false; S.bell = false; S.more = false; S.drawer = null; S.pal = false; S.prof = false; S.afm = false; S.cm = null; route(true); render(true); window.scrollTo(0, 0); });
   // Sumsub identity check, mounted outside the app so re-renders don't reset it
   async function openSumsub() {
     let ov = document.getElementById('fs-sumsub'); if (ov) ov.remove();
@@ -356,7 +362,7 @@
     const IC = !!(window.FSCHAT && FSCHAT.active());
     setTimeout(() => { let ok = false; try { ok = IC ? FSCHAT.isOpen() : !!(window.$crisp && typeof window.$crisp.is === 'function' && window.$crisp.is('chat:opened')); } catch (e) { /* chat not loaded */ }
       if (!ok && root.isConnected && !S.drawer) { S.drawer = { k: 'ticket' }; render(); toast('Live chat is not available right now. Send a ticket and we reply by email and here.'); } }, IC ? 8000 : 3000); }
-  const keep = (x) => Object.assign({ tab: S.tab, af: S.af, afm: S.afm, acct: S.acct, jYM: S.jYM, jDay: S.jDay, jAcct: S.jAcct, tkt: S.tkt }, x || {});
+  const keep = (x) => Object.assign({ tab: S.tab, af: S.af, afm: S.afm, cm: S.cm, acct: S.acct, jYM: S.jYM, jDay: S.jDay, jAcct: S.jAcct, tkt: S.tkt }, x || {});
   // run an API call, then reload the page data and show a message
   // (a second click while the same call is still on its way is ignored, so a double-click never sends a ticket, a reply or a request twice)
   const RUNNING = {};
@@ -371,6 +377,7 @@
     if ((a === 'close' || a === 'closeMore') && el.classList.contains(a === 'close' ? 'ov' : 'more') && ev.target !== el) return;
     switch (a) {
       case 'hours': S.hours = !S.hours; break;
+      case 'cm': { S.cm = S.cm === id ? null : id; S.bell = false; S.prof = false; render(); cmFocus(id, !!S.cm); return; }
       case 'closeAll': S.bell = false; S.prof = false; if (S.afm) { S.afm = false; render(); afFocus(); return; } break;
       case 'prof': S.prof = !S.prof; S.bell = false; break;
       case 'search': S.pal = true; S.pq = ''; S.prof = false; S.bell = false; render(); setTimeout(() => { const n = root.querySelector('#palq'); if (n) n.focus(); }, 20); return;
@@ -384,7 +391,7 @@
       case 'closeMore': S.more = false; break;
       case 'tab': S.tab[k] = el.dataset.v; if (k === 'sup') S.tkt = null;
         // the tab goes into the address, so refresh, Back and a copied link keep it
-        if ({ settings: 'set', billing: 'bill', resources: 'res', rewards: 'rw', competitions: 'cmp', support: 'sup', account: 'acct', analytics: 'an' }[S.page] === k) try {
+        if ({ settings: 'set', billing: 'bill', resources: 'res', rewards: 'rw', competitions: 'cmp', support: 'sup', account: 'acct' }[S.page] === k) try {
           const h = location.hash; const hq = h.indexOf('?');
           if (hq >= 0) { const q = new URLSearchParams(h.slice(hq + 1)); q.set('tab', el.dataset.v); if (k === 'sup') q.delete('tkt'); history.replaceState(history.state, '', location.pathname + location.search + h.slice(0, hq) + '?' + q); }
           else { const q = new URLSearchParams(location.search); q.set('tab', el.dataset.v); if (k === 'sup') q.delete('tkt'); history.replaceState(history.state, '', location.pathname + '?' + q + h); }
@@ -547,6 +554,18 @@
     const L = [...root.querySelectorAll('.afmenu [role="menuitemradio"]')]; const i = L.indexOf(document.activeElement); const to = { ArrowDown: (i + 1) % L.length, ArrowUp: i <= 0 ? L.length - 1 : i - 1, Home: 0, End: L.length - 1 }[ev.key];
     if (to !== undefined && L.length) { ev.preventDefault(); L[to].focus(); } });
   window.addEventListener('resize', () => { if (root.isConnected && S.afm && window.innerWidth > 860) { S.afm = false; render(); } });
+  // ===== the "..." menu on a SkyX account card (markup: cardMenu in tr_pages4.js): arrows move, Escape, Tab or a click outside closes
+  const cmFocus = (id, inMenu) => requestAnimationFrame(() => { const t = root.querySelector(inMenu ? '.acm [role="menuitem"]' : `[data-act="cm"][data-id="${CSS.escape(id)}"]`); if (t) t.focus({ preventScroll: true }); });
+  const cmClose = (refocus) => { const id = S.cm; if (!id) return; S.cm = null; render(); if (refocus) cmFocus(id); };
+  if (KEEP.cm) cmFocus(KEEP.cm, true);
+  // a chosen item closes the menu: the two links open as usual, Copy Account ID also returns focus to the card's button
+  document.addEventListener('click', (ev) => { if (!S.cm || !root.isConnected) return; const t = ev.target; if (t.closest && t.closest('[data-act="cm"]')) return; const item = t.closest && t.closest('.acm [role="menuitem"]'); if (item) { const id = S.cm; setTimeout(() => { cmClose(false); if (item.dataset.act === 'copy') cmFocus(id); }, 0); return; } if (t.isConnected && !(t.closest && t.closest('.acm'))) cmClose(false); });
+  document.addEventListener('keydown', (ev) => { if (!root.isConnected || S.page !== 'accounts') return; const onBtn = ev.target.closest && ev.target.closest('[data-act="cm"]');
+    if (!S.cm) { if (onBtn && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) { ev.preventDefault(); S.cm = onBtn.dataset.id; render(); cmFocus(S.cm, true); } return; }
+    if (ev.key === 'Escape') { ev.preventDefault(); cmClose(true); return; }
+    if (ev.key === 'Tab') { const id = S.cm; S.cm = null; render(); const b = root.querySelector(`[data-act="cm"][data-id="${CSS.escape(id)}"]`); if (b) b.focus({ preventScroll: true }); return; }
+    const L = [...root.querySelectorAll('.acm [role="menuitem"]')]; const i = L.indexOf(document.activeElement); const to = { ArrowDown: (i + 1) % L.length, ArrowUp: i <= 0 ? L.length - 1 : i - 1, Home: 0, End: L.length - 1 }[ev.key];
+    if (to !== undefined && L.length) { ev.preventDefault(); L[to].focus(); } });
   // ===== Collapsible sidebar: toggle, [ key, rail tooltips, avatar menu (markup in shell(); styles at the end of tr_fix.css) =====
   const sbH = document.documentElement;
   const sbFocus = () => setTimeout(() => { const b = root.querySelector('[data-sb="me"]'); if (b) b.focus({ preventScroll: true }); }, 0);
@@ -601,7 +620,7 @@
   // perpsLive). The page is drawn again only when a number changed and nothing is being typed, picked or read in a drawer or menu
   // (otherwise once that is over). A trade account whose status changed (a breach, a pass) loads the page again, as a reload would.
   const LIVE_MS = 2000; let liveRun = false; let livePend = false;
-  const liveBusy = () => !!(S.drawer || S.bell || S.prof || S.more || S.sbm || S.afm || S.pal || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || (window.getSelection && String(getSelection()).length));
+  const liveBusy = () => !!(S.drawer || S.bell || S.prof || S.more || S.sbm || S.afm || S.cm || S.pal || (document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || (window.getSelection && String(getSelection()).length));
   const liveKey = (x) => JSON.stringify([x.perps.eq, x.perps.live, x.perps.unknown, x.perps.left, x.dllUsed, x.status]);
   async function liveTick() {
     if (liveRun || document.hidden || !root.isConnected || !['accounts', 'account'].includes(S.page) || !ACC.some((a) => a.perps && (a.perps.tstatus === 'active' || a.perps.tstatus === 'paused'))) return;
