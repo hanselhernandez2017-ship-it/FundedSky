@@ -81,7 +81,7 @@ function parseMessage(raw) {
   if (!m || typeof m !== 'object') return { kind: 'unknown' };
   switch (m.channel) {
     case 'allMids': return { kind: 'mids', dex: m.data && typeof m.data.dex === 'string' ? m.data.dex : null, mids: parseMids(m.data) };
-    case 'l2Book': { const b = parseBook(m.data); return b ? { kind: 'book', book: b } : { kind: 'unknown' }; }
+    case 'l2Book': { const b = parseBook(m.data); return b ? { kind: 'book', book: b } : { kind: 'unknown', channel: 'l2Book', coin: m.data && typeof m.data.coin === 'string' ? m.data.coin : null }; }
     case 'bbo': { const b = parseBbo(m.data); return b ? { kind: 'bbo', bbo: b } : { kind: 'unknown' }; }
     case 'trades': return { kind: 'trades', trades: parseTrades(m.data) };
     case 'candle': { const c = parseCandle(m.data); return c ? { kind: 'candle', candle: c } : { kind: 'unknown' }; }
@@ -178,6 +178,8 @@ function live(opts = {}) {
   function socket({ onOpen, onMessage, onClose }) {
     if (typeof WebSocket !== 'function') throw new Error('this Node has no built-in WebSocket (Node 22 or later is needed)');
     const ws = new WebSocket(wsUrl()); let closed = false;
+    // binary frames as ArrayBuffer (Node's default is Blob, which Buffer.from cannot read, so such a frame would be lost unseen)
+    try { ws.binaryType = 'arraybuffer'; } catch (e) { /* older WebSocket without binaryType */ }
     ws.addEventListener('open', () => onOpen && onOpen());
     ws.addEventListener('message', (ev) => onMessage(typeof ev.data === 'string' ? ev.data : Buffer.from(ev.data).toString('utf8')));
     const done = (why) => { if (closed) return; closed = true; onClose && onClose(why); };

@@ -118,8 +118,86 @@ test('feed: the minute line says books per second per watched market and where t
   for (let i = 0; i < 50; i++) T.push(bookMsg('BTC', 92460, 92461, 1000 + i));
   F.takeBook(HL.parseBook(bookMsg('BTC', 92460, 92461, 5000).data), Date.now(), 'rest');
   const line = F.bookReport();
-  assert.match(line, /^\[trade\] order books, last 10 s \(socket (live|down)\): BTC-PERP 5\.1\/s \(ws 5, rest 0\.1; 1 viewing; book 0\.0 s old\)$/);
+  assert.match(line, /^\[trade\] order books, last 10 s \(socket (live|down)\): BTC-PERP 5\.1\/s \(ws raw 5\/s, taken 5\/s; rest 0\.1\/s; 1 viewing; book 0\.0 s old\)$/);
   assert.equal(lines.length, 1); const s = F.bookStats(); assert.equal(s.last[0].id, 'BTC-PERP'); assert.equal(s.last[0].ws, 5); assert.equal(s.now[0].ws, 0, 'counters start again');
+  F.stop();
+});
+
+// ---------- raw socket frames, drop reasons, and the socket winning over REST ----------
+test('feed: socket books at 5 a second interleaved with REST answers stamped 1.5 s later are all taken (the socket wins)', async () => {
+  const { T, F } = await ready(); F.watch('BTC-PERP', 'book', null, true); F.bookRateFrom = Date.now() - 10000;
+  const t0 = 1796418000000;
+  for (let i = 0; i < 50; i++) {
+    T.push(bookMsg('BTC', 92460 + (i % 5), 92461 + (i % 5), t0 + i * 200));
+    // a REST read every third book, its Hyperliquid time 1.5 s ahead of the socket's
+    if (i % 3 === 0) F.takeBook(HL.parseBook(bookMsg('BTC', 92470, 92471, t0 + i * 200 + 1500).data), Date.now(), 'rest');
+  }
+  const st = F.bk.get('BTC-PERP'); assert.equal(st.raw, 50); assert.equal(st.ws, 50, 'every socket book taken'); assert.equal(F.book('BTC-PERP').src, 'ws');
+  // each REST answer is taken (newer than the socket book held), and the socket book 200 ms later replaces it, 1.3 s "behind"
+  assert.equal(st.rest, 17); assert.equal(st.behind, 17, 'counted as taken behind a REST time'); assert.equal(st.behindMax, 1300);
+  // a REST answer older than the book held is still ignored
+  F.takeBook(HL.parseBook(bookMsg('BTC', 92400, 92401, t0).data), Date.now(), 'rest'); assert.deepEqual(st.dr, { older: 1 }); assert.equal(F.book('BTC-PERP').src, 'ws');
+  const r = F.bookRows(Date.now()).rows[0]; assert.ok(r.ws >= 4.5, 'taken a second: ' + r.ws); assert.equal(r.raw, 5);
+  const line = F.bookReport(); assert.match(line, /BTC-PERP [\d.]+\/s \(ws raw 5\/s, taken 5\/s; rest 1\.7\/s, dropped: older 1; 17 socket books taken behind a REST time \(by up to 1\.3 s\); 1 viewing/);
+  F.stop();
+});
+
+test('feed: live, a socket at 5 books a second with REST answers 1.5 s ahead: at least 4.5 taken a second, and REST stops', async () => {
+  const { T, F } = await ready({ l2Book: (b) => Object.assign(fx('l2book.json'), { coin: b.coin, time: Date.now() + 1500 }) });
+  F.watch('BTC-PERP', 'book', null, true); F.bookTick(); await sleep(5);
+  assert.equal(T.calls.filter((c) => c.type === 'l2Book').length, 1, 'one REST read before the socket sends');
+  F.bookRateFrom = Date.now(); let bid = 92460; let run = true;
+  const pump = (async () => { while (run) { bid = bid === 92470 ? 92460 : bid + 1; T.push(bookMsg('BTC', bid, bid + 1, Date.now())); T.push({ channel: 'allMids', data: { mids: { BTC: String(bid + 0.5) } } }); await sleep(200); } })();
+  const tick = setInterval(() => F.bookTick(), 100);
+  await sleep(3000); run = false; await pump; clearInterval(tick);
+  const r = F.bookRows(Date.now()).rows[0];
+  assert.ok(r.ws >= 4.5, 'socket books taken a second: ' + r.ws + ' (raw ' + r.raw + ', dropped ' + JSON.stringify(r.wsDropped) + ')');
+  assert.equal(T.calls.filter((c) => c.type === 'l2Book').length, 1, 'no REST poll while socket books flow');
+  F.stop();
+});
+
+test('feed: every drop reason is counted per market and printed; xyz coin keys; unknown coins; acks and error frames', async () => {
+  const lines = []; const { T, F } = await ready({ feed: { log: (m) => lines.push(m) } });
+  F.watch('BTC-PERP', 'book', null, true); F.watch('XYZ-NVDA-PERP', 'book'); F.bookRateFrom = Date.now() - 10000;
+  T.push({ channel: 'subscriptionResponse', data: { method: 'subscribe', subscription: { type: 'l2Book', coin: 'BTC' } } });
+  T.push({ channel: 'subscriptionResponse', data: { method: 'subscribe', subscription: { type: 'bbo', coin: 'BTC' } } });
+  T.push(bookMsg('BTC', 92460, 92461, 2000));
+  T.push(bookMsg('BTC', 92460, 92461, 2000));
+  T.push(bookMsg('BTC', 92462, 92463, 2000));
+  T.push(bookMsg('BTC', 92461, 92462, 1999));
+  T.push(bookMsg('BTC', 50000, 50001, 2001));
+  T.push(bookMsg('BTC', 92470, 92460, 2002));
+  T.push({ channel: 'l2Book', data: { coin: 'BTC', time: 2003, levels: [[], [{ px: '92461', sz: '1', n: 1 }]] } });
+  T.push({ channel: 'l2Book', data: { coin: 'BTC', levels: [[]] } });
+  T.push({ channel: 'l2Book', data: { levels: [[]] } });
+  T.push(bookMsg('xyz:NVDA', 181.3, 181.4, 2000)); T.push(bookMsg('NVDA', 181.3, 181.4, 2000));
+  T.push({ channel: 'error', data: 'Invalid subscription {"type":"l2Book","coin":"NOPE"}' });
+  const st = F.bk.get('BTC-PERP');
+  assert.equal(st.raw, 8); assert.equal(st.ws, 2, 'the first book, and the same time with a new top');
+  assert.deepEqual(st.dw, { duplicate: 1, older: 1, guard: 1, crossed: 1, empty: 1, unreadable: 1 });
+  assert.equal(F.bk.get('XYZ-NVDA-PERP').ws, 1, 'xyz books are keyed xyz:NVDA, as subscribed');
+  assert.deepEqual(T.sent.filter((x) => x.subscription && x.subscription.type === 'l2Book').map((x) => x.subscription.coin).sort(), ['BTC', 'xyz:NVDA']);
+  const line = F.bookReport();
+  assert.match(line, /BTC-PERP 0\.2\/s \(ws raw 0\.8\/s, taken 0\.2\/s, dropped: duplicate 0\.1\/s, older 0\.1\/s, guard 0\.1\/s, crossed 0\.1\/s, empty 0\.1\/s, unreadable 0\.1\/s; rest 0\/s; 1 viewing/);
+  assert.match(line, /XYZ-NVDA-PERP 0\.1\/s \(ws raw 0\.1\/s, taken 0\.1\/s; rest 0\/s; 0 viewing/);
+  assert.match(line, / \| socket: subscribed l2Book 1, bbo 1; errors 1 \(last: "Invalid subscription \{\\"type\\":\\"l2Book\\",\\"coin\\":\\"NOPE\\"\}"\); books for coins we do not list: \(unreadable\) 1, NVDA 1$/);
+  // the next minute starts from zero
+  assert.equal(F.bookStats().notes.errors, 0); assert.equal(F.bookStats().now[0].raw, 0);
+  // a reconnect restarts the socket clock: the new socket's first book is taken even with an earlier time
+  T.socks[0].close(); await sleep(1100 + 20); T.push(bookMsg('BTC', 92464, 92465, 1500)); assert.equal(F.book('BTC-PERP').bids[0][0], 92464);
+  F.stop();
+});
+
+test('feed: frames that arrive but are dropped do not trigger a resubscribe; a viewed book polls REST only after 2 s without socket books', async () => {
+  const { T, F } = await ready({ feed: { bookResubMs: 200, bookResubGapMs: 1000, bookWsQuietMs: 600 } });
+  F.watch('BTC-PERP', 'book', null, true); T.push(bookMsg('BTC', 92460, 92461, Date.now())); T.sent.length = 0; T.calls.length = 0;
+  const t0 = Date.now();
+  // the same book again and again: raw frames, all duplicates, nothing taken; the book itself gets older than 1 s
+  while (Date.now() - t0 < 500) { T.push(bookMsg('BTC', 92460, 92461, F.bk.get('BTC-PERP').wsHlT)); T.push({ channel: 'allMids', data: { mids: { BTC: '92460.5' } } }); F.bookTick(); await sleep(50); }
+  assert.equal(T.sent.filter((x) => x.subscription && x.subscription.type === 'l2Book').length, 0, 'no resubscribe while frames arrive');
+  assert.equal(T.calls.filter((c) => c.type === 'l2Book').length, 0, 'no REST within the quiet window');
+  await sleep(650); F.bookTick(); await sleep(5);
+  assert.equal(T.calls.filter((c) => c.type === 'l2Book').length, 1, 'REST once the socket has taken no book for the quiet window');
   F.stop();
 });
 

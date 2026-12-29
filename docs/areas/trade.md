@@ -42,11 +42,16 @@ Wordmark, icons and lock-up: `docs/areas/design-system.md` › Logo. Saved text 
   memory and are fetched only for watched markets; the public book endpoint is memory-only.
 - **Live order books** (Dec 29 2026; `feed.js` header "books", tests `tools/qa/trade_book_live.test.js`): every socket `l2Book`
   replaces the book and the stream sends it at once (coalesced, at most every 100 ms; was a fixed 100 ms tick); a market a browser
-  views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). A REST book
-  older than the one held is ignored. A book subscription silent for 15 s while the socket talks is sent again (once a minute at
-  most). A viewed market with no book for 1 s is read over REST at most every `TRADE_BOOK_POLL_MS` (1 s), 3 markets a pass, in
-  the budget's `poll` tier (35%). One log line a minute `[trade] order books, last 60 s ...` (per watched market: books/s from
-  ws and rest, viewers, book age) and Back Office › Platforms › Feed Health › Order Books. Engine (PTE) accounts: socket book
+  views also gets `bbo` for its quote (dropped for good if Hyperliquid refuses it; `TRADE_BBO=0` turns it off). The socket
+  always wins: a socket book is compared by Hyperliquid time only with the last socket book (older dropped, same time and same
+  top a duplicate), never with a REST answer (REST times ran ahead of the socket's and dropped nearly every socket book, Dec 29
+  2026). A REST book older than the one held is ignored. A book subscription with no l2Book frame at all for 15 s while the
+  socket talks is sent again (once a minute at most). A viewed market with no book for 1 s and no socket book for
+  `TRADE_BOOK_WS_QUIET_MS` (2 s) is read over REST at most every `TRADE_BOOK_POLL_MS` (1 s), 3 markets a pass, in the budget's
+  `poll` tier (35%). One log line a minute `[trade] order books, last 60 s ...`: per watched market `ws raw` (every frame
+  before any check), `taken`, `dropped:` by reason (unreadable, empty, crossed, guard, older, duplicate), rest, bbo, socket
+  books taken behind a REST time; then `| socket:` subscription answers, error frames (last text) and books for coins we do not
+  list. Same figures in Back Office › Platforms › Feed Health › Order Books (`bookStats()`). Engine (PTE) accounts: socket book
   frames, else REST at most once a second per viewed book (4 markets a second); `[pte] order books ...` once a minute, and
   `streamStats().books`.
 - **Market list** (`metaAndAssetCtxs`, main dex and xyz, weight 20 each): every 60 s while the socket is live (markets with an
