@@ -113,6 +113,11 @@ function defaults() {
 // 'touch' (trade_accounts.id): an order, a cancel, a TP / SL change or a fill on that account; its open streams read it again at
 // once and switch to the fast rate (stream() below)
 const bus = new (require('events'))(); bus.setMaxListeners(0);
+// Copy Trading (server/trade/copyfan.js): the fan-out runs follower orders inside asCopy(fn), so every engine call they make, reads
+// included, goes out at the client's 'trade' priority in the trader's own bucket (PTE_RPS shared with the leader's own calls)
+const PRIO = new (require('async_hooks').AsyncLocalStorage)();
+const prioOpt = () => (PRIO.getStore() ? { prio: PRIO.getStore() } : {});
+const asCopy = (fn) => PRIO.run('trade', fn);
 
 function create(deps) {
   const o = Object.assign(defaults(), deps || {});
@@ -124,8 +129,8 @@ function create(deps) {
   const handles = (a) => !!a && a.engine === 'pte';
   const asOf = (a) => ({ role: 'trader', subject: ids.trader(a.user_id) });
   const pathOf = (a, s) => { if (!a.ext_id || !ids.valid(a.ext_id)) bad(SETUP, 409); return '/v1/accounts/' + encodeURIComponent(a.ext_id) + (s || ''); };
-  const get = async (a, s, query) => (await C().call('GET', pathOf(a, s), { as: asOf(a), query })).data;
-  const send = (a, method, s, body) => C().call(method, pathOf(a, s), { as: asOf(a), body, read: false });
+  const get = async (a, s, query) => (await C().call('GET', pathOf(a, s), Object.assign({ as: asOf(a), query }, prioOpt()))).data;
+  const send = (a, method, s, body) => C().call(method, pathOf(a, s), Object.assign({ as: asOf(a), body, read: false }, prioOpt()));
 
   // The engine error behind a DOWN answer (code, status, method and path; the engine's text, never a token), one line a minute
   // per kind, so "not available right now" in the logs says what the engine actually did
@@ -477,7 +482,8 @@ function create(deps) {
 
   // ---------- routes ----------
   // POST /api/trade/order { cid, market, side, type: market|limit|stop-market, sz, px?, trigger?, tif?, reduceOnly?, tp?, sl? }
-  async function placeOrder(a, b0) {
+  // info (Copy Trading capture, server/trade/copyfan.js; optional): gets psz, the position before this order (signed), once checked
+  async function placeOrder(a, b0, info) {
     const b = b0 && typeof b0 === 'object' ? b0 : {};
     const ins = await insOf(typeof b.market === 'string' ? b.market.trim() : '');
     const cid = String(b.cid || '');
@@ -499,6 +505,7 @@ function create(deps) {
     if (dup) return { order: orderOut(a, dup), fills: [], dup: true };
     const eff = effective(a, L.acc); gate(eff, reduceOnly ? 'reduce' : 'open');
     const k = await checks({ a, acc: L.acc, open: L.open, ins, side, sz: sz0, px: px || trig, reduceOnly, countNew: true });
+    if (info && typeof info === 'object') info.psz = k.psz;
     const qty = onGrid(k.sz, ins.step, 'down');
     if (!(+qty > 0) || (ins.minQty && +qty < ins.minQty - 1e-12)) bad(`The smallest size for ${ins.label} is ${ins.minQty || ins.step}.`);
     if (tp != null || sl != null) tpslSides(side === 'buy', px || trig || k.refPx, tp, sl);
@@ -543,12 +550,12 @@ function create(deps) {
   }
 
   // POST /api/trade/close { market, cid }: the whole position at market (reduce-only)
-  async function closePosition(a, b0) {
+  async function closePosition(a, b0, info) {
     const b = b0 && typeof b0 === 'object' ? b0 : {}; const ins = await insOf(typeof b.market === 'string' ? b.market : '');
     const acc = await get(a, '');
     const p = (Array.isArray(acc && acc.positions) ? acc.positions : []).find((x) => x.instrumentId === ins.pteId && num(x.qty));
     if (!p) bad('There is no open position in that market.', 404);
-    return placeOrder(a, { cid: b.cid, market: ins.id, side: num(p.qty) > 0 ? 'sell' : 'buy', type: 'market', sz: Math.abs(num(p.qty)), reduceOnly: true });
+    return placeOrder(a, { cid: b.cid, market: ins.id, side: num(p.qty) > 0 ? 'sell' : 'buy', type: 'market', sz: Math.abs(num(p.qty)), reduceOnly: true }, info);
   }
 
   // a waiting TP / SL (an entry's bracket that has not filled) exists only on the entry
@@ -900,6 +907,33 @@ function create(deps) {
     return Object.assign({ ok: true, market: ins.id, tp: want.tp, sl: want.sl }, left.length ? { left: left.map((l) => l.id), warning: leftBody(ins, left) } : {});
   }
 
+  // ---------- Copy Trading reads (server/trade/copyfan.js) ----------
+  // the account's positions in our ids: [{ market, sz (signed) }]
+  async function copyPositions(a) {
+    const acc = await get(a, '');
+    return (Array.isArray(acc && acc.positions) ? acc.positions : []).filter((p) => num(p.qty)).map((p) => ({ market: oursOf(p.instrumentId), sz: num(p.qty) }));
+  }
+  // one market for the fan-out: the position (signed), its fills newest first with the clientOrderId behind each ({ s: signed size,
+  // cid }), and the open orders in that market ({ id: clientOrderId, reduceOnly, leg 'entry' | 'tp' | 'sl' }). The engine's fills
+  // carry the order id only, so the orders list names them.
+  async function copyBook(a, market) {
+    const ins = await insOf(String(market || ''));
+    const [acc, F, O] = await Promise.all([get(a, ''), get(a, '/fills', { limit: 500 }), get(a, '/orders', { limit: 500 })]);
+    const p = (Array.isArray(acc && acc.positions) ? acc.positions : []).find((x) => x.instrumentId === ins.pteId && num(x.qty));
+    const byId = new Map((Array.isArray(O) ? O : []).map((x) => [x.orderId, x]));
+    const fills = (Array.isArray(F) ? F : []).filter((f) => f && f.instrumentId === ins.pteId).sort((x, y) => (num(y.sequence) || 0) - (num(x.sequence) || 0))
+      .map((f) => { const x = byId.get(f.orderId); return { s: (String(f.side).toUpperCase() === 'BUY' ? 1 : -1) * (num(f.qty) || 0), cid: x ? String(x.clientOrderId || '') : '' }; });
+    const open = (Array.isArray(O) ? O : []).filter((x) => x && x.status === 'OPEN' && x.instrumentId === ins.pteId)
+      .map((x) => ({ id: String(x.clientOrderId || ''), reduceOnly: !!x.reduceOnly, leg: (ids.orderLeg(String(x.clientOrderId || '')) || {}).leg || 'entry' }));
+    return { market: ins.id, pos: p ? num(p.qty) : 0, fills, open, step: ins.step, minQty: ins.minQty || null };
+  }
+
+  // markets (our ids) where the account has open orders
+  async function copyOpenMarkets(a) {
+    const O = await get(a, '/orders', { status: 'OPEN', limit: 200 });
+    return [...new Set((Array.isArray(O) ? O : []).filter((x) => x && x.status === 'OPEN').map((x) => oursOf(x.instrumentId)))];
+  }
+
   // ---------- history ----------
   const cursor = (v) => (typeof v === 'string' && v !== '' ? v : undefined);
   const seqIn = (v) => (v !== undefined && /^\d{1,15}$/.test(v) ? +v : v === undefined ? undefined : bad('That page cursor is not valid.'));
@@ -1071,7 +1105,7 @@ function create(deps) {
   return {
     CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
     limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, trimOpen, remark, events: bus, _cancellingSize: () => cancelling.size,
-    markets, ticker, book, trades, candles, sparkBars, stream, effective
+    markets, ticker, book, trades, candles, sparkBars, stream, effective, copyPositions: guard(copyPositions), copyBook: guard(copyBook), copyOpenMarkets: guard(copyOpenMarkets), asCopy
   };
 }
 

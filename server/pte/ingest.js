@@ -499,9 +499,11 @@ async function applyOne(t, st, ev, next) {
       const nd = next && next.type === 'LIQUIDATED' ? dataOf(next) : null;
       const kind = nd && nd.instrumentId === d.instrumentId ? 'liquidation' : leg === 'tp' || leg === 'sl' ? leg : statusNow(st) === 'closed' ? 'close' : statusNow(st) === 'breached' ? 'liquidation' : 'trade';
       const entryBefore = posBefore ? await entryOf(t, ta.id, market, posBefore) : null;
-      await t.q(`INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,pos_before,entry_before,ext_seq,created_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (acct_id, ext_seq) WHERE ext_seq IS NOT NULL DO NOTHING`,
-      [ta.id, ta.epoch || 1, market, side, px, qty, fee, d.liquidity === 'MAKER' ? 'maker' : 'taker', kind, realized, num(d.balanceAfter), posBefore, entryBefore, ev.sequence, at]);
+      // cid: the order's clientOrderId (Copy Trading tells copied fills by it, view copy_fills in server/trade/copy.sql); null when unknown
+      const ocid = ord && typeof ord.cid === 'string' && ord.cid ? clip(ord.cid, 64) : null;
+      await t.q(`INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,pos_before,entry_before,ext_seq,created_at,cid)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) ON CONFLICT (acct_id, ext_seq) WHERE ext_seq IS NOT NULL DO NOTHING`,
+      [ta.id, ta.epoch || 1, market, side, px, qty, fee, d.liquidity === 'MAKER' ? 'maker' : 'taker', kind, realized, num(d.balanceAfter), posBefore, entryBefore, ev.sequence, at, ocid]);
       if (num(d.balanceAfter) !== null) setBal(st, d.balanceAfter); else setBal(st, Number(ta.balance) + realized - fee);
       await dayAdd(t, st, at, { realized, fees: fee, trades: 1, volume: qty * px });
       return;

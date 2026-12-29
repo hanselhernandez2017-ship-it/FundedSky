@@ -105,14 +105,15 @@ async function tradeSchema() {
   }
 }
 // server/trade/copy.sql the same way: its first run creates tables with foreign keys to trade_accounts (a SHARE ROW EXCLUSIVE lock on
-// it) under lock_timeout 5 s; a busy table (55P03) is tried again, then the boot fails and Railway keeps the old instance. Once applied
+// it) under lock_timeout 2 s (a deadlock, 40P01, is tried again too); a busy table (55P03) is tried again, then the boot fails and Railway keeps the old instance. Once applied
 // it takes no lock (indexes are made only when missing).
 async function copySchema() {
   const sql = fs.readFileSync(path.join(__dirname, 'trade', 'copy.sql'), 'utf8');
   for (let i = 1; ; i++) {
     try { await db.q(sql); return; } catch (e) {
-      if (!e || e.code !== '55P03' || i >= PTE_SCHEMA.tries) throw e;
-      console.log(`[migrate] copy trading schema: trade_accounts is busy (no lock in 5 s), try ${i} of ${PTE_SCHEMA.tries}`);
+      // 55P03: no lock within lock_timeout (2 s); 40P01: a deadlock with the engine's writes (Postgres picked this one): both are tried again
+      if (!e || (e.code !== '55P03' && e.code !== '40P01') || i >= PTE_SCHEMA.tries) throw e;
+      console.log(`[migrate] copy trading schema: trade_accounts is busy (${e.code === '40P01' ? 'deadlock' : 'no lock in 2 s'}), try ${i} of ${PTE_SCHEMA.tries}`);
       await new Promise((r) => setTimeout(r, PTE_SCHEMA.gapMs));
     }
   }

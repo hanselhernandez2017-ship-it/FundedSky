@@ -49,8 +49,8 @@ test.before(async () => {
   }
   await acct('owner', 'lead', 'eval', 50000); await acct('owner', 'f1', 'eval', 100000); await acct('owner', 'f2', 'funded', 25000);
   await acct('owner', 'lead2', 'eval', 50000); await acct('owner', 'g1', 'eval', 50000);
-  G = (await CG.create(U.owner.id, { leader: T.lead.id, followers: [T.f1.id, T.f2.id] })).id;
-  G2 = (await CG.create(U.owner.id, { leader: T.lead2.id, followers: [T.g1.id] })).id;
+  G = (await CG.create(U.owner.id, { leader: T.lead.id, followers: [T.f1.id, T.f2.id], consent: true })).id;
+  G2 = (await CG.create(U.owner.id, { leader: T.lead2.id, followers: [T.g1.id], consent: true })).id;
   const a = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,payload,state) VALUES($1,$2,'order','BTC-PERP','{\"side\":\"buy\",\"sz\":0.1}','done') RETURNING id", [G, T.lead.id]);
   await db.q("INSERT INTO copy_results(action_id,group_id,follower_acct,status,latency_ms) VALUES($1,$2,$3,'done',100)", [a.id, G, T.f1.id]);
   await db.q("INSERT INTO copy_results(action_id,group_id,follower_acct,status,reason,latency_ms) VALUES($1,$2,$3,'skipped','Not enough margin.',300)", [a.id, G, T.f2.id]);
@@ -105,7 +105,7 @@ test('account card: leader sees every follower result, a follower only its own',
   assert.equal(L.member.role, 'leader'); assert.equal(L.group.id, G); assert.equal(L.members.length, 3); assert.equal(L.recent.length, 2); assert.equal(L.can.board, false);
   const F = (await call('GET', '/account?fs=' + T.f2.fs, 'risk')).json;
   assert.equal(F.member.role, 'follower'); assert.equal(F.member.scale, 0.5); assert.equal(F.recent.length, 1); assert.equal(F.recent[0].reason, 'Not enough margin.'); assert.equal(F.recent[0].label, 'Not Enough Margin');
-  const c = (await call('GET', '/' + G, 'risk')).json.consents; assert.equal(c.length, 1); assert.equal(c[0].userId, U.owner.id); assert.equal(c[0].accounts.length, 3); assert.equal(c[0].terms, null);
+  const c = (await call('GET', '/' + G, 'risk')).json.consents; assert.equal(c.length, 1); assert.equal(c[0].userId, U.owner.id); assert.equal(c[0].accounts.length, 3); assert.equal(c[0].terms, require('../../server/legaldocs').VERSION, 'the Terms version of the consent');
   assert.equal((await call('GET', '/account?fs=NOPE', 'admin')).json.acct, null);
 });
 

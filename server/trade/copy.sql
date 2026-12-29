@@ -3,11 +3,11 @@
 -- every boot. Groups and members are written only by server/trade/copygroups.js; actions and results by the fan-out (copyfan.js).
 --
 -- Locks: the first run creates tables whose foreign keys point at trade_accounts, which takes a SHARE ROW EXCLUSIVE lock on it (the
--- engine writes it all day). The whole file runs under lock_timeout 5 s (set_config local to this one implicit transaction), so a busy
+-- engine writes it all day). The whole file runs under lock_timeout 2 s (set_config local to this one implicit transaction), so a busy
 -- trade_accounts gives up with 55P03 instead of queueing orders behind it; migrate.js tries again, then fails the boot so the old
 -- instance keeps serving. Once applied, CREATE TABLE IF NOT EXISTS returns before it looks at a foreign key, and each index is made in
 -- a DO block that checks the catalog first, so a boot takes no lock on any table.
-SELECT set_config('lock_timeout', '5s', true);
+SELECT set_config('lock_timeout', '2s', true);
 
 -- A copy group: one leader account and its followers, all the same trader's (user_id) and all on one engine ('fs' our engine, 'pte' the
 -- external engine; trade_accounts.engine). status: active (copies), paused (copies nothing; paused_reason says why: the leader cannot
@@ -73,8 +73,10 @@ CREATE TABLE IF NOT EXISTS copy_actions (
   done_at TIMESTAMPTZ
 );
 
--- What one follower did with one action. status: done (copied in full), partial (part filled or part sized), skipped (refused: reason is
--- the engine's sentence or "too small"), noop (nothing to do, e.g. Close on a flat follower), failed (our error; reason says what).
+-- What one follower did with one action. status: done (copied in full: filled, or the cancel / change / TP-SL applied), partial (part
+-- filled or part sized), resting (a copied limit or stop order placed and waiting, nothing filled yet), skipped (refused: reason in the
+-- trader's words, "Not enough margin", "Below minimum size"...), noop (nothing to do, e.g. Close on a follower with no copied
+-- position), failed (our error or the engine not answering; reason says what).
 -- follower_cid ('cp_' + 30 hex, copyfan.js) and follower_order_id link the follower's order to the leader's (modify, cancel, Cancel All
 -- of copied orders only, and the risk scan's copy exemption). group_id is the action's, kept here for per-group counts.
 CREATE TABLE IF NOT EXISTS copy_results (
@@ -82,7 +84,8 @@ CREATE TABLE IF NOT EXISTS copy_results (
   action_id BIGINT NOT NULL REFERENCES copy_actions(id) ON DELETE CASCADE,
   group_id BIGINT NOT NULL REFERENCES copy_groups(id) ON DELETE CASCADE,
   follower_acct BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
-  status TEXT NOT NULL CHECK (status IN ('done', 'partial', 'skipped', 'noop', 'failed')),
+  status TEXT NOT NULL CONSTRAINT copy_results_status_ck CHECK (status IN ('done', 'partial', 'resting', 'skipped', 'noop', 'failed')),
+  code TEXT,
   reason TEXT,
   follower_cid TEXT,
   follower_order_id TEXT,
@@ -104,6 +107,37 @@ BEGIN
   END IF;
   IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_members' AND column_name = 'close_done_at') THEN
     ALTER TABLE copy_members ADD COLUMN close_done_at TIMESTAMPTZ;
+  END IF;
+END $$;
+
+-- who switched a follower off (copy_members.off_by: 'trader' | 'staff' | 'system') and who paused a group (copy_groups.paused_by): what
+-- FundedSky Support switched off or paused only staff switch back on or resume (copygroups.js setOn / resume). Added once.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_members' AND column_name = 'off_by') THEN
+    ALTER TABLE copy_members ADD COLUMN off_by TEXT;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_groups' AND column_name = 'paused_by') THEN
+    ALTER TABLE copy_groups ADD COLUMN paused_by TEXT;
+  END IF;
+END $$;
+-- copy_results.code (task 2): the result's stable code for the trader's label (wording.md section 8, web/trade2/src/copy/reasons.js):
+-- filled, partial, resting, done (copied); margin, too_small, position_limit, open_interest, risk_settings, rule, market_not_offered,
+-- close_only, market_paused, payout, inactive, close_part, noop, failed; and late, paused, liquidity, skipped (the UI's fallback
+-- label "Skipped"). reason is the sentence. Added once for older tables.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_results' AND column_name = 'code') THEN
+    ALTER TABLE copy_results ADD COLUMN code TEXT;
+  END IF;
+END $$;
+-- copy_results.status gained 'resting' with the fan-out (task 2). A table made by the first copy.sql has the old unnamed CHECK
+-- (copy_results_status_check): it is replaced once by the named one. Looked up by name in the catalog only (no lock once applied).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'copy_results_status_ck') THEN
+    ALTER TABLE copy_results DROP CONSTRAINT IF EXISTS copy_results_status_check;
+    ALTER TABLE copy_results ADD CONSTRAINT copy_results_status_ck CHECK (status IN ('done', 'partial', 'resting', 'skipped', 'noop', 'failed'));
   END IF;
 END $$;
 
@@ -138,4 +172,24 @@ BEGIN
   ] LOOP
     IF to_regclass(ix[1]) IS NULL THEN EXECUTE ix[2]; END IF;
   END LOOP;
+END $$;
+
+-- Copied fills (task 2; Risk reads it, task 3): every fill on a follower that came from an order the fan-out placed, with the action, group
+-- and leader it copied. Our engine's fills find their order through order_id (trade_orders.cid); engine (PTE) fills carry the order's
+-- clientOrderId in trade_fills.cid (server/pte/ingest.js). A copied order's cid is 'cp_' + 30 hex; its TP / SL legs add '~tp' / '~sl'
+-- (our engine) or ':tp' / ':sl' (the external engine); a flip whose new side was refused retries its closing part as '<cid>-c', and the
+-- closes made when copying stops are '<cid>-1', '-2'... (one per market). copy_results.follower_cid holds the base: the cid up to the
+-- first '-', '~' or ':' (the 30 hex never contain one). Fills of orders the trader placed by hand never match. Made once (checked in the catalog), so a boot takes no lock.
+DO $$
+BEGIN
+  IF to_regclass('copy_fills') IS NULL THEN
+    CREATE VIEW copy_fills AS
+      SELECT f.id AS fill_id, f.acct_id, f.market, f.side, f.sz, f.px, f.kind AS fill_kind, f.created_at,
+        r.id AS result_id, r.action_id, r.group_id, ca.leader_acct, ca.kind AS action_kind
+      FROM trade_fills f
+      LEFT JOIN trade_orders o ON o.id = f.order_id
+      JOIN copy_results r ON r.follower_acct = f.acct_id AND r.follower_cid = regexp_replace(COALESCE(o.cid, f.cid), '[~:-].*$', '')
+      JOIN copy_actions ca ON ca.id = r.action_id
+      WHERE COALESCE(o.cid, f.cid) LIKE 'cp\_%';
+  END IF;
 END $$;

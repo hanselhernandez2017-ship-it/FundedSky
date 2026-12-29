@@ -1,0 +1,425 @@
+#!/usr/bin/env node
+// Tests for the SkyX Copy Trading fan-out (server/trade/copyfan.js; capture in server/trade/api.js; the external engine's path through
+// server/pte/tradeapi.js). Pure sizing and wording first; then our engine on the lane's database with a fake price feed (the engine
+// tests' FakeFeed) and the real copygroups.js; then the external engine in-process (the fake engine, tools/dev/pte-fake, on a free
+// 127.0.0.1 port, as pte_tpsl.test.js does); last, the capture through the lane server's own routes (HTTP, when FS_PORT answers).
+//
+//   bash tools/dev/lane.sh down copy-fan    (parts 2 and 3 use the database only; a running lane server's own fan-out shares it)
+//   DATABASE_URL=postgres://postgres@localhost:5433/fs_copy_fan node --test --test-concurrency=1 tools/qa/trade_copy_fanout.test.js
+//   bash tools/dev/lane.sh up copy-fan && FS_PORT=8161 DATABASE_URL=... node --test --test-name-pattern=http tools/qa/trade_copy_fanout.test.js
+//
+// It makes its own users, sessions and accounts and removes them at the end. Nothing here reaches fundedsky.com or a real engine.
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('http');
+const crypto = require('crypto');
+const EventEmitter = require('events');
+
+const URL_OK = (() => { try { const u = new URL(process.env.DATABASE_URL || ''); return ['localhost', '127.0.0.1', '::1'].includes(u.hostname) && /^\/fs(_[a-z0-9_]+)?$/.test(u.pathname); } catch (e) { return false; } })();
+const DB_OK = URL_OK && process.env.NODE_ENV !== 'production' && !Object.keys(process.env).some((k) => /^RAILWAY_/.test(k));
+if (!DB_OK) process.env.DATABASE_URL = 'postgres://nobody@127.0.0.1:1/none';
+const FAN = require('../../server/trade/copyfan');
+const R = require('../../server/rules');
+const near = (a, b, eps = 1e-9) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const cid = () => 'qa' + crypto.randomBytes(8).toString('hex');
+
+// ---------- part 1: pure ----------
+test('copiedOf: only the copied part of the open position, capped, same direction', () => {
+  const c = (s) => ({ s, copied: true }); const m = (s) => ({ s, copied: false });
+  assert.equal(FAN.copiedOf(0, [c(1)]), 0, 'flat');
+  near(FAN.copiedOf(2, [c(2)]), 2);
+  near(FAN.copiedOf(3, [m(1), c(2)]), 2);
+  near(FAN.copiedOf(3, [c(2), m(1)]), 2);
+  near(FAN.copiedOf(1, [m(-2), c(2), m(1)]), 1);
+  near(FAN.copiedOf(1.5, [c(-0.5), c(2)]), 1.5);
+  near(FAN.copiedOf(-1, [c(-3), m(2)]), -1);
+  assert.equal(FAN.copiedOf(2, [m(2), c(-1), c(1)]), 0, 'copies before the position last opened do not count');
+  assert.equal(FAN.copiedOf(-1, [m(-1)]), 0);
+  near(FAN.copiedOf(2, [c(5)]), 2);
+});
+test('sizeFor: scale, rounding down to the step, closing part proportional to the copied position, flips', () => {
+  let s = FAN.sizeFor({ L0: 0, dirn: 1, qty: 1, cp: 0, scale: 2, step: 0.001 }); assert.deepEqual([s.fc, s.fo, s.size, s.ro], [0, 2, 2, false]);
+  s = FAN.sizeFor({ L0: 0, dirn: 1, qty: 0.003, cp: 0, scale: 0.2, step: 0.001 }); assert.equal(s.size, 0); assert.equal(s.small, true, '0.0006 is below one step');
+  s = FAN.sizeFor({ L0: 0, dirn: 1, qty: 0.0037, cp: 0, scale: 0.5, step: 0.001 }); assert.equal(s.fo, 0.001, '0.00185 rounds down');
+  s = FAN.sizeFor({ L0: 0, dirn: 1, qty: 1, cp: 0, scale: 0.5, step: 1, min: 1 }); assert.equal(s.size, 0); assert.equal(s.small, true, 'below the minimum size');
+  s = FAN.sizeFor({ L0: 2, dirn: -1, qty: 1, cp: 3, scale: 2, step: 0.001 }); assert.deepEqual([s.fc, s.fo, s.ro], [1.5, 0, true], 'half the leader closes half the copied position');
+  s = FAN.sizeFor({ L0: 2, dirn: -1, qty: 2, cp: 3.3, scale: 2, step: 0.001 }); assert.equal(s.fc, 3.3, 'a full close closes all of the copied position');
+  s = FAN.sizeFor({ L0: 2, dirn: -1, qty: 3, cp: 4, scale: 2, step: 0.001 }); assert.deepEqual([s.fc, s.fo, s.size, s.ro], [4, 2, 6, false], 'a flip: close the copied position, open the new side');
+  s = FAN.sizeFor({ L0: 2, dirn: -1, qty: 1, cp: 0, scale: 2, step: 0.001 }); assert.deepEqual([s.fc, s.fo, s.size], [0, 0, 0], 'nothing copied to close');
+  s = FAN.sizeFor({ L0: 0, dirn: 1, qty: 1, cp: 0, scale: 2, step: 0.001, reduceOnly: true }); assert.equal(s.size, 0, 'a reduce-only order never opens');
+  s = FAN.sizeFor({ L0: -1, dirn: -1, qty: 1, cp: -2, scale: 2, step: 0.01 }); assert.deepEqual([s.fc, s.fo], [0, 2], 'adding to the same side');
+  assert.equal(FAN.floorStep(0.2999, 0.01), 0.29); assert.equal(FAN.floorStep(0.29999999999, 0.01), 0.3, 'float noise is not a step'); assert.equal(FAN.floorStep(0.3, 0.1), 0.3); assert.equal(FAN.floorStep(5, 1), 5);
+});
+test('reasonOf: trader wording with a stable code, never the engine text; failures say they are not retried', () => {
+  const { HttpError } = require('../../server/util');
+  const e = (m, st) => new HttpError(st || 409, m); const ctx = { label: 'BTC-USD', sym: 'BTC', sz: 0.25, step: 0.001 };
+  const cases = [['Not enough margin: this order needs $2,500.00 and you have $10.00 available.', 'margin', /^Not enough margin for 0\.25 BTC\./],
+    ['The smallest order is $10 of value.', 'too_small', /below BTC-USD's minimum size/], ['A position in BTC-USD can be at most 5 (about $500), 1% of its open interest.', 'open_interest', /open interest limit for BTC-USD/],
+    ['A position can be at most $5,000,000 of value.', 'position_limit', /maximum position in BTC-USD/], ['New trades are locked by your Personal Daily Loss Limit until 00:00 UTC.', 'risk_settings', /daily loss limit reached/],
+    ['Trading is paused while your payout P-1 is reviewed.', 'payout', /payout request/], ['This market is no longer offered. You can still close your position.', 'market_not_offered', /isn't offered/],
+    ['This market is in close-only mode. You can close or reduce positions and cancel orders, but not add to them.', 'close_only', /close-only/], ['This market is halted. You can cancel orders, but no orders can be placed or filled until it reopens.', 'market_paused', /isn't trading right now/],
+    ['This account is paused. You can close positions and cancel orders, but not open new ones.', 'inactive', /\(paused\)/], ['This account broke a rule: Max loss. It can no longer trade.', 'inactive', /\(breached\)/],
+    ['Leverage for BTC-USD can be 1× to 5× on this account.', 'rule', /leverage/], ['You can have at most 50 open orders.', 'rule', /too many open orders/],
+    ['Some brand-new sentence from the engine.', 'skipped', /couldn't take this order/]];
+  for (const [m, code, re] of cases) { const r = FAN.reasonOf(e(m), ctx); assert.equal(r.code, code, m); assert.match(r.reason, re, m); assert.ok(!r.reason.includes(m), 'not the engine text: ' + m); assert.match(r.reason, /It won't be placed later\.$/); assert.equal(r.status, 'skipped'); }
+  const f = FAN.reasonOf(new Error('ECONNRESET')); assert.equal(f.status, 'failed'); assert.equal(f.code, 'failed'); assert.match(f.reason, /It won't be retried/);
+  assert.equal(FAN.reasonOf(e('Trading on this account is not available right now. Try again in a moment.', 503)).status, 'failed');
+  assert.equal(FAN.reasonOf(e('That order is already cancelled.')).status, 'noop');
+  const a = FAN.cidFor(1, 2, 3, 1); assert.match(a, /^cp_[0-9a-f]{30}$/); assert.equal(a, FAN.cidFor(1, 2, 3, 1), 'fixed: a retry is the same order'); assert.notEqual(a, FAN.cidFor(1, 2, 3, 2), 'a new Practice epoch is a new id');
+  assert.equal(FAN.symOf('XYZ-AAPL-PERP'), 'AAPL'); assert.equal(FAN.symOf('BTC-PERP'), 'BTC');
+});
+
+// ---------- part 2: our engine on the database ----------
+class FakeFeed extends EventEmitter {
+  constructor() { super(); this.I = new Map(); this.Q = new Map(); this.B = new Map(); }
+  add(id, o) { this.I.set(id, Object.assign({ id, coin: id, label: id.replace('-PERP', '-USD'), sym: id.split('-')[0], cat: 'crypto', szDec: 3, hlMaxLev: 20, maxLev: 20 }, o)); }
+  set(id, q) { this.Q.set(id, Object.assign({ id, funding: 0, halted: false, haltWhy: '' }, this.Q.get(id) || {}, q)); }
+  setBook(id, bids, asks) { this.B.set(id, { bids, asks, t: Date.now() }); const q = this.Q.get(id) || {}; this.set(id, { bid: bids[0][0], ask: asks[0][0], mid: q.mid || (bids[0][0] + asks[0][0]) / 2 }); }
+  instrument(id) { return this.I.get(id) || null; } list() { return [...this.I.values()]; }
+  quote(id) { const q = this.Q.get(id); return q ? Object.assign({ mark: q.mid, oracle: q.mid }, q) : null; }
+  async bookFor(id) { const b = this.B.get(id); return b ? Object.assign({}, b, { t: Date.now() }) : null; }
+  book(id) { return this.B.get(id) || null; } watch() { return true; } unwatch() {}
+}
+const ladder = (px, step, sz, n, dir) => Array.from({ length: n }, (_, i) => [+(px + dir * i * step).toFixed(6), sz]);
+const CFG = { startBalance: 10000, takerBps: 5, makerBps: 2, maxSlipPct: 0.05, minNotional: 10, maxOpenOrders: 50, defaultLev: 10, maxPositionNotional: 5e6, bookMaxAge: 3000, execDelayMs: 0 };
+const RULES = (start) => ({ v: 1, mode: 'perps', kind: 'eval', start, target: start * 0.08, dll: start * 0.05, maxLoss: start * 0.1, ddType: 'static', dllMode: 'breach', lev: Object.assign({}, R.PERPS_LEV), top10: R.PERPS_TOP10.slice(), oiPct: 1, lines: { max: start * 0.9, target: start * 1.08 } });
+let db, CG, E, F, fan; const USERS = []; const NOTES = []; const AUD = []; const TOASTS = []; const LOGS = [];
+const MINE = async () => (await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1::bigint[])', [USERS])).map((r) => r.id);
+function prices() {
+  F.set('BTC-PERP', { mid: 100, mark: 100, oracle: 100, oi: 1e6, halted: false, haltWhy: '' }); F.setBook('BTC-PERP', ladder(99.9, 0.1, 50, 30, -1), ladder(100.1, 0.1, 50, 30, 1));
+  F.set('ETH-PERP', { mid: 50, mark: 50, oracle: 50, oi: 1e6, halted: false, haltWhy: '' }); F.setBook('ETH-PERP', ladder(49.95, 0.05, 100, 20, -1), ladder(50.05, 0.05, 100, 20, 1));
+}
+async function user() {
+  const tag = crypto.randomBytes(5).toString('hex');
+  const u = await db.one("INSERT INTO users(tid,email,pass_hash,first,role) VALUES($1,$2,'x','QA','trader') RETURNING id", ['QA-CF-' + tag, `qa-cf-${tag}@example.test`]); USERS.push(u.id); return u.id;
+}
+// a prop account of this user (eval / funded), start balance, engine
+async function acct(uid, start, o) {
+  const x = Object.assign({ kind: 'eval', engine: 'fs', ext: null }, o || {});
+  const fs = `FS-${Math.round(start / 1000)}K-Q${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  await db.q("INSERT INTO accounts(id,user_id,plan,size,kind,phase,start_bal,balance,peak_eod,floor,sim,engine) VALUES($1,$2,'classic',$3::numeric,$4,'active',$3::numeric,$3::numeric,$3::numeric,$3::numeric*0.9,'{}',$5)",
+    [fs, uid, start, x.kind === 'funded' ? 'funded' : 'evaluation', x.engine]);
+  return db.one('INSERT INTO trade_accounts(user_id,kind,fs_account,status,start_balance,balance,rules,engine,ext_id) VALUES($1,$2,$3,$4,$5,$5,$6,$7,$8) RETURNING *', [uid, x.kind, fs, 'active', start, RULES(start), x.engine, x.ext]);
+}
+const rowOf = (id) => db.one('SELECT * FROM trade_accounts WHERE id=$1', [id]);
+// a group: leader + followers by start balance -> { uid, L, F: [rows], g }
+async function setup(leaderStart, followerStarts, o) {
+  const uid = await user(); const L = await acct(uid, leaderStart, o); const Fs = []; for (const s of followerStarts) Fs.push(await acct(uid, s, o));
+  const g = await CG.create(uid, { leader: L.id, followers: Fs.map((f) => f.id), consent: true });
+  await fan.loadLeaders(); return { uid, L, F: Fs, g };
+}
+const pos = async (id, m) => { const p = await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1 AND market=$2', [id, m || 'BTC-PERP']); return p ? +p.sz : 0; };
+const results = (actionId) => db.all('SELECT * FROM copy_results WHERE action_id=$1 ORDER BY follower_acct', [actionId]);
+const lastAction = async (leader, kind) => db.one('SELECT * FROM copy_actions WHERE leader_acct=$1 AND ($2::text IS NULL OR kind=$2) ORDER BY id DESC LIMIT 1', [leader, kind || null]);
+// the leader's own call through the capture, as api.js does it, then wait for the fan-out
+async function lead(kind, L, body, call) { const r = await fan.wrap(kind, await rowOf(L.id), body, call); await sleep(5); await fan.drain(); return r; }
+const order = (L, b) => { const body = Object.assign({ cid: cid(), market: 'BTC-PERP', type: 'market' }, b); return lead('order', L, body, () => E.placeOrder(L.id, body)); };
+const T2 = DB_OK ? test : test.skip;
+
+test.before(async () => {
+  if (!DB_OK) return;
+  db = require('../../server/db');
+  await require('../../server/migrate').copySchema();
+  CG = require('../../server/trade/copygroups');
+  const ENG = require('../../server/trade/engine');
+  F = new FakeFeed(); F.add('BTC-PERP', { szDec: 3 }); F.add('ETH-PERP', { szDec: 2, hlMaxLev: 10, maxLev: 10 }); prices();
+  E = ENG.create({ db, feed: F, cfg: CFG, scope: MINE, audit: async () => {} });
+  fan = FAN.create({ db: () => db, eng: () => E, feed: () => F, groups: () => CG, pte: () => PTE.api, pteMarket: () => PTE.market,
+    notify: async (uid, title, body) => { NOTES.push({ uid, title, body }); }, audit: async (actor, action, target, meta) => { AUD.push({ action, target, meta }); },
+    staleMs: 60000, intentMs: 3000, bellMs: 400, log: (m) => LOGS.push(m) });
+  fan.bus.on('copy', (ev) => TOASTS.push(ev));
+  // the stop hook, as start() registers it (start() itself is not used: its sweeper would pick up other groups on this database)
+  CG.onStop((ev) => fan.stopQueue(ev));
+});
+test.after(async () => {
+  if (DB_OK) {
+    const G = await db.all('SELECT id FROM copy_groups WHERE user_id = ANY($1)', [USERS]);
+    const A = await db.all('SELECT id FROM trade_accounts WHERE user_id = ANY($1)', [USERS]);
+    await db.q('DELETE FROM audit WHERE target = ANY($1::text[])', [G.map((g) => 'CG' + g.id).concat(A.map((a) => 'T' + a.id))]).catch(() => {});
+    await db.q('DELETE FROM accounts WHERE user_id = ANY($1)', [USERS]); await db.q('DELETE FROM users WHERE id = ANY($1)', [USERS]);
+    await db.end().catch(() => {});
+  }
+  if (PTE.fake) PTE.fake.stop();
+});
+
+T2('market order: followers copy what filled x scale, rounded down; results, latency, copy ids, copy_fills and one toast', async () => {
+  prices(); const S = await setup(50000, [100000, 25000, 10000]); TOASTS.length = 0;
+  await order(S.L, { side: 'buy', sz: 1 });
+  const act = await lastAction(S.L.id, 'order'); assert.equal(act.state, 'done'); assert.equal(+act.payload.res.filled, 1); assert.equal(+act.payload.res.psz, 0);
+  const rs = await results(act.id); assert.equal(rs.length, 3);
+  for (const [f, want] of [[S.F[0], 2], [S.F[1], 0.5], [S.F[2], 0.2]]) {
+    const r = rs.find((x) => +x.follower_acct === f.id); assert.equal(r.status, 'done'); assert.equal(r.code, 'filled'); near(+r.size, want); near(+r.filled, want); assert.ok(r.avg_px > 0);
+    assert.match(r.reason, /^Filled /); assert.ok(r.latency_ms >= 0); assert.match(r.follower_cid, /^cp_[0-9a-f]{30}$/); near(await pos(f.id), want);
+    const o = await db.one('SELECT cid FROM trade_orders WHERE id=$1', [r.follower_order_id]); assert.equal(o.cid, r.follower_cid);
+    const cf = await db.all('SELECT * FROM copy_fills WHERE acct_id=$1', [f.id]); assert.equal(cf.length >= 1, true); assert.equal(+cf[0].action_id, +act.id); assert.equal(+cf[0].leader_acct, S.L.id);
+  }
+  assert.equal(TOASTS.length, 1); assert.equal(TOASTS[0].text, 'Copied 3'); assert.equal(TOASTS[0].acct, S.L.id);
+  // 0.2033 BTC: the 25K copies 0.10165 rounded down to 0.101 ($10.10); the 10K's 0.04066 -> 0.040 is under the $10 minimum (Too Small)
+  TOASTS.length = 0; NOTES.length = 0;
+  await order(S.L, { side: 'buy', sz: 0.2033 });
+  const a2 = await lastAction(S.L.id, 'order'); const r2 = await results(a2.id);
+  const small = r2.find((x) => +x.follower_acct === S.F[2].id); assert.equal(small.status, 'skipped'); assert.equal(small.code, 'too_small'); assert.match(small.reason, /below BTC-USD's minimum size/);
+  near(+r2.find((x) => +x.follower_acct === S.F[1].id).filled, 0.101); near(+r2.find((x) => +x.follower_acct === S.F[0].id).filled, 0.406);
+  // under one size step on the 10K: no order at all
+  await order(S.L, { side: 'buy', sz: 0.104 }); const a3 = await lastAction(S.L.id, 'order');
+  assert.equal((await results(a3.id)).find((x) => +x.follower_acct === S.F[2].id).code, 'too_small');
+  assert.equal(TOASTS[0].text, 'Copied 2 · Skipped 1'); assert.equal(NOTES.length, 1, 'skip + notify: one bell'); assert.match(NOTES[0].title, /Copy Trading: Copy Skipped/); assert.match(NOTES[0].body, /Copied to 2 of 3 accounts/);
+  assert.ok(AUD.some((x) => x.action === 'trade.copy.skipped' && x.target === 'T' + S.F[2].id && x.meta.code === 'too_small'));
+  // a browser can never send a 'cp_' id (api.js); the leader is answered with its own result, unchanged
+});
+
+T2('closes: proportional to the copied position only; a manual position on the follower is never touched; full close', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 2 }); near(await pos(f.id), 4);
+  // a manual trade on the follower (never copied back)
+  const before = await db.one('SELECT count(*)::int n FROM copy_actions WHERE group_id=$1', [S.g.id]);
+  await fan.wrap('order', await rowOf(f.id), { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 }, () => E.placeOrder(f.id, { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 }));
+  await fan.drain(); near(await pos(f.id), 5); assert.equal((await db.one('SELECT count(*)::int n FROM copy_actions WHERE group_id=$1', [S.g.id])).n, before.n, 'a follower is never copied back');
+  // the leader closes half (a reduce-only order): half of the copied 4 closes, the manual 1 stays
+  await order(S.L, { side: 'sell', sz: 1, reduceOnly: true }); near(await pos(S.L.id), 1); near(await pos(f.id), 3);
+  // the leader closes the rest (Close): the copied 2 close, the manual 1 stays
+  const c = cid(); await lead('close', S.L, { market: 'BTC-PERP', cid: c }, () => E.closePosition(S.L.id, 'BTC-PERP', c));
+  near(await pos(S.L.id), 0); near(await pos(f.id), 1);
+  const act = await lastAction(S.L.id, 'close'); const r = (await results(act.id))[0]; assert.equal(r.status, 'done'); near(+r.filled, 2);
+  // a close with nothing copied left: no order, Nothing To Copy, no toast and no bell
+  TOASTS.length = 0; NOTES.length = 0; await order(S.L, { side: 'buy', sz: 1 }); await order(S.L, { side: 'sell', sz: 1, reduceOnly: true });
+  near(await pos(f.id), 1, 1e-9);
+});
+
+T2('flip: the follower closes its copied position and opens the new side; a refused new side still closes (Close Only Copied)', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+  await order(S.L, { side: 'sell', sz: 3 }); near(await pos(S.L.id), -2); near(await pos(f.id), -4);
+  await order(S.L, { side: 'buy', sz: 2, reduceOnly: true }); near(await pos(f.id), 0);
+  // the new side cannot open on a follower without the margin (Practice, 10K start: scale 0.2, almost no money left):
+  // only the closing part goes, never the opposite of the leader
+  const p = await E.ensurePractice(S.uid); await CG.addMember(S.uid, S.g.id, p.id, { consent: true });
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(p.id), 0.2);
+  await db.q('UPDATE trade_accounts SET balance=1 WHERE id=$1', [p.id]); await E.refresh(p.id);
+  await order(S.L, { side: 'sell', sz: 3 }); near(await pos(f.id), -4);
+  const act = await lastAction(S.L.id, 'order'); const r = (await results(act.id)).find((x) => +x.follower_acct === p.id);
+  assert.equal(r.status, 'partial'); assert.equal(r.code, 'close_part'); assert.match(r.reason, /Only the closing part was copied/); assert.match(r.reason, /Not enough margin/); near(await pos(p.id), 0);
+  assert.match(r.follower_cid, /^cp_[0-9a-f]{30}$/); assert.ok((await db.one("SELECT 1 FROM trade_orders WHERE acct_id=$1 AND cid=$2", [p.id, r.follower_cid + '-c'])), 'the retry is <cid>-c');
+  assert.ok(!/margin:|\$\d/.test(r.reason.split('.')[0]), 'trader words only');
+});
+
+T2('limit orders copy the price; modify and cancel follow; Cancel All cancels copied orders only; ordering is kept', async () => {
+  prices(); const S = await setup(50000, [100000, 25000]); const [f1, f2] = S.F;
+  const body = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 95, tp: 110, sl: 90 };
+  const r = await lead('order', S.L, body, () => E.placeOrder(S.L.id, body));
+  const act = await lastAction(S.L.id, 'order'); const rs = await results(act.id);
+  for (const [f, sz] of [[f1, 2], [f2, 0.5]]) {
+    const x = rs.find((y) => +y.follower_acct === f.id); assert.equal(x.status, 'resting'); assert.equal(x.code, 'resting'); assert.match(x.reason, /waiting to fill/);
+    const o = await db.one('SELECT * FROM trade_orders WHERE id=$1', [x.follower_order_id]); near(+o.px, 95); near(+o.sz, sz); assert.equal(o.status, 'open');
+    const legs = await db.all('SELECT type, trigger_px, cid FROM trade_orders WHERE parent_id=$1 ORDER BY type', [o.id]); assert.deepEqual(legs.map((l) => [l.type, +l.trigger_px]), [['sl', 90], ['tp', 110]]);
+    assert.ok(legs.every((l) => l.cid.startsWith(x.follower_cid + '~')), 'legs carry the copy id');
+  }
+  // a manual resting order on a follower (never touched)
+  const man = await E.placeOrder(f1.id, { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 80 });
+  // three leader changes in a row without waiting: move, resize, cancel -> applied in that order on every follower
+  const id = String(r.order.id);
+  await fan.wrap('modify', await rowOf(S.L.id), { orderId: id, price: 96 }, () => E.modifyOrder(S.L.id, id, { px: 96 }));
+  await fan.wrap('modify', await rowOf(S.L.id), { orderId: id, size: 2 }, () => E.modifyOrder(S.L.id, id, { sz: 2 }));
+  let o1 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [rs.find((y) => +y.follower_acct === f1.id).follower_order_id]);
+  await sleep(5); await fan.drain();
+  o1 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [o1.id]); near(+o1.px, 96); near(+o1.sz, 4, 1e-9);
+  const o2 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [rs.find((y) => +y.follower_acct === f2.id).follower_order_id]); near(+o2.px, 96); near(+o2.sz, 1);
+  const mods = await db.all("SELECT id FROM copy_actions WHERE leader_acct=$1 AND kind='modify' ORDER BY id", [S.L.id]); assert.equal(mods.length, 2);
+  for (const m of mods) assert.ok((await results(m.id)).every((x) => x.status === 'done'));
+  await lead('cancel', S.L, { id }, () => E.cancel(S.L.id, id));
+  assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [o1.id])).status, 'cancelled');
+  // Cancel All: copied orders go, the manual one stays
+  const b2 = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 94 }; await lead('order', S.L, b2, () => E.placeOrder(S.L.id, b2));
+  await lead('cancel_all', S.L, { market: null }, () => E.cancelAll(S.L.id, null));
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status IN ('open','waiting') AND cid LIKE 'cp\\_%'", [f1.id])).n, 0);
+  assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [man.order.id])).status, 'open', 'the manual order stays');
+});
+
+T2('TP/SL on the position and leverage are copied; a follower with nothing copied is left alone', async () => {
+  prices(); const S = await setup(50000, [100000, 25000]); const [f1, f2] = S.F;
+  await order(S.L, { side: 'buy', sz: 1 });
+  // f2 closes its copy by hand: nothing copied left there
+  await E.closePosition(f2.id, 'BTC-PERP', cid());
+  await lead('tpsl', S.L, { market: 'BTC-PERP', tp: 120, sl: 85 }, () => E.setPositionTpSl(S.L.id, 'BTC-PERP', { tp: 120, sl: 85 }));
+  const legs = await db.all("SELECT type, trigger_px FROM trade_orders WHERE acct_id=$1 AND type IN ('tp','sl') AND status='open' ORDER BY type", [f1.id]);
+  assert.deepEqual(legs.map((l) => [l.type, +l.trigger_px]), [['sl', 85], ['tp', 120]]);
+  const act = await lastAction(S.L.id, 'tpsl'); const rs = await results(act.id);
+  assert.equal(rs.find((x) => +x.follower_acct === f1.id).status, 'done'); assert.equal(rs.find((x) => +x.follower_acct === f2.id).status, 'noop');
+  await lead('leverage', S.L, { market: 'ETH-PERP', lev: 3 }, () => E.setLeverage(S.L.id, 'ETH-PERP', 3));
+  assert.equal(((await rowOf(f1.id)).lev || {})['ETH-PERP'], 3);
+});
+
+T2('skip reasons: margin, paused, payout and breached followers; closes still go through; merged bells', async () => {
+  prices(); const S = await setup(50000, [50000, 50000, 50000]); const [fb, fc, fd] = S.F; NOTES.length = 0;
+  const fa = await E.ensurePractice(S.uid); await CG.addMember(S.uid, S.g.id, fa.id, { consent: true });
+  await order(S.L, { side: 'buy', sz: 1 });
+  await db.q('UPDATE trade_accounts SET balance=1 WHERE id=$1', [fa.id]); await E.refresh(fa.id);
+  await db.q("UPDATE trade_accounts SET status='paused', closed_reason='Paused by FundedSky' WHERE id=$1", [fb.id]);
+  await db.q("UPDATE trade_accounts SET pay_lock='P-QA1' WHERE id=$1", [fc.id]);
+  await db.q("UPDATE trade_accounts SET status='breached', closed_reason='Max loss' WHERE id=$1", [fd.id]);
+  await order(S.L, { side: 'buy', sz: 1 });
+  let act = await lastAction(S.L.id, 'order'); let rs = await results(act.id); const by = (f) => rs.find((x) => +x.follower_acct === f.id);
+  assert.deepEqual([by(fa).code, by(fb).code, by(fc).code, by(fd).code], ['margin', 'inactive', 'payout', 'inactive']);
+  assert.match(by(fb).reason, /can't trade \(paused\)/); assert.match(by(fd).reason, /can't trade \(breached\)/);
+  const m = await CG.roleOf(fd.id); assert.equal(m.on, false); assert.match(m.offReason, /breached a rule/);
+  assert.ok(NOTES.some((n) => n.title === 'Copy Trading: Copies Skipped'), 'one bell for the action'); assert.ok(NOTES.some((n) => n.title === 'Account Stopped Copying'));
+  // a reduce on the leader: the paused and payout-locked followers still close their copied part
+  await order(S.L, { side: 'sell', sz: 1, reduceOnly: true });
+  act = await lastAction(S.L.id, 'order'); rs = await results(act.id);
+  assert.equal(by(fb).status, 'done'); assert.equal(by(fc).status, 'done'); near(await pos(fb.id), 0.5); near(await pos(fc.id), 0.5);
+  // more skips within the bell window are merged into one later bell
+  const n0 = NOTES.length; await order(S.L, { side: 'buy', sz: 1 }); await order(S.L, { side: 'buy', sz: 1 });
+  assert.equal(NOTES.length, n0, 'no new bell inside the window'); await sleep(600);
+  assert.equal(NOTES.length, n0 + 1); assert.match(NOTES[NOTES.length - 1].body, /more copies were skipped/);
+});
+
+T2('group-wide open interest: the combined position of the group stays within each follower\'s cap', async () => {
+  prices(); F.set('ETH-PERP', { oi: 500 }); const S = await setup(50000, [100000, 25000]);
+  // cap per account: 1% of 500 = 5 ETH. Leader 2 + 100K copy 4 = 6 > 5 -> skipped; 25K copy 1 -> 3 total
+  const body = { cid: cid(), market: 'ETH-PERP', side: 'buy', type: 'market', sz: 2 }; await lead('order', S.L, body, () => E.placeOrder(S.L.id, body));
+  const act = await lastAction(S.L.id, 'order'); const rs = await results(act.id);
+  const big = rs.find((x) => +x.follower_acct === S.F[0].id); assert.equal(big.status, 'skipped'); assert.equal(big.code, 'open_interest'); assert.match(big.reason, /across this Copy Trading group/);
+  assert.equal(rs.find((x) => +x.follower_acct === S.F[1].id).status, 'done'); near(await pos(S.F[1].id, 'ETH-PERP'), 1); near(await pos(S.F[0].id, 'ETH-PERP'), 0);
+  prices();
+});
+
+T2('idempotent: a retried leader request is one action; a lost result is never placed twice', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  const body = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 };
+  await lead('order', S.L, body, () => E.placeOrder(S.L.id, body)); const again = await lead('order', S.L, body, () => E.placeOrder(S.L.id, body));
+  assert.equal(again.dup, true); assert.equal((await db.one("SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1 AND leader_cid=$2", [S.L.id, body.cid])).n, 1); near(await pos(f.id), 2);
+  // a crash after the follower's order, before its result was saved: the same cid answers with the first order
+  const act = await lastAction(S.L.id, 'order'); await db.q('DELETE FROM copy_results WHERE action_id=$1', [act.id]); await db.q("UPDATE copy_actions SET state='ready' WHERE id=$1", [act.id]);
+  await fan.kick(act.group_id); await fan.drain();
+  near(await pos(f.id), 2, 1e-9); assert.equal((await results(act.id)).length, 1); assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND cid LIKE 'cp\\_%'", [f.id])).n, 1);
+  // a refused leader order leaves nothing to copy
+  const n = (await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [S.L.id])).n;
+  await assert.rejects(fan.wrap('order', await rowOf(S.L.id), { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1e6 }, () => E.placeOrder(S.L.id, { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1e6 })));
+  await sleep(30); assert.equal((await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [S.L.id])).n, n);
+  // an intent whose answer was never saved (a restart): recovered by the leader's cid, and too old to open now -> skipped Late
+  const b3 = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 }; await E.placeOrder(S.L.id, b3);
+  await db.q("UPDATE copy_members SET joined_at = now() - interval '1 hour' WHERE group_id=$1", [S.g.id]);
+  const i = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,leader_cid,payload,state,created_at) VALUES($1,$2,'order','BTC-PERP',$3,$4,'intent',now() - interval '5 minutes') RETURNING id", [S.g.id, S.L.id, b3.cid, JSON.stringify(b3)]);
+  await fan.kick(S.g.id); await fan.drain(); const ri = await results(i.id); assert.equal(ri.length, 1); assert.equal(ri[0].code, 'late');
+});
+
+T2('leader down pauses the group (followers keep positions); stop with keep or close; copied resting orders cancelled', async () => {
+  prices(); const S = await setup(50000, [100000, 50000]); const [f1, f2] = S.F; NOTES.length = 0;
+  await order(S.L, { side: 'buy', sz: 1 });
+  const pend = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 91 }; await lead('order', S.L, pend, () => E.placeOrder(S.L.id, pend));
+  await E.setPositionTpSl(f1.id, 'BTC-PERP', { sl: 80 });
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f1.id])).n, 1);
+  await fan.accountDown(S.L.id, 'breached'); await sleep(10); await fan.drain();
+  // the leader's breach cancels the followers' copied pending orders; positions and their stop stay
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f1.id])).n, 0);
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND type='sl'", [f1.id])).n, 1);
+  let g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.match(g.pausedReason, /breached/); near(await pos(f1.id), 2);
+  assert.ok(NOTES.some((n) => n.title === 'Copy Trading Paused'));
+  await fan.accountDown(S.L.id, 'breached'); assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1, 'once');
+  // paused: nothing is captured
+  const n = (await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [S.L.id])).n;
+  const b = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 1 }; await lead('order', S.L, b, () => E.placeOrder(S.L.id, b));
+  assert.equal((await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [S.L.id])).n, n);
+  await CG.resume(S.uid, S.g.id);
+  // copied resting entries and manual positions on the followers, then stop: f2 removed with keep, then the group ends with close
+  const lim = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 90 }; await lead('order', S.L, lim, () => E.placeOrder(S.L.id, lim));
+  await E.placeOrder(f1.id, { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.5 });
+  near(await pos(f1.id), 2.5); near(await pos(f2.id), 1);
+  await CG.removeMember(S.uid, S.g.id, f2.id); await sleep(30); await fan.drain();
+  near(await pos(f2.id), 1, 1e-9); assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f2.id])).n, 0, 'keep: the resting copy is cancelled');
+  await CG.end(S.uid, S.g.id, { positions: 'close' }); await sleep(30); await fan.drain();
+  near(await pos(f1.id), 0.5, 1e-9); assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f1.id])).n, 0);
+  assert.equal((await CG.pendingCloses()).filter((x) => x.group === S.g.id).length, 0, 'close done');
+  const st = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.leader_cid LIKE 'stop-%' AND r.follower_acct=$1", [f1.id]); assert.equal(st.status, 'done'); assert.match(st.reason, /Closed 1 copied position at market/);
+  const cf = await db.all("SELECT * FROM copy_fills WHERE acct_id=$1 AND action_kind='close'", [f1.id]); assert.ok(cf.length >= 1, 'the stop close is tagged too');
+  assert.ok(AUD.some((x) => x.action === 'trade.copy.stop' && x.target === 'T' + f1.id && x.meta.positions === 'close'));
+});
+
+T2('consent and staff lock (copygroups.js): consent recorded with the Terms version; staff switch-off and pause hold', async () => {
+  const uid = await user(); const L = await acct(uid, 50000); const f = await acct(uid, 50000); const f2 = await acct(uid, 50000);
+  await assert.rejects(CG.create(uid, { leader: L.id, followers: [f.id] }), /Tick the box/);
+  const g = await CG.create(uid, { leader: L.id, followers: [f.id], consent: true });
+  const a = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='trade.copy.create'", ['CG' + g.id]); assert.equal(a.meta.consent.terms, require('../../server/legaldocs').VERSION); assert.ok(a.meta.consent.at); assert.deepEqual(a.meta.consent.accts.sort(), [L.id, f.id].sort());
+  await assert.rejects(CG.addMember(uid, g.id, f2.id), /Tick the box/); await CG.addMember(uid, g.id, f2.id, { consent: true });
+  await CG.setOn(null, g.id, f.id, false, { by: 'staff', actor: null, reason: 'Switched off by FundedSky Support.' });
+  await assert.rejects(CG.setOn(uid, g.id, f.id, true), /FundedSky Support switched this account off/);
+  await CG.setOn(null, g.id, f.id, true, { by: 'staff' }); await CG.setOn(uid, g.id, f.id, false); await CG.setOn(uid, g.id, f.id, true);
+  await CG.pause(null, g.id, { by: 'staff', reason: 'Paused by FundedSky Support.' }); await assert.rejects(CG.resume(uid, g.id), /FundedSky Support paused/);
+  await CG.resume(null, g.id, { by: 'staff' });
+  await db.q("UPDATE trade_accounts SET pay_lock='P-QA2' WHERE id=$1", [f2.id]); await CG.setOn(uid, g.id, f2.id, false);
+  await assert.rejects(CG.setOn(uid, g.id, f2.id, true), /payout request/);
+});
+
+// ---------- part 3: the external engine (in-process fake) ----------
+const PTE = { fake: null, api: null, market: null, client: null, prio: [] };
+const PINS = { 'BTC-PERP': { id: 'BTC-PERP', pteId: 'BTCUSDT-PERP', label: 'BTC-USD', step: '0.001', tick: '0.1', minQty: 0.001, maxLev: 100, mmr: 0.005 } };
+T2('external engine: followers copy through tradeapi at trade priority; closes proportional; manual size stays', async () => {
+  PTE.fake = await require('../dev/pte-fake/server').start({ port: 0, delayMs: 0 }); process.env.PTE_BASE = PTE.fake.url;
+  const client = require('../../server/pte/client'); client.configure({ log: () => {} }); client.setCredentials(async () => ({ gatewayUrl: '', apiKey: 'pte_test_key', apiSecret: 'pte_test_secret' }));
+  const spy = Object.assign(Object.create(client), { call: (m, p, o) => { if (String(p).includes('/accounts/fs-QA-CF')) PTE.prio.push((o && o.prio) || null); return client.call(m, p, o); } });
+  const mark = () => PTE.fake.state.mark('BTCUSDT-PERP');
+  await fetch(PTE.fake.url + '/_fake/mark', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ instrumentId: 'BTCUSDT-PERP', price: 65000 }) });
+  PTE.market = { ready: async () => {}, has: (id) => !!PINS[id], instrument: (id) => PINS[id] || null, quote: () => ({ mark: mark(), mid: mark(), midAt: Date.now() }), ticker: async () => null, watch: () => () => {}, mids: () => ({}), check: () => {}, ourId: (x) => (x === 'BTCUSDT-PERP' ? 'BTC-PERP' : null) };
+  PTE.api = require('../../server/pte/tradeapi').create({ client: () => spy, market: () => PTE.market,
+    feed: () => ({ instrument: (id) => (id === 'BTC-PERP' ? { id, sym: 'BTC', cat: 'crypto', maxLev: 50 } : null), quote: () => ({ oi: 1e6, mark: mark() }) }),
+    eng: () => ({ controls: async () => ({ markets: {} }), config: async () => ({ maxOpenOrders: 50, minNotional: 10, takerBps: 4.5, makerBps: 1.5, thinOiPct: 0 }), statusNow: () => 'open', marketMaxLev: () => 20, thinOf: () => null, marketStatus: () => ({}) }),
+    db: () => db, api: () => ({ gate: () => {}, reasonOf: () => null }), audit: async () => {}, notify: async () => {}, settleMs: 400, pollMs: 10, syncWaitMs: 200, warnEveryMs: 0, cancelTtlMs: 1500 });
+  const uid = await user(); const mk = async (start) => {
+    const ext = 'fs-QA-CF-' + crypto.randomBytes(3).toString('hex').toUpperCase();
+    await client.call('POST', '/v1/accounts', { as: { role: 'platform', subject: 'fs-backend' }, read: false, body: { accountId: ext, traderId: 'u' + uid, initialBalance: String(start), config: { maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', phase: 'challenge-1', dailyLossRate: '0.05', maxDrawdownRate: '0.1', profitTargetRate: '0.08' } } });
+    return acct(uid, start, { engine: 'pte', ext });
+  };
+  const L = await mk(50000); const f = await mk(100000);
+  const g = await CG.create(uid, { leader: L.id, followers: [f.id], consent: true }); assert.equal(g.engine, 'pte'); await fan.loadLeaders();
+  const place = async (row, b) => { const body = Object.assign({ cid: cid(), market: 'BTC-PERP', type: 'market' }, b); return lead('order', row, body, (info) => PTE.api.placeOrder(row, body, info)); };
+  const qty = async (row) => { const b = await PTE.api.copyBook(row, 'BTC-PERP'); return b.pos; };
+  PTE.prio.length = 0;
+  await place(L, { side: 'buy', sz: 0.1 });
+  let act = await lastAction(L.id, 'order'); assert.equal(+act.payload.res.psz, 0, 'the position before comes back from tradeapi (info.psz)');
+  let r = (await results(act.id))[0]; assert.equal(r.status, 'done', JSON.stringify(r)); near(+r.filled, 0.2); assert.match(r.follower_order_id, /^cp_/); near(await qty(f), 0.2);
+  const fol = PTE.prio.slice(); assert.ok(fol.length > 0 && fol.filter((p) => p === 'trade').length >= 3, 'follower calls at trade priority: ' + fol.join(','));
+  // manual on the follower, then the leader closes half and then all
+  await PTE.api.placeOrder(await rowOf(f.id), { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'market', sz: 0.05 }); near(await qty(f), 0.25);
+  await place(L, { side: 'sell', sz: 0.05, reduceOnly: true }); near(await qty(f), 0.15);
+  const c = cid(); await lead('close', L, { market: 'BTC-PERP', cid: c }, (info) => PTE.api.closePosition(L, { market: 'BTC-PERP', cid: c }, info));
+  near(await qty(L), 0); near(await qty(f), 0.05, 1e-9);
+  act = await lastAction(L.id, 'close'); r = (await results(act.id))[0]; assert.equal(r.status, 'done'); near(+r.filled, 0.1);
+  // leverage is fixed on this engine: never captured
+  const n = (await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [L.id])).n;
+  await fan.wrap('leverage', L, { market: 'BTC-PERP', lev: 3 }, () => PTE.api.setLeverage(L, { market: 'BTC-PERP', lev: 3 }));
+  assert.equal((await db.one('SELECT count(*)::int n FROM copy_actions WHERE leader_acct=$1', [L.id])).n, n);
+});
+
+// ---------- part 4: capture through the lane server's routes ----------
+const PORT = parseInt(process.env.FS_PORT || '0', 10); const HOST = `trade.fundedsky.localhost:${PORT}`;
+function req(method, path, tok, body) {
+  return new Promise((resolve, reject) => {
+    const data = body === undefined ? null : JSON.stringify(body); const headers = { Host: HOST, Accept: 'application/json', Cookie: 'fs_sess=' + tok };
+    if (method !== 'GET') { headers.Origin = 'http://' + HOST; headers['Content-Type'] = 'application/json'; headers['Content-Length'] = Buffer.byteLength(data || ''); }
+    const r = http.request({ host: '127.0.0.1', port: PORT, method, path, headers }, (res) => { let s = ''; res.setEncoding('utf8'); res.on('data', (c) => { s += c; }); res.on('end', () => { let json = null; try { json = JSON.parse(s); } catch (e) { /* not json */ } resolve({ status: res.statusCode, json }); }); });
+    r.on('error', reject); r.setTimeout(20000, () => r.destroy(new Error('timeout'))); r.end(data || undefined);
+  });
+}
+test('http: a leader order through /api/trade/order is copied by the server; a cp_ id from a browser is refused; another trader 404', async (t) => {
+  if (!DB_OK || !PORT) return t.skip('no lane server (FS_PORT)');
+  const up = await req('GET', '/api/trade/markets', 'none').then((r) => r.status === 200).catch(() => false); if (!up) return t.skip('lane server not up');
+  const uid = await user(); const tok = 'qa-cf-' + crypto.randomBytes(16).toString('hex');
+  await db.q("INSERT INTO sessions(token,user_id,expires_at,hashed) VALUES($1,$2,now()+interval '1 hour',false)", [tok, uid]);
+  const L = await acct(uid, 50000); const f = await acct(uid, 100000);
+  let r = await req('POST', '/api/trade/copy/group', tok, { leader: L.id, followers: [f.id] }); assert.equal(r.status, 400, 'consent needed'); assert.match(r.json.error, /Tick the box/);
+  r = await req('POST', '/api/trade/copy/group', tok, { leader: L.id, followers: [f.id], consent: true }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  const mk = (await req('GET', '/api/trade/markets', tok)).json.markets.find((m) => m.id === 'BTC-PERP') || (await req('GET', '/api/trade/markets', tok)).json.markets[0];
+  r = await req('POST', '/api/trade/order', tok, { acct: L.id, cid: 'cp_' + crypto.randomBytes(15).toString('hex'), market: mk.id, side: 'buy', type: 'market', sz: mk.sizeStep * 10 }); assert.equal(r.status, 400, 'cp_ ids are the fan-out\'s');
+  const sz = Math.max(mk.sizeStep, +(20 / mk.mid).toFixed(mk.szDec)) * 2;
+  r = await req('POST', '/api/trade/order', tok, { acct: L.id, cid: cid(), market: mk.id, side: 'buy', type: 'market', sz }); assert.equal(r.status, 200, JSON.stringify(r.json));
+  let res = null; for (let i = 0; i < 60 && !res; i++) { await sleep(100); res = await db.one('SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.leader_acct=$1', [L.id]); }
+  assert.ok(res, 'copied by the server'); assert.equal(res.status, 'done', JSON.stringify(res)); near(+res.filled, +(sz * 2).toFixed(mk.szDec), 1e-9);
+  const other = await user(); const tok2 = 'qa-cf-' + crypto.randomBytes(16).toString('hex'); await db.q("INSERT INTO sessions(token,user_id,expires_at,hashed) VALUES($1,$2,now()+interval '1 hour',false)", [tok2, other]);
+  r = await req('GET', '/api/trade/copy/activity?group=' + r.json.order.id, tok2); assert.ok([400, 404].includes(r.status));
+  r = await req('POST', '/api/trade/close', tok, { acct: L.id, market: mk.id, cid: cid() }); assert.equal(r.status, 200);
+  for (let i = 0; i < 60; i++) { await sleep(100); if (!(await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1', [f.id]))) break; }
+  assert.equal(await db.one('SELECT sz FROM trade_positions WHERE acct_id=$1', [f.id]), null, 'the follower closed its copy');
+  await db.q('DELETE FROM sessions WHERE token = ANY($1)', [[tok, tok2]]);
+});

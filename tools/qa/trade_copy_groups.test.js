@@ -38,7 +38,10 @@ function req(method, path, { tok, body, origin } = {}) {
 const get = (p, tok) => req('GET', p, { tok });
 // the 20-per-10-s write limit is real on the lane: a 429 waits for Retry-After and tries again (the rate limit test uses rawPost)
 const rawPost = (p, tok, body, o) => req('POST', p, Object.assign({ tok, body: body || {} }, o || {}));
+// starting a group and adding a follower need the trader's tick (consent: true); sent unless a test sets it
+const withConsent = (p, body) => (/\/copy\/(group|member)$/.test(p) && body && typeof body === 'object' && body.consent === undefined ? Object.assign({ consent: true }, body) : body);
 async function post(p, tok, body, o) {
+  body = withConsent(p, body);
   for (let i = 0; ; i++) { const r = await rawPost(p, tok, body, o); if (r.status !== 429 || i >= 3) return r; await new Promise((ok) => setTimeout(ok, 10500)); }
 }
 
@@ -108,7 +111,7 @@ test('pure: scale, names, group ids and who can join', () => {
   assert.equal(CG.parseGroup('CG12'), '12'); assert.equal(CG.parseGroup(12), '12'); for (const v of ['x', 'CG', '-1', [1], {}, 1.5]) assert.equal(CG.parseGroup(v), false, String(v));
   assert.equal(CG.cannot({ kind: 'eval', status: 'active' }), null); assert.equal(CG.cannot({ kind: 'practice', status: 'active', engine: 'fs' }), null);
   assert.match(CG.cannot({ kind: 'comp', status: 'active' }), /competition/); assert.match(CG.cannot({ kind: 'eval', status: 'active', comp: 'c1' }), /competition/);
-  assert.match(CG.cannot({ kind: 'practice', status: 'active', engine: 'pte' }), /our own engine/);
+  assert.match(CG.cannot({ kind: 'practice', status: 'active', engine: 'pte' }), /same trading system/);
   for (const s of ['breached', 'passed', 'closed', 'liquidated', 'paused']) assert.ok(CG.cannot({ kind: 'eval', status: s }), s);
   assert.deepEqual(CG.MAX, { fs: 10, pte: 5 });
 });
@@ -163,8 +166,8 @@ test('create: own accounts only, scale fixed at join, audit on the group and eve
   for (const body of [{ leader: A.b1, followers: [A.e50] }, { leader: A.e50, followers: [A.b1] }, { leader: 'T999999999', followers: [A.e50] }, { leader: 'nope', followers: [A.e50] }]) {
     const r = await post('/api/trade/copy/group', U.a.tok, body); assert.equal(r.status, 404, JSON.stringify(body)); assert.equal(r.json.error, NF);
   }
-  for (const [body, re] of [[{ followers: [A.e50] }, /Choose the account to copy from/], [{ leader: A.e50 }, /at least one/], [{ leader: A.e50, followers: [] }, /at least one/],
-    [{ leader: A.e50, followers: [A.f100, 'T' + A.f100] }, /chosen once/], [{ leader: A.e50, followers: [A.e50] }, /cannot copy itself/]]) {
+  for (const [body, re] of [[{ followers: [A.e50] }, /Choose the leader/], [{ leader: A.e50 }, /at least one/], [{ leader: A.e50, followers: [] }, /at least one/],
+    [{ leader: A.e50, followers: [A.f100, 'T' + A.f100] }, /chosen once/], [{ leader: A.e50, followers: [A.e50] }, /can't copy itself/]]) {
     const r = await post('/api/trade/copy/group', U.a.tok, body); assert.equal(r.status, 400, JSON.stringify(body)); assert.match(r.json.error, re);
   }
   const r = await post('/api/trade/copy/group', U.a.tok, { leader: 'T' + A.e50, followers: [A.f100, String(A.e10), A.e30, A.prac] });
@@ -184,8 +187,8 @@ test('create: own accounts only, scale fixed at join, audit on the group and eve
 test('one group per account, no chains', async (t) => {
   if (skipHttp() || !G1) return t.skip('no group');
   // a follower cannot lead; a leader cannot follow; a follower cannot follow twice
-  let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.f100, followers: [A.e25] }); assert.equal(r.status, 409); assert.match(r.json.error, /already following in Copy Trading group CG\d+/);
-  r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: [A.e50] }); assert.equal(r.status, 409); assert.match(r.json.error, /already leading/);
+  let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.f100, followers: [A.e25] }); assert.equal(r.status, 409); assert.match(r.json.error, /already in another Copy Trading group \(CG\d+\)/);
+  r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: [A.e50] }); assert.equal(r.status, 409); assert.match(r.json.error, /already in another Copy Trading group/);
   r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: [A.e10] }); assert.equal(r.status, 409);
   // a member call on a follower already in the group switches it on or off; it never adds it twice
   r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.f100, on: true }); assert.equal(r.status, 200); assert.equal(r.json.added, false);
@@ -197,31 +200,31 @@ test('inactive, competition and other-engine accounts are refused', async (t) =>
   for (const k of ['breached', 'passed', 'closed', 'paused', 'comp', 'compEval']) {
     let r = await post('/api/trade/copy/group', U.a.tok, { leader: A[k], followers: [A.e25] }); assert.equal(r.status, 409, k + ' as leader'); assert.match(r.json.error, /can't join Copy Trading/);
     r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: [A[k]] }); assert.equal(r.status, 409, k + ' as follower');
-    if (/comp/.test(k)) assert.match(r.json.error, /competition accounts cannot use Copy Trading/);
+    if (/comp/.test(k)) assert.match(r.json.error, /it's a competition account/);
     if (G1) { r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A[k] }); assert.equal(r.status, 409, k + ' added'); }
   }
   assert.equal(await roleIn(A.e25), null, 'nothing was half made');
   // one engine per group; Practice only with our engine
-  let r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: [A.pfs] }); assert.equal(r.status, 409); assert.match(r.json.error, /different engine/);
-  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: [A.pprac] }); assert.equal(r.status, 409); assert.match(r.json.error, /different engine/);
-  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.pprac, followers: [A.p1] }); assert.equal(r.status, 409); assert.match(r.json.error, /different engine/);
+  let r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: [A.pfs] }); assert.equal(r.status, 409); assert.match(r.json.error, /different trading system/);
+  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: [A.pprac] }); assert.equal(r.status, 409); assert.match(r.json.error, /different trading system/);
+  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.pprac, followers: [A.p1] }); assert.equal(r.status, 409); assert.match(r.json.error, /different trading system/);
 });
 
 test('max followers: 10 on our engine, 5 on the external engine', async (t) => {
   if (skipHttp()) return t.skip('no local server or database');
   const ms = Array.from({ length: 12 }, (_, i) => A['m' + i]);
-  let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: ms.slice(0, 11) }); assert.equal(r.status, 409); assert.match(r.json.error, /at most 10 follower/);
+  let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: ms.slice(0, 11) }); assert.equal(r.status, 409); assert.match(r.json.error, /up to 10 followers/);
   r = await post('/api/trade/copy/group', U.a.tok, { leader: A.e25, followers: ms.slice(0, 10) }); assert.equal(r.status, 200, JSON.stringify(r.json)); const g = r.json.group;
   assert.equal(g.followers.length, 10); assert.ok(g.followers.every((f) => f.scale === 1));
-  r = await post('/api/trade/copy/member', U.a.tok, { group: g.id, acct: A.m10 }); assert.equal(r.status, 409); assert.match(r.json.error, /at most 10/);
+  r = await post('/api/trade/copy/member', U.a.tok, { group: g.id, acct: A.m10 }); assert.equal(r.status, 409); assert.match(r.json.error, /up to 10/);
   r = await post('/api/trade/copy/remove', U.a.tok, { group: g.id, acct: A.m0 }); assert.equal(r.status, 200);
   r = await post('/api/trade/copy/member', U.a.tok, { group: 'CG' + g.id, acct: 'T' + A.m10 }); assert.equal(r.status, 200); assert.equal(r.json.added, true); assert.equal(r.json.group.followers.length, 10);
   r = await post('/api/trade/copy/end', U.a.tok, { group: g.id }); assert.equal(r.status, 200); assert.equal(r.json.group.status, 'ended');
   // the external engine: 5
   const ps = Array.from({ length: 6 }, (_, i) => A['p' + (i + 1)]);
-  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: ps }); assert.equal(r.status, 409); assert.match(r.json.error, /at most 5 follower/);
+  r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: ps }); assert.equal(r.status, 409); assert.match(r.json.error, /up to 5 followers/);
   r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: ps.slice(0, 5) }); assert.equal(r.status, 200, JSON.stringify(r.json)); assert.equal(r.json.group.engine, 'pte'); assert.equal(r.json.group.maxFollowers, 5);
-  r = await post('/api/trade/copy/member', U.p.tok, { group: r.json.group.id, acct: A.p6 }); assert.equal(r.status, 409); assert.match(r.json.error, /at most 5/);
+  r = await post('/api/trade/copy/member', U.p.tok, { group: r.json.group.id, acct: A.p6 }); assert.equal(r.status, 409); assert.match(r.json.error, /up to 5/);
   // more than 10 in one request is refused before any lookup
   r = await post('/api/trade/copy/group', U.p.tok, { leader: A.p0, followers: Array.from({ length: 11 }, (_, i) => i + 1) }); assert.equal(r.status, 409);
 });
@@ -242,12 +245,12 @@ test('members: on / off / remove; the leader stays on; switching on needs an act
   assert.equal((await audits('T' + A.e10, 'trade.copy.off')).length, 1, 'no second audit row for the same state');
   r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e10, on: 'maybe' }); assert.equal(r.status, 400);
   r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e10 }); assert.equal(r.status, 400, 'a member call on a follower needs on');
-  r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e50, on: false }); assert.equal(r.status, 409); assert.match(r.json.error, /leader always copies/);
-  r = await post('/api/trade/copy/remove', U.a.tok, { group: G1, acct: A.e50 }); assert.equal(r.status, 409); assert.match(r.json.error, /End the group/);
+  r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e50, on: false }); assert.equal(r.status, 409); assert.match(r.json.error, /leader can't be switched off/);
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: G1, acct: A.e50 }); assert.equal(r.status, 409); assert.match(r.json.error, /Use Stop Copying/);
   r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e25, on: false }); assert.equal(r.status, 404, 'off for an account not in the group');
   // a follower that broke a rule cannot be switched back on
   await db.q("UPDATE trade_accounts SET status='breached' WHERE id=$1", [A.e10]);
-  r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e10, on: true }); assert.equal(r.status, 409); assert.match(r.json.error, /broke a rule/);
+  r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e10, on: true }); assert.equal(r.status, 409); assert.match(r.json.error, /breached a rule/);
   await db.q("UPDATE trade_accounts SET status='active' WHERE id=$1", [A.e10]);
   r = await post('/api/trade/copy/member', U.a.tok, { group: G1, acct: A.e10, on: true }); assert.equal(r.status, 200); assert.equal(r.json.group.followers.find((x) => x.acct === A.e10).offReason, null);
   // remove keeps the account's own trading; it is free for another group and its scale is set again when it joins
@@ -312,7 +315,9 @@ test('activity: actions with results, group changes, paging, another trader 404'
   assert.deepEqual(r.json.actions[0].results.map((x) => [x.acct, x.status, x.reason, x.latencyMs]), [[A.f100, 'skipped', 'Not enough margin.', 12]]);
   assert.ok(r.json.changes.length >= 5); assert.ok(r.json.changes.some((c) => c.kind === 'off' && c.reason === 'Switched off by you.'));
   assert.ok(r.json.next);
-  r = await get(`/api/trade/copy/activity?group=${G1}&before=${r.json.next}`, U.a.tok); assert.equal(r.json.actions.length, 2); assert.equal(r.json.next, null); assert.equal(r.json.changes, undefined);
+  r = await get(`/api/trade/copy/activity?group=${G1}&before=${r.json.next}`, U.a.tok);
+  // the two oldest of ours, and any action the running fan-out queued earlier for this group (the stop row of a removed follower)
+  assert.ok(ids.slice(0, 2).every((id) => r.json.actions.some((x) => x.id === id))); assert.ok(r.json.actions.length >= 2); assert.equal(r.json.next, null); assert.equal(r.json.changes, undefined);
   assert.equal((await get(`/api/trade/copy/activity?group=${G1}&before=abc`, U.a.tok)).status, 400);
   assert.equal((await get('/api/trade/copy/activity', U.a.tok)).status, 400);
   assert.equal((await get('/api/trade/copy/activity?group=99999999999', U.a.tok)).status, 404);
@@ -321,17 +326,17 @@ test('activity: actions with results, group changes, paging, another trader 404'
 test('end: every account leaves, the group shows who was in it, and nothing more can change', async (t) => {
   if (skipHttp() || !G1) return t.skip('no group');
   let r = await post('/api/trade/copy/end', U.a.tok, { group: G1 }); assert.equal(r.status, 200); const g = r.json.group;
-  assert.equal(g.status, 'ended'); assert.equal(g.endedReason, 'Ended by you.'); assert.ok(g.endedAt); assert.equal(g.followers.length, 4); assert.ok(g.followers.every((f) => f.leftAt));
+  assert.equal(g.status, 'ended'); assert.equal(g.endedReason, 'Stopped by you.'); assert.ok(g.endedAt); assert.equal(g.followers.length, 4); assert.ok(g.followers.every((f) => f.leftAt));
   for (const id of [A.e50, A.f100, A.e10, A.prac, A.e30]) { assert.equal(await roleIn(id), null); assert.equal((await audits('T' + id, 'trade.copy.end')).length, 1, 'T' + id); }
   assert.equal(await CG.followersFor(A.e50), null);
   for (const [p, b] of [['/api/trade/copy/end', { group: G1 }], ['/api/trade/copy/member', { group: G1, acct: A.e25 }], ['/api/trade/copy/pause', { group: G1, paused: true }]]) {
-    r = await post(p, U.a.tok, b); assert.equal(r.status, 409, p); assert.match(r.json.error, /ended/);
+    r = await post(p, U.a.tok, b); assert.equal(r.status, 409, p); assert.match(r.json.error, /stopped/);
   }
   r = await get('/api/trade/copy?ended=1', U.a.tok); assert.ok(r.json.ended.some((x) => x.id === G1)); assert.ok(!r.json.groups.some((x) => x.id === G1));
   // the accounts can form a new group (the old leader now follows: no chain, since the old group has ended)
   r = await post('/api/trade/copy/group', U.a.tok, { leader: A.f100, followers: [A.e50] }); assert.equal(r.status, 200); assert.equal(r.json.group.followers[0].scale, 0.5);
   // removing the last follower ends the group
-  r = await post('/api/trade/copy/remove', U.a.tok, { group: r.json.group.id, acct: A.e50 }); assert.equal(r.status, 200); assert.equal(r.json.group.status, 'ended'); assert.equal(r.json.group.endedReason, 'Its last follower was removed.');
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: r.json.group.id, acct: A.e50 }); assert.equal(r.status, 200); assert.equal(r.json.group.status, 'ended'); assert.equal(r.json.group.endedReason, 'Stopped: its last follower was removed.');
 });
 
 test('stopping: positions keep (default) or close, stored per follower, hook after the commit, pending until done', async (t) => {
@@ -339,7 +344,7 @@ test('stopping: positions keep (default) or close, stored per follower, hook aft
   const row = (gid, id) => db.one('SELECT close_copied, close_done_at FROM copy_members WHERE group_id=$1 AND acct_id=$2', [gid, id]);
   let r = await post('/api/trade/copy/group', U.a.tok, { leader: A.m4, followers: [A.m5, A.m6, A.m7] }); assert.equal(r.status, 200); const gid = r.json.group.id;
   // a value other than keep / close is refused and changes nothing
-  r = await post('/api/trade/copy/remove', U.a.tok, { group: gid, acct: A.m5, positions: 'sell' }); assert.equal(r.status, 400); assert.match(r.json.error, /'keep' or 'close'/);
+  r = await post('/api/trade/copy/remove', U.a.tok, { group: gid, acct: A.m5, positions: 'sell' }); assert.equal(r.status, 400); assert.match(r.json.error, /Keep Copied Positions Open or Close Copied Positions At Market/);
   r = await post('/api/trade/copy/end', U.a.tok, { group: gid, positions: true }); assert.equal(r.status, 400);
   assert.equal((await roleIn(A.m5)).group, gid);
   // remove with no choice keeps; with close records the request on that follower only
@@ -353,9 +358,12 @@ test('stopping: positions keep (default) or close, stored per follower, hook aft
   assert.equal((await row(gid, A.m7)).close_copied, true); assert.equal((await row(gid, A.m4)).close_copied, false);
   assert.equal(seen.length, 1); assert.equal(seen[0].action, 'end'); assert.equal(seen[0].closeCopied, true); assert.deepEqual(seen[0].accts.sort(), [A.m4, A.m7].sort()); assert.equal(seen[0].members.length, 1);
   assert.equal((await audits('CG' + gid, 'trade.copy.end'))[0].meta.positions, 'close');
-  const P = (await CG.pendingCloses()).filter((x) => x.group === gid); assert.deepEqual(P.map((x) => x.acct).sort(), [A.m6, A.m7].sort());
-  assert.equal(await CG.closeDone(P[0].member), true); assert.equal(await CG.closeDone(P[0].member), false, 'done once');
-  assert.equal((await CG.pendingCloses()).filter((x) => x.group === gid).length, 1);
+  // m6 left over HTTP, so the lane server's fan-out may already have done its close (close_done_at); m7 was ended in this process
+  const P = (await CG.pendingCloses()).filter((x) => x.group === gid); const m6 = await row(gid, A.m6);
+  assert.ok(P.some((x) => x.acct === A.m7)); assert.ok(P.some((x) => x.acct === A.m6) || m6.close_done_at, 'm6 pending or done');
+  const p7 = P.find((x) => x.acct === A.m7);
+  assert.equal(await CG.closeDone(p7.member), true); assert.equal(await CG.closeDone(p7.member), false, 'done once');
+  assert.ok(!(await CG.pendingCloses()).some((x) => x.member === p7.member));
   const E = await get('/api/trade/copy?ended=1', U.a.tok); const eg = E.json.ended.find((x) => x.id === gid);
   assert.equal(eg.followers.find((f) => f.acct === A.m7).positions, 'close'); assert.equal(eg.leader.positions, 'keep');
 });

@@ -129,6 +129,19 @@ CREATE INDEX IF NOT EXISTS trade_fills_acct ON trade_fills(acct_id, id DESC);
 ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS pos_before NUMERIC;
 ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS entry_before NUMERIC;
 ALTER TABLE trade_fills ADD COLUMN IF NOT EXISTS lev INTEGER;
+-- cid: the engine's clientOrderId of the order behind a fill on an engine (PTE) account (server/pte/ingest.js; those fills have no
+-- order_id, their orders live on the engine). Our own fills leave it NULL (their order is order_id). Copy Trading tags copied fills
+-- through it: a cid starting 'cp_' was placed by the fan-out (server/trade/copyfan.js; view copy_fills in copy.sql). Added in a DO
+-- block that checks the catalog first (trade_fills is written all day: no lock once applied), under lock_timeout 5 s the first time.
+DO $$
+DECLARE was TEXT := current_setting('lock_timeout');
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'trade_fills' AND column_name = 'cid') THEN
+    PERFORM set_config('lock_timeout', '5s', true);
+    ALTER TABLE trade_fills ADD COLUMN cid TEXT;
+    PERFORM set_config('lock_timeout', was, true);
+  END IF;
+END $$;
 -- By time: the risk scan reads the last 7 days of fills, and the payout evidence looks for other accounts' fills seconds apart
 CREATE INDEX IF NOT EXISTS trade_fills_time ON trade_fills(created_at);
 CREATE OR REPLACE FUNCTION trade_fills_no_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'trade_fills rows cannot be changed'; END $$;

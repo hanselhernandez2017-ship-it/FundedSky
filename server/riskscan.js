@@ -238,20 +238,29 @@ async function copyTags(fills) {
     const inG = new Set(M.map((m) => String(m.acct_id))); const mine = fills.filter((f) => inG.has(String(f.acct_id)));
     const oids = [...new Set(mine.filter((f) => f.engine !== 'pte' && f.order_id != null).map((f) => String(f.order_id)))];
     const cidOf = oids.length ? Object.fromEntries((await db.all('SELECT id, cid FROM trade_orders WHERE id = ANY($1::bigint[])', [oids])).map((o) => [String(o.id), o.cid])) : {};
-    const pteAccts = [...new Set(mine.filter((f) => f.engine === 'pte').map((f) => String(f.acct_id)))];
+    // the exact link (server/trade/copyfan.js): a copied order's cid is 'cp_' + 30 hex (copy_results.follower_cid), its legs and retries
+    // add '~tp' / ':sl' / '-c' / '-1'...; our fills reach it through order_id, engine fills carry it in trade_fills.cid
+    const baseOf = (c) => (typeof c === 'string' && c.startsWith('cp_') ? c.replace(/[~:-].*$/, '') : null);
+    const fcid = (f) => (f.engine === 'pte' ? baseOf(f.cid) : f.order_id != null ? baseOf(cidOf[String(f.order_id)]) : null);
+    const cids = [...new Set(mine.map(fcid).filter(Boolean))];
+    // engine fills without a cid (mirrored before trade_fills.cid): by account and market within the time window, as before
+    const pteAccts = [...new Set(mine.filter((f) => f.engine === 'pte' && !f.cid).map((f) => String(f.acct_id)))];
     const R = await db.all(`SELECT r.follower_acct, r.group_id, r.action_id, r.follower_order_id, r.follower_cid, r.created_at, r.updated_at, COALESCE(r.latency_ms, 0)::int latency_ms, a.market, a.leader_acct
       FROM copy_results r JOIN copy_actions a ON a.id = r.action_id
-      WHERE r.follower_acct = ANY($1::bigint[]) AND (r.status IN ('done', 'partial') OR r.filled > 0)
-        AND (r.follower_order_id = ANY($2::text[]) OR r.follower_cid = ANY($3::text[]) OR (r.follower_acct = ANY($4::bigint[]) AND r.updated_at >= $5 AND r.created_at <= $6))`,
-    [[...inG], oids, Object.values(cidOf).filter(Boolean), pteAccts, new Date(lo - 60000), new Date(hi + 60000)]);
+      WHERE r.follower_acct = ANY($1::bigint[])
+        AND (((r.follower_order_id = ANY($2::text[]) OR r.follower_cid = ANY($3::text[])) AND (r.status IN ('done', 'partial', 'resting') OR r.filled > 0))
+          OR (r.follower_acct = ANY($4::bigint[]) AND (r.status IN ('done', 'partial') OR r.filled > 0) AND r.updated_at >= $5 AND r.created_at <= $6))`,
+    [[...inG], oids, cids, pteAccts, new Date(lo - 60000), new Date(hi + 60000)]);
     const tag = (r) => ({ group: String(r.group_id), action: String(r.action_id), leader: String(r.leader_acct) });
     const byOrder = {}, byCid = {}, pte = {};
     R.forEach((r) => { const a = String(r.follower_acct); if (r.follower_order_id) byOrder[a + '|' + r.follower_order_id] = r; if (r.follower_cid) byCid[a + '|' + r.follower_cid] = r; (pte[a] = pte[a] || []).push(r); });
     const PI = require('./pte/instruments'); const canon = (m) => { try { return PI.canon(m); } catch (e) { return m; } };
     mine.forEach((f) => { const a = String(f.acct_id); let r = null;
-      if (f.engine === 'pte') { const t = +new Date(f.created_at);
+      const c = fcid(f);
+      if (c) r = byCid[a + '|' + c] || null;
+      else if (f.engine === 'pte' && !f.cid) { const t = +new Date(f.created_at);
         r = (pte[a] || []).find((x) => (!x.market || x.market === f.market || canon(x.market) === f.market) && t >= +new Date(x.created_at) - x.latency_ms - COPY_PTE_WIN && t <= +new Date(x.updated_at) + COPY_PTE_WIN) || null; }
-      else if (f.order_id != null) r = byOrder[a + '|' + f.order_id] || (cidOf[String(f.order_id)] ? byCid[a + '|' + cidOf[String(f.order_id)]] : null) || null;
+      if (!r && f.engine !== 'pte' && f.order_id != null) r = byOrder[a + '|' + f.order_id] || null;
       if (r) f.copy = tag(r); });
     return { members: M.map((m) => ({ group: String(m.group_id), acct: String(m.acct_id), joined: m.joined_at, left: m.left_at })) };
   } catch (e) { console.error('[risk] copy tags', e.message); return none; }
@@ -260,7 +269,7 @@ async function perpsData(since) {
   const none = { fills: [], allFills: [], positions: [], funding: [], copy: { members: [] }, fsOf: {}, accts: {}, oiOf: null };
   try {
     const [allFills, positions, funding, tas] = await Promise.all([
-      db.all("SELECT f.id, f.acct_id, f.order_id, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [new Date(+new Date(since) - LOOKBACK)]),
+      db.all("SELECT f.id, f.acct_id, f.order_id, f.cid, f.market, f.side, f.sz::float sz, f.px::float px, f.realized::float realized, f.kind, f.epoch, f.created_at, ta.engine FROM trade_fills f JOIN trade_accounts ta ON ta.id=f.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND f.created_at > $1 ORDER BY f.id", [new Date(+new Date(since) - LOOKBACK)]),
       db.all("SELECT p.acct_id, p.market, p.sz::float sz, p.lev, ta.rules FROM trade_positions p JOIN trade_accounts ta ON ta.id=p.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND ta.status = 'active'"),
       db.all("SELECT fu.acct_id, fu.market, fu.hour, fu.amount::float amount FROM trade_funding fu JOIN trade_accounts ta ON ta.id=fu.acct_id WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL AND fu.hour > $1", [since]),
       db.all("SELECT ta.id, ta.user_id, ta.kind, ta.fs_account, ta.start_balance::float start_balance, ta.rules, (SELECT f.comp FROM accounts f WHERE f.id = ta.fs_account) comp FROM trade_accounts ta WHERE ta.kind <> 'practice' AND ta.fs_account IS NOT NULL")]);

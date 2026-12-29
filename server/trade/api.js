@@ -33,6 +33,8 @@ const isPte = (a) => !!a && a.engine === 'pte';
 const LOGOS = () => require('../pte/logos');
 // the markets SkyX offers (the trading engine's list, server/trade/offered.js)
 const OFF = () => require('./offered');
+// Copy Trading's fan-out (server/trade/copyfan.js): wraps each write route; a leading account's action is copied after its answer
+const FAN = () => require('./copyfan').get();
 // aka: the old ids of a market (a stock, index or commodity was AAPL-PERP on trading engine accounts before Dec 28 2026, now
 // XYZ-AAPL-PERP on both engines: server/pte/instruments.js aliases). Trade 2 moves stars, alerts, drawings and links saved under them.
 const AKA = (id) => require('../pte/instruments').aliases(id).slice(1);
@@ -343,16 +345,24 @@ function mount(app, { h, limit }) {
   // trade writes: n per 10 s per trader (see U above). Each action has its own count, so a burst of one (orders, single cancels)
   // never refuses another; closing and Cancel All, the ways out, have their own generous ones.
   const W = (n, name) => U(n, 10000, name);
+  // 'cp_' ids belong to the Copy Trading fan-out (its follower orders); a browser may not send one
+  const ownCid = (b) => { if (b && typeof b.cid === 'string' && /^cp_/i.test(b.cid)) bad('The order is missing its id. Refresh the page and try again.'); };
   // the limits the order ticket shows for one market: signed out the market's own (thin markets lower), signed in this account's
   // (prop accounts: the class cap and the open-interest cap); another trader's account id is a 404 like everywhere else
   app.get('/api/trade/limits', P, h(async (req, res) => { res.set('Cache-Control', 'no-store');
     const a = req.user && req.user.status === 'active' ? await pick(req.user.id, acctParam(req)) : null; if (isPte(a)) return PTE().limits(a, clean(req.query.m, 60));
     const ins = mkt(req.query.m); await ENG().controls(); return ENG().limits(a ? a.id : null, ins.id); }));
-  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) { noTrail(bodyOf(req)); return PTE().placeOrder(a, bodyOf(req)); } gate(a, b.reduceOnly === true || b.reduceOnly === 'true' ? 'reduce' : 'open'); return ENG().placeOrder(a.id, b); }));
-  app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) return PTE().cancel(a, bodyOf(req).id); return ENG().cancel(a.id, (req.body || {}).id); }));
-  app.post('/api/trade/cancel-all', W(20, 'trade-cancel-all'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; if (isPte(a)) return PTE().cancelAll(a, m ? clean(m, 60) : null); return ENG().cancelAll(a.id, m ? mkt(m).id : null); }));
-  app.post('/api/trade/close', W(120, 'trade-close'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().closePosition(a, bodyOf(req)); gate(a, 'reduce'); return ENG().closePosition(a.id, mkt(b.market).id, b.cid); }));
-  app.post('/api/trade/leverage', W(30, 'trade-lev'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().setLeverage(a, bodyOf(req)); gate(a, 'open'); return ENG().setLeverage(a.id, mkt(b.market).id, b.lev); }));
+  // each write goes through FAN().wrap(kind, account, body, call): call(info) is the route's own engine call, unchanged; for an account
+  // that leads a Copy Trading group the action is recorded first and copied after the answer (never slowing or changing it)
+  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; ownCid(b); if (isPte(a)) noTrail(bodyOf(req)); else gate(a, b.reduceOnly === true || b.reduceOnly === 'true' ? 'reduce' : 'open');
+    return FAN().wrap('order', a, bodyOf(req), (info) => (isPte(a) ? PTE().placeOrder(a, bodyOf(req), info) : ENG().placeOrder(a.id, b))); }));
+  app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); return FAN().wrap('cancel', a, bodyOf(req), () => (isPte(a) ? PTE().cancel(a, bodyOf(req).id) : ENG().cancel(a.id, (req.body || {}).id))); }));
+  app.post('/api/trade/cancel-all', W(20, 'trade-cancel-all'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; const id = m ? (isPte(a) ? clean(m, 60) : mkt(m).id) : null;
+    return FAN().wrap('cancel_all', a, { market: id }, () => (isPte(a) ? PTE().cancelAll(a, id) : ENG().cancelAll(a.id, id))); }));
+  app.post('/api/trade/close', W(120, 'trade-close'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; ownCid(b); if (!isPte(a)) gate(a, 'reduce'); const id = isPte(a) ? null : mkt(b.market).id;
+    return FAN().wrap('close', a, isPte(a) ? bodyOf(req) : Object.assign({}, bodyOf(req), { market: id }), (info) => (isPte(a) ? PTE().closePosition(a, bodyOf(req), info) : ENG().closePosition(a.id, id, b.cid))); }));
+  app.post('/api/trade/leverage', W(30, 'trade-lev'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; if (isPte(a)) return PTE().setLeverage(a, bodyOf(req)); gate(a, 'open'); const id = mkt(b.market).id;
+    return FAN().wrap('leverage', a, { market: id, lev: b.lev }, () => ENG().setLeverage(a.id, id, b.lev)); }));
   // Trade 2 routes. The engine functions (setPositionTpSl, modifyOrder, equityHistory) come with the engine lane; until then each
   // route answers 501 not_supported after the sign-in and account checks.
   // engine (PTE) accounts have no trailing stop yet (Trade 2 hides it there; this refuses an old or hand-made request)
@@ -367,21 +377,22 @@ function mount(app, { h, limit }) {
   // TP/SL on a whole position: { acct|acctId, market, tp?, sl? }; a missing field keeps it, null (or '') removes it. Reduces risk
   // only, so paused and payout-locked accounts can set it too (gate 'reduce'); removing works on a halted market, setting does not.
   // trail: { by: 'px' | 'pct', value, activation? } sets a trailing stop as the position's stop loss (our engine only; engine.trailIn checks it)
-  app.post('/api/trade/tpsl', W(60, 'trade-tpsl'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { noTrail(bodyOf(req)); return PTE().setPositionTpSl(a, bodyOf(req)); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
+  app.post('/api/trade/tpsl', W(60, 'trade-tpsl'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { noTrail(bodyOf(req)); return FAN().wrap('tpsl', a, bodyOf(req), () => PTE().setPositionTpSl(a, bodyOf(req))); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
     const tp = pxIn(b, 'tp', 'take profit price'); const sl = pxIn(b, 'sl', 'stop loss price'); const trail = b.trail != null && b.trail !== '' && b.trail !== false ? b.trail : undefined;
     if (tp === undefined && sl === undefined && trail === undefined) bad('Enter a take profit or a stop loss price.');
     gate(a, 'reduce'); if (tp != null || sl != null || trail !== undefined) await notHalted(ins.id);
-    const o = {}; if (tp !== undefined) o.tp = tp; if (sl !== undefined) o.sl = sl; if (trail !== undefined) o.trail = trail; return ENG().setPositionTpSl(a.id, ins.id, o); }));
+    const o = {}; if (tp !== undefined) o.tp = tp; if (sl !== undefined) o.sl = sl; if (trail !== undefined) o.trail = trail; return FAN().wrap('tpsl', a, Object.assign({ market: ins.id }, o), () => ENG().setPositionTpSl(a.id, ins.id, o)); }));
   // Move or resize a resting order: { acct|acctId, orderId, price?, size?, trigger? } -> engine.modifyOrder(acct, id, { px, sz, trigger })
   // (only the fields sent). The order must be this account's (404 otherwise, like cancel). A reduce-only, TP or SL order is a
   // 'reduce' change; anything else can add risk, so it needs an account that can open.
-  app.post('/api/trade/modify', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) return PTE().modifyOrder(a, bodyOf(req)); needs('modifyOrder'); const b = bodyOf(req);
+  app.post('/api/trade/modify', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) return FAN().wrap('modify', a, bodyOf(req), () => PTE().modifyOrder(a, bodyOf(req))); needs('modifyOrder'); const b = bodyOf(req);
     const id = b.orderId != null ? b.orderId : b.id; if (!(typeof id === 'number' || typeof id === 'string') || !/^\d{1,18}$/.test(String(id))) bad('That order was not found.', 404);
     const r = await db().one('SELECT market, type, reduce_only FROM trade_orders WHERE id=$1 AND acct_id=$2', [String(id), a.id]); if (!r) bad('That order was not found.', 404);
     const px = pxIn(b, 'price', 'price'); const trigger = pxIn(b, 'trigger', 'trigger price'); const sz = pxIn(b, 'size', 'size');
     if (px === null || trigger === null || sz === null) bad('Enter a new price or size above zero.'); if (px === undefined && trigger === undefined && sz === undefined) bad('Enter a new price or size.');
     gate(a, r.reduce_only || r.type === 'tp' || r.type === 'sl' ? 'reduce' : 'open'); await notHalted(r.market);
-    const o = {}; if (px !== undefined) o.px = px; if (sz !== undefined) o.sz = sz; if (trigger !== undefined) o.trigger = trigger; return ENG().modifyOrder(a.id, String(id), o); }));
+    const o = {}; if (px !== undefined) o.px = px; if (sz !== undefined) o.sz = sz; if (trigger !== undefined) o.trigger = trigger;
+    return FAN().wrap('modify', a, { orderId: String(id), price: px, size: sz, trigger }, () => ENG().modifyOrder(a.id, String(id), o)); }));
   // Equity over time for the Portfolio chart: ?acct=&from=&to=&step= (epoch ms; all optional, the engine picks the defaults and
   // the limits). Read only, this account's current epoch only (engine.equityHistory).
   app.get('/api/trade/equity', U(60, 60000, 'trade-equity'), h(async (req, res) => { res.set('Cache-Control', 'no-store'); const a = await acctOf(req);
@@ -426,12 +437,14 @@ function mount(app, { h, limit }) {
     PER_IP.set(ip, n + 1);
     const S = { pte: true, m: null, user: req.user.id, sess: req.sess, res, acct: a.id, timers: [] }; STREAMS.add(S);
     let end = null;
+    // Copy Trading toasts for this (leading) engine account, written between the engine stream's own events
+    const onCopy = (ev) => { if (ev && ev.acct === a.id) { try { res.write(`event: copy\ndata: ${JSON.stringify(ev)}\n\n`); } catch (e) { /* closed */ } } };
     const close = () => {
       if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
-      for (const t of S.timers) clearInterval(t); if (end) end();
+      for (const t of S.timers) clearInterval(t); FAN().bus.removeListener('copy', onCopy); if (end) end();
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
-    end = PTE().stream(req, res, a, S);
+    end = PTE().stream(req, res, a, S); FAN().bus.on('copy', onCopy);
   }
   function openStream(req, res, acctId) {
     // a market asked for is that market or nothing (never another market's prices under its name); the top trending one only when none was asked
@@ -482,6 +495,9 @@ function mount(app, { h, limit }) {
     let marksTimer = null; let marksAt = 0;
     const marksSoon = () => { if (marksTimer) return; marksTimer = setTimeout(() => { marksTimer = null; marksAt = Date.now(); marks(); }, Math.max(0, 50 - (Date.now() - marksAt))); };
     const onAcct = (id) => { if (id === S.acct) pushAcct(); };
+    // Copy Trading: one summary per copied action of this (leading) account, for the toast ("Copied 3 · Skipped 1")
+    const onCopy = (ev) => { if (S.acct && ev && ev.acct === S.acct) send('copy', ev); };
+    FAN().bus.on('copy', onCopy);
     if (S.acct) pushAcct();
     E.on('acct', onAcct); E.on('liquidated', onAcct); E.on('controls', onControls); if (m && E.statusNow(m) !== 'open') onStatus(m);
     // flush: what changed since the last one; soon(): a flush now, or 100 ms after the last one (coalesced, at most 10 a second),
@@ -504,7 +520,7 @@ function mount(app, { h, limit }) {
       if (!STREAMS.has(S)) return; STREAMS.delete(S); const k = (PER_IP.get(ip) || 1) - 1; if (k > 0) PER_IP.set(ip, k); else PER_IP.delete(ip);
       for (const t of S.timers) clearInterval(t); if (acctTimer) clearTimeout(acctTimer); if (marksTimer) clearTimeout(marksTimer); if (flushT) clearTimeout(flushT);
       F.removeListener('tick', onTick); F.removeListener('book', onBook); F.removeListener('bbo', onBbo); F.removeListener('ctx', onTick); F.removeListener('trades', onTrades); F.removeListener('candle', onCandle); F.removeListener('halt', onStatus); F.removeListener('resume', onStatus);
-      E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls);
+      E.removeListener('acct', onAcct); E.removeListener('liquidated', onAcct); E.removeListener('controls', onControls); FAN().bus.removeListener('copy', onCopy);
       if (m) { F.unwatch(m, 'book', null, true); F.unwatch(m, 'trades'); F.unwatch(m, 'ctx'); F.unwatch(m, 'candle', iv); }
     };
     req.on('close', close); res.on('close', close); res.on('error', close);
@@ -516,8 +532,10 @@ function mount(app, { h, limit }) {
 async function start() {
   if (!require('./feed').enabled()) { console.log('[trade] off (production starts it only with TRADE_ON=1; TRADE_OFF=1 always stops it)'); return; }
   const F = require('./feed').get(); await F.start(); await require('./engine').get().start();
+  // the Copy Trading fan-out: listens to the engine (breaches, liquidations), sweeps actions left by a restart and pending closes
+  require('./copyfan').get().start();
 }
-function stop() { clearInterval(midsTimer); midsTimer = null; for (const S of [...STREAMS]) { for (const t of S.timers) clearInterval(t); try { S.res.end(); } catch (e) { /* already closed */ } } if (!require('./feed').enabled()) return; try { require('./engine').get().stop(); require('./feed').get().stop(); } catch (e) { /* not started */ } }
+function stop() { try { require('./copyfan').get().stop(); } catch (e) { /* not started */ } clearInterval(midsTimer); midsTimer = null; for (const S of [...STREAMS]) { for (const t of S.timers) clearInterval(t); try { S.res.end(); } catch (e) { /* already closed */ } } if (!require('./feed').enabled()) return; try { require('./engine').get().stop(); require('./feed').get().stop(); } catch (e) { /* not started */ } }
 const streams = () => STREAMS.size;
 
 module.exports = { mount, start, stop, streams, parseAcct, reasonOf, gate, labelOf, PAY_LOCK_MSG };
