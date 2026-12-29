@@ -48,6 +48,7 @@ test.before(async () => {
   acct = await db.one("INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, engine, ext_id, ext_status) VALUES($1,'eval',$2,'active',10000,10000,'pte',$3,'ACTIVE') RETURNING id", [u.id, FS_ID, extId]);
 });
 test.after(async () => {
+  for (const o of made) await dropOpening(o);
   if (acct) await db.q('DELETE FROM trade_accounts WHERE id=$1', [acct.id]);
   if (before.integ) await db.q("UPDATE integrations SET config=$1, enabled=$2, status=$3, last_check=$4, last_error=$5 WHERE id='pte'", [before.integ.config, before.integ.enabled, before.integ.status, before.integ.last_check, before.integ.last_error]);
   else await db.q("DELETE FROM integrations WHERE id='pte'");
@@ -214,4 +215,138 @@ test('close: admin only, then the engine refuses a second close', async () => {
   const r2 = await api('admin', 'POST', `/pte/account/${FS_ID}/close`, { reason: 'qa test close', confirm: true });
   assert.ok(r2.status >= 400 && r2.status < 500, 'second close ' + r2.status + ' ' + JSON.stringify(r2.body));
   assert.ok(r2.body.code);
+});
+
+// ---------- lane C: Reconciliation panel, Run Check Now, Account Opening (server/pte/opening.js) ----------
+const OP = require('../../server/pte/opening');
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const uidOf = async (who) => (await db.one('SELECT id FROM users WHERE email=$1', ['qa-' + who + '@example.test'])).id;
+const until = async (fn, ms = 20000) => { const t0 = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t0 > ms) return null; await sleep(300); } };
+const CFG0 = { phase: 'challenge', maxLeverage: 10, maxDrawdownRate: '0.1', drawdownType: 'STATIC', profitTargetRate: '0.1', makerFeeRate: '0.00015', takerFeeRate: '0.00045', schedule: { timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false }, payoutsEnabled: false };
+// a failed opening of our own: trade account 'provisioning' and its pte_provision row 'failed' (as a 422 leaves it)
+async function failedOpening(fsId) {
+  const u = await db.one("SELECT id FROM users WHERE email='qa-trader1@example.test'");
+  const ext = 'fs-' + fsId; const body = { accountId: ext, traderId: 'u' + u.id, initialBalance: '10000', config: CFG0 };
+  const ta = await db.one("INSERT INTO trade_accounts(user_id, kind, fs_account, status, start_balance, balance, engine, ext_id, ext_cfg) VALUES($1,'eval',$2,'provisioning',10000,10000,'pte',$3,$4) RETURNING id", [u.id, fsId, ext, JSON.stringify(CFG0)]);
+  const p = await db.one("INSERT INTO pte_provision(acct_id, ext_id, body, status, tries, last_error, created_at) VALUES($1,$2,$3,'failed',1,'The engine refused the account (VALIDATION 422): qa', now() - interval '1 hour') RETURNING id", [ta.id, ext, JSON.stringify(body)]);
+  return { trade: Number(ta.id), pid: Number(p.id), ext, body, user: u.id };
+}
+const made = [];
+async function dropOpening(o) {
+  await db.q('DELETE FROM notifications WHERE user_id=$1 AND title = ANY($2::text[])', [o.user, [OP.WAIT(o.fs).title, OP.READY(o.fs).title]]);
+  await db.q('DELETE FROM auto_sent WHERE key = ANY($1::text[])', [['pte.open.wait.' + o.pid, 'pte.open.ready.' + o.pid]]);
+  for (const t of ['trade_events', 'trade_days', 'pte_provision']) await db.q(`DELETE FROM ${t} WHERE acct_id=$1`, [o.trade]).catch(() => {});
+  await db.q('DELETE FROM trade_accounts WHERE id=$1', [o.trade]).catch((e) => console.error('cleanup', e.message));
+}
+
+test('opening guard: what may be requeued (unit)', () => {
+  const B = OP._blocked; const old = new Date(Date.now() - 3600e3); const fresh = new Date();
+  assert.equal(B({ status: 'failed', trade_status: 'provisioning', phase: 'active', order_status: 'paid', created_at: fresh }), '');
+  assert.equal(B({ status: 'queued', tries: 3, trade_status: 'provisioning', created_at: old }), '', 'late and tried: retry now');
+  assert.match(B({ status: 'queued', tries: 0, trade_status: 'provisioning', created_at: old }), /already queued/);
+  assert.match(B({ status: 'pending', tries: 2, trade_status: 'provisioning', created_at: fresh }), /still being opened/);
+  assert.match(B({ status: 'done', trade_status: 'active', created_at: old }), /already open/);
+  assert.match(B({ status: 'failed', trade_status: 'active', created_at: old }), /already open/);
+  assert.match(B({ status: 'failed', trade_status: 'provisioning', phase: 'closed', created_at: old }), /closed/);
+  assert.match(B({ status: 'failed', trade_status: 'provisioning', phase: 'active', order_status: 'refunded', created_at: old }), /refunded.*Finance/);
+});
+
+test('reconcile and opening reads: the board readers get them, support and traders are refused', async () => {
+  for (const who of ['admin', 'risk', 'finance']) {
+    const r = await api(who, 'GET', '/pte/reconcile'); assert.equal(r.status, 200, who); assert.equal(r.cc, 'no-store'); assert.equal(typeof r.body.running, 'boolean');
+    const p = await api(who, 'GET', '/pte/provision'); assert.equal(p.status, 200, who); assert.equal(p.body.lateMin, 10); assert.ok(Array.isArray(p.body.rows));
+  }
+  for (const path of ['/pte/reconcile', '/pte/provision']) {
+    assert.equal((await api('support', 'GET', path)).status, 403, 'support ' + path);
+    assert.ok([401, 403].includes((await api('trader', 'GET', path)).status), 'trader ' + path);
+  }
+});
+
+test('Run Check Now: risk and admins, confirm, one at a time, audited, report with a severity on each difference', async () => {
+  for (const who of ['finance', 'support']) assert.equal((await api(who, 'POST', '/pte/reconcile/run', { confirm: true })).status, 403, who);
+  assert.ok([401, 403].includes((await api('trader', 'POST', '/pte/reconcile/run', { confirm: true })).status));
+  assert.equal((await api('risk', 'POST', '/pte/reconcile/run', {})).status, 400);
+  // another run holds the lease: refused, nothing started
+  await db.q("INSERT INTO kv(k,v) VALUES('pte.reconcile.run', jsonb_build_object('at', now(), 'by', 'qa')) ON CONFLICT (k) DO UPDATE SET v=EXCLUDED.v");
+  const busy = await api('risk', 'POST', '/pte/reconcile/run', { confirm: true });
+  assert.equal(busy.status, 409, JSON.stringify(busy.body)); assert.match(busy.body.error, /already running/);
+  assert.equal((await api('finance', 'GET', '/pte/reconcile')).body.running, true);
+  await db.q("DELETE FROM kv WHERE k='pte.reconcile.run'");
+  const t0 = Date.now() - 1000;
+  const r = await api('risk', 'POST', '/pte/reconcile/run', { confirm: true });
+  assert.equal(r.status, 202, JSON.stringify(r.body)); assert.equal(r.body.started, true);
+  const a = await lastAudit('pte.reconcile.run'); assert.equal(a.actor_id, await uidOf('risk'));
+  const rep = await until(async () => { const g = await api('finance', 'GET', '/pte/reconcile'); const x = g.body.report; return x && Date.parse(x.at) >= t0 && !g.body.running ? x : null; }, 60000);
+  assert.ok(rep, 'a new report within a minute');
+  assert.equal(typeof rep.diffCount, 'number'); assert.ok(rep.accounts >= 1);
+  for (const d of rep.diffs) assert.ok(['high', 'medium', 'low'].includes(d.severity), JSON.stringify(d));
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE action='pte.reconcile' AND created_at >= to_timestamp($1 / 1000.0)", [t0]), 'the check wrote its own audit row');
+  assert.equal((await db.one("SELECT count(*)::int n FROM kv WHERE k='pte.reconcile.run'")).n, 0, 'lease released');
+});
+
+test('requeue: risk and admins with a reason; replays the same request; never twice; audited; trader bell on failure and when ready', async () => {
+  const fsId = 'PTEOPEN-' + Date.now(); const o = Object.assign(await failedOpening(fsId), { fs: fsId }); made.push(o);
+  // listed with the order, trader, error and age; Requeue allowed
+  const l = await api('finance', 'GET', '/pte/provision'); const row = l.body.rows.find((x) => x.account === fsId);
+  assert.ok(row, 'listed'); assert.equal(row.status, 'failed'); assert.equal(row.canRequeue, true); assert.match(row.error, /VALIDATION 422/); assert.ok(row.ageSec >= 3500);
+  assert.equal(row.trader.id, o.user); assert.equal(row.trade, o.trade);
+  // the trader is told once that it is being set up
+  await OP.bells(); await OP.bells();
+  const bells = async (title) => (await db.one('SELECT count(*)::int n FROM notifications WHERE user_id=$1 AND title=$2', [o.user, title])).n;
+  assert.equal(await bells(OP.WAIT(fsId).title), 1); assert.equal(await bells(OP.READY(fsId).title), 0, 'not ready yet');
+  // permissions, confirm, reason
+  const path = `/pte/provision/${o.trade}/requeue`;
+  for (const who of ['finance', 'support']) assert.equal((await api(who, 'POST', path, { reason: 'qa requeue', confirm: true })).status, 403, who);
+  assert.ok([401, 403].includes((await api('trader', 'POST', path, { reason: 'qa requeue', confirm: true })).status));
+  assert.equal((await api('risk', 'POST', path, { reason: 'qa requeue' })).status, 400, 'needs confirm');
+  assert.equal((await api('risk', 'POST', path, { confirm: true, reason: 'x' })).status, 400, 'needs a reason');
+  assert.equal((await api('risk', 'POST', '/pte/provision/999999999/requeue', { reason: 'qa requeue', confirm: true })).status, 404);
+  assert.equal((await db.one('SELECT status FROM pte_provision WHERE id=$1', [o.pid])).status, 'failed', 'refused calls changed nothing');
+  // requeue: audited with the staff member and reason
+  const ok = await api('risk', 'POST', path, { reason: 'qa requeue after config fix', confirm: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body)); assert.equal(ok.body.from, 'failed');
+  const a = await lastAudit('pte.provision.requeue');
+  assert.equal(a.target, fsId); assert.equal(a.actor_id, await uidOf('risk')); assert.equal(a.meta.reason, 'qa requeue after config fix'); assert.equal(a.meta.from, 'failed'); assert.equal(a.meta.ext, o.ext);
+  // a second click is refused (queued, or already open by now) and writes no second audit row
+  const again = await api('admin', 'POST', path, { reason: 'qa requeue twice', confirm: true });
+  assert.equal(again.status, 409, JSON.stringify(again.body)); assert.match(again.body.error, /already (queued|open)/);
+  assert.equal((await db.one("SELECT count(*)::int n FROM audit WHERE action='pte.provision.requeue' AND target=$1", [fsId])).n, 1);
+  // the worker opens it on the (fake) engine with the stored request
+  const live = await until(async () => (await db.one("SELECT status FROM trade_accounts WHERE id=$1 AND status='active'", [o.trade])));
+  assert.ok(live, 'opened on the engine'); assert.equal((await db.one('SELECT status FROM pte_provision WHERE id=$1', [o.pid])).status, 'done');
+  const eng = await fetch(FAKE + '/v1/accounts/' + o.ext, { headers: { authorization: 'Bearer ' + PTOK } }).then((x) => x.json());
+  assert.equal(eng.accountId, o.ext); assert.equal(String(eng.traderId), o.body.traderId);
+  assert.equal((await api('admin', 'POST', path, { reason: 'qa requeue open', confirm: true })).status, 409, 'an open account is not requeued');
+  assert.ok(!(await api('finance', 'GET', '/pte/provision')).body.rows.some((x) => x.account === fsId), 'no longer listed');
+  // ready bell once (the server's own minute sweep may have sent it already: still exactly one)
+  await OP.bells(); await OP.bells();
+  assert.equal(await bells(OP.READY(fsId).title), 1); assert.equal(await bells(OP.WAIT(fsId).title), 1);
+});
+
+test('requeue when the engine already has the account (a 201 that was lost): matched and opened, never a second account', async () => {
+  const fsId = 'PTEOPEN2-' + Date.now(); const o = Object.assign(await failedOpening(fsId), { fs: fsId }); made.push(o);
+  const cr = await fetch(FAKE + '/v1/accounts', { method: 'POST', headers: { authorization: 'Bearer ' + PTOK, 'content-type': 'application/json' }, body: JSON.stringify(o.body) });
+  assert.ok([200, 201].includes(cr.status));
+  const ok = await api('admin', 'POST', `/pte/provision/${o.trade}/requeue`, { reason: 'qa requeue existing', confirm: true });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(await until(async () => db.one("SELECT 1 FROM trade_accounts WHERE id=$1 AND status='active'", [o.trade])), 'opened');
+  const via = await db.one("SELECT meta FROM audit WHERE action='pte.provision.done' AND target=$1 ORDER BY id DESC LIMIT 1", [fsId]);
+  assert.ok(['replay', 'conflict_match', 'create', 'journal'].includes(via.meta.via), JSON.stringify(via.meta));
+  // a ready bell only follows a wait bell (the purchase already said ready): none here unless the server's sweep sent a wait bell first
+  await OP.bells();
+  const n = async (t) => (await db.one('SELECT count(*)::int n FROM notifications WHERE user_id=$1 AND title=$2', [o.user, t])).n;
+  assert.equal(await n(OP.READY(fsId).title), await n(OP.WAIT(fsId).title));
+});
+
+test('Engine Rules Check: the read-back state of opened accounts (lane A) is listed for the board readers', async () => {
+  const fsId = 'PTECHK-' + Date.now(); const o = Object.assign(await failedOpening(fsId), { fs: fsId }); made.push(o);
+  const diff = { diffs: [{ field: 'config.maxLeverage', sent: 10, held: 20 }], extra: [{ field: 'config.inactivityDays', held: 30 }], omitted: [] };
+  await db.q("UPDATE pte_provision SET status='done', verify='mismatch', verify_diff=$2, verified_at=now() WHERE id=$1", [o.pid, JSON.stringify(diff)]);
+  await db.q("UPDATE trade_accounts SET status='active' WHERE id=$1", [o.trade]);
+  const r = await api('finance', 'GET', '/pte/provision'); assert.equal(r.status, 200);
+  const c = r.body.checks; assert.ok(c.counts.mismatch >= 1);
+  const row = c.rows.find((x) => x.account === fsId); assert.ok(row, 'listed'); assert.equal(row.state, 'mismatch');
+  assert.deepEqual(row.diffs.map((d) => d.field), ['config.maxLeverage', 'config.inactivityDays']); assert.equal(row.diffs[1].extra, true);
+  assert.ok(!r.body.rows.some((x) => x.account === fsId), 'an open account is not in the opening list');
+  assert.equal((await api('support', 'GET', '/pte/provision')).status, 403);
 });

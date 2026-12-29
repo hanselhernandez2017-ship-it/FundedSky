@@ -121,14 +121,16 @@ function startBoard(root) {
     if (res.status === 404 && err === 'Not found') return { ok: false, missing: true, error: 'This part of the trading engine controls is not available on the server yet.' };
     return { ok: false, error: err, uncertain: !!(j && j.uncertain) };
   }
-  const D = { status: null, deliveries: null, flags: null, usage: null, rate: null };
-  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage', rate: '/rate' };
+  const D = { status: null, deliveries: null, flags: null, usage: null, rate: null, recon: null, opening: null };
+  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage', rate: '/rate', recon: '/reconcile', opening: '/provision' };
+  // Read from our own database: shown whether or not the engine is connected
+  const LOCALK = ['recon', 'opening'];
   const typing = () => { const a = document.activeElement; return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
   async function load(k, quiet) { const x = await call(PATHS[k]); if (!x.ok && quiet && D[k] && D[k].ok) return; D[k] = x; if (!(quiet && (S.drawer || typing()))) render(); }
   // The status comes first: with no engine connected the other lists are not asked for
   const off = () => !!(D.status && D.status.ok && D.status.data.connected === false);
   const admin = F.can(); const risk = F.can('risk');
-  const loadAll = async () => { await load('status'); if (!off()) Object.keys(PATHS).filter((k) => k !== 'status' && (k !== 'flags' || risk)).forEach((k) => load(k)); };
+  const loadAll = async () => { await load('status'); LOCALK.forEach((k) => load(k)); if (!off()) Object.keys(PATHS).filter((k) => k !== 'status' && !LOCALK.includes(k) && (k !== 'flags' || risk)).forEach((k) => load(k)); };
   setTimeout(loadAll, 0);
   setInterval(() => { if (root.isConnected) load('status', true); }, 30000);
   // request rate: memory only on the server, so every 10 s is cheap
@@ -148,7 +150,7 @@ function startBoard(root) {
   const word = (s) => String(s || '').replace(/_/g, ' ').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
   const onlyAdmins = (what) => `<p class="hint">Only admins can ${what}.</p>`;
   // Loading, not available and error states of one part of the page; '' when there is data to show
-  const gate = (k, what) => { const x = D[k]; if (k !== 'status' && off()) return cb('<div class="empty">Connect the trading engine to see this.</div>'); if (!x) return cb(`<div class="empty">Loading ${what}…</div>`); if (x.ok) return ''; return cb(`<div class="empty"><b>${x.missing ? 'Not Available Yet' : 'Could Not Load'}</b><p class="hint">${esc(x.error)}</p><p><button class="pill sm" data-act="reload" data-k="${k}">Try Again</button></p></div>`); };
+  const gate = (k, what) => { const x = D[k]; if (k !== 'status' && !LOCALK.includes(k) && off()) return cb('<div class="empty">Connect the trading engine to see this.</div>'); if (!x) return cb(`<div class="empty">Loading ${what}…</div>`); if (x.ok) return ''; return cb(`<div class="empty"><b>${x.missing ? 'Not Available Yet' : 'Could Not Load'}</b><p class="hint">${esc(x.error)}</p><p><button class="pill sm" data-act="reload" data-k="${k}">Try Again</button></p></div>`); };
   const gcard = (title, lab, k, what, body, extra = '') => card(title, lab, gate(k, what) || body(), extra);
   // ---------- views ----------
   function vStatus() {
@@ -162,7 +164,7 @@ function startBoard(root) {
       ${tiles([['New Accounts', MODES[mode()] || '—', 'Who gets the new engine', '', 'mode'], ['Waiting Webhooks', num2(h.pending), h.lastDeliveredAtMs ? 'Last delivered ' + esc(at(h.lastDeliveredAtMs)) : 'Nothing delivered yet', '', 'webhook'], ['Dead Webhooks', num2(h.dead), 'Gave up after retries', h.dead ? 'bad' : '', 'webhook'], ['Events to Apply', num2(inbox.open), inbox.retrying ? num2(inbox.retrying) + ' being retried' : 'Received, waiting to be applied']])}
       <div class="two">${card('Connection', '', cb(kv([['Environment', esc(word(s.environment) || '—')], ['Engine Health', partB(eng('health'), 'Healthy', 'Failing')], ['Engine Ready', partB(eng('ready'), 'Ready', 'Not Ready')], ['Tenant ID', s.tenantSet ? 'Saved' : 'Not set'], ['Webhook Secret', secretWord()]])))}
       ${card('Accounts on the Engine', '', cb(counts(L.accounts, 'No accounts on the engine yet.')))}</div>
-      ${card('Account Opening Queue', L.provisionOldest ? 'Oldest waiting: ' + esc(F.ago(L.provisionOldest)) : '', cb(counts(L.provision, 'Nothing in the queue.')))}
+      ${card('Account Opening Queue', L.provisionOldest ? 'Oldest waiting: ' + esc(F.ago(L.provisionOldest)) : '', cb(counts(L.provision, 'Nothing in the queue.')), openRows().length ? `<button class="pill sm" style="margin-left:auto" data-act="go" data-v="opening">${num2(openRows().length)} Need a Person</button>` : '')}
       ${vRate()}
       ${vDiag()}
       ${card('Trading Restrictions', 'Set by us or by the engine operator', ctl.length ? table(['Mode', 'Market', 'Set By', 'Reason', 'Since'], ctl.map((c) => [b(word(c.mode), c.mode === 'CLOSE_ONLY' ? 'draft' : 'err'), esc(c.instrumentId || 'All Markets'), esc(c.setBy === 'OPERATOR' ? 'Engine Operator' : 'FundedSky') + (c.allPlatforms ? ' · all platforms' : ''), esc(c.reason || ''), c.tsUs ? at(c.tsUs / 1000) : '—']), { cls: 'wrapm' }) : cb(`<div class="empty">${rs && rs.ok ? 'No restrictions. All markets are open.' : 'Not reported.'}</div>`))}`;
@@ -244,6 +246,70 @@ function startBoard(root) {
     return `${ph('Usage', 'What we use on the engine each day. The engine bills by usage.')}
       ${gcard('By Day', u.from && u.to ? `${esc(u.from)} to ${esc(u.to)}` : '', 'usage', 'usage', () => (days.length ? table(['Day', ['Accounts Opened', 'num'], ['Active Accounts', 'num'], ['Orders', 'num'], ['Fills', 'num'], ['Liquidations', 'num'], ['Payouts', 'num'], ['API Requests', 'num'], ['API Errors', 'num']], days.map((d) => [esc(d.day)].concat(['accountsCreated', 'activeAccounts', 'ordersAccepted', 'fills', 'liquidations', 'payoutsRequested', 'apiRequests', 'apiErrors'].map((k) => num2(d[k]))))) : cb('<div class="empty">No usage yet.</div>')))}`;
   }
+
+  // ---------- reconciliation: the nightly comparison of every engine account with our copy (kv pte.reconcile.report) ----------
+  const rec = () => (D.recon && D.recon.ok ? D.recon.data : {});
+  const SEV = { high: ['High', 'err', 0], medium: ['Medium', 'draft', 1], low: ['Low', 'plain', 2] };
+  const cap1 = (t) => { const x = String(t || ''); return x ? x[0].toUpperCase() + x.slice(1) : '—'; };
+  const val = (v) => (v == null || v === '' ? '—' : typeof v === 'number' ? Number(v).toLocaleString('en-US', { maximumFractionDigits: 6 }) : esc(String(v)));
+  const acctCell = (fs, ext) => (fs ? XL('Users', 'acct?id=' + encodeURIComponent(fs), `<span class="mono">${esc(fs)}</span>`) + (ext ? `<div class="mono hint">${esc(ext)}</div>` : '') : ext ? `<span class="mono">${esc(ext)}</span>` : '<span class="hint">Engine-wide</span>');
+  const diffBadge = () => { const r = rec().report; return r && r.diffCount ? r.diffCount : null; };
+  const RC = { poll: null };
+  // after Run Check Now: read the report every 3 s until the new one is in (at most 5 minutes)
+  function pollRecon(since) {
+    clearTimeout(RC.poll); const t0 = Date.now();
+    const step = async () => { await load('recon', true); const d = rec(); const r = d.report; const fresh = r && Date.parse(r.at) >= since - 1000;
+      if ((fresh && !d.running) || Date.now() - t0 > 300000 || !root.isConnected) { RC.poll = null; render(); return; } RC.poll = setTimeout(step, 3000); };
+    RC.poll = setTimeout(step, 1500); render();
+  }
+  function vRecon() {
+    const d = rec(); const r = d.report; const busy = !!(d.running || RC.poll);
+    const btn = risk ? `<button class="pill" data-act="askRecon" ${busy ? 'disabled' : ''}>${busy ? 'Checking…' : 'Run Check Now'}</button>` : '';
+    const head = ph('Reconciliation', 'Every night after 03:00 UTC each engine account is compared with our copy: status, balance, fills, payouts and openings. It reports; nothing is changed automatically.', btn);
+    const g = gate('recon', 'the last check'); if (g) return head + `<div class="card m0">${g}</div>`;
+    const note = risk ? '' : '<p class="hint">Only Risk and admins can run a check.</p>';
+    if (!r) return head + card('Last Check', busy ? b('Running', 'draft') : '', cb(`<div class="empty"><b>No Check Yet</b><p class="hint">The first check runs after 03:00 UTC once an account is on the engine${risk ? ', or run one now' : ''}.</p></div>${note}`));
+    const diffs = (r.diffs || []).slice().sort((x, y) => (SEV[x.severity] || SEV.low)[2] - (SEV[y.severity] || SEV.low)[2]);
+    const behind = Array.isArray(r.behind) ? r.behind.length : 0; const errs = Array.isArray(r.errors) ? r.errors : [];
+    const lab = busy ? b('Running', 'draft') : r.ok ? b('All Match', 'live') : b(num2(r.diffCount) + (r.diffCount === 1 ? ' Difference' : ' Differences'), r.diffCount ? 'err' : 'draft');
+    const sum = cb(kv([['Ran', esc(at(r.at)) + (r.tookMs != null ? ` <span class="hint">· took ${num2(Math.round(r.tookMs / 100) / 10)} s</span>` : '')], ['Our Engine Accounts', num2(r.accounts)], ['On the Engine', num2(r.engineAccounts)], ['Compared', num2(r.compared)], ['Busy, Compared Next Time', num2(behind)], ['Differences', num2(r.diffCount), r.diffCount ? 'bad' : ''], ['Reads That Failed', num2(errs.length), errs.length ? 'bad' : '']]) + note);
+    const errBar = errs.length ? `<div class="stbar warn"><i></i><b>${errs.length === 1 ? 'One Read Failed' : num2(errs.length) + ' Reads Failed'}</b><span class="hint">${esc(errs.slice(0, 3).join(' · '))}${errs.length > 3 ? ' …' : ''}</span></div>` : '';
+    const rows = diffs.map((x) => { const sv = SEV[x.severity] || SEV.low; return [acctCell(x.fs, x.ext), esc(cap1(x.what)), `<span class="mono">${val(x.ours)}</span>`, `<span class="mono">${val(x.engine)}</span>`, b(sv[0], sv[1])]; });
+    const more = r.diffCount > diffs.length ? `Showing ${num2(diffs.length)} of ${num2(r.diffCount)}` : '';
+    return `${head}${card('Last Check', lab, sum)}${errBar}${card('Differences', more || (diffs.length ? 'Most serious first' : ''), table(['Account', 'Field', 'Ours', 'Engine', 'Severity'], rows, { cls: 'wrapm rcdiff', empty: 'No differences.' }))}`;
+  }
+  // ---------- account opening: failed or stuck engine account openings, with Requeue ----------
+  const openRows = () => (D.opening && D.opening.ok ? list(D.opening.data, 'rows') : []);
+  const ageTxt = (s) => { s = Math.max(0, Number(s) || 0); const m = Math.floor(s / 60); const hh = Math.floor(m / 60); const dd = Math.floor(hh / 24); return dd ? dd + ' d ' + (hh % 24) + ' h' : hh ? hh + ' h ' + (m % 60) + ' min' : m + ' min'; };
+  const kL = (v) => (v ? '$' + (v >= 1000 ? Math.round(v / 100) / 10 + 'K' : v) : '');
+  const OST = { failed: ['Failed', 'err'], pending: ['Waiting for Engine', 'draft'], queued: ['Retrying', 'draft'] };
+  // read-back of opened accounts (server/pte/provision.js checkOf states)
+  const CST = { ok: ['Engine Rules Verified', 'live'], mismatch: ['Mismatch', 'err'], unread: ['Unread', 'draft'], checking: ['Checking', 'draft'] };
+  const chk = () => (D.opening && D.opening.ok && D.opening.data.checks) || null;
+  const chkRows = () => ((chk() || {}).rows || []);
+  const shortV = (v) => { if (v == null) return 'nothing'; const t = typeof v === 'string' ? v : JSON.stringify(v); return t.length > 60 ? t.slice(0, 57) + '…' : t; };
+  function vChecks() {
+    const c = chk(); if (!c) return '';
+    const n = c.counts || {}; const rows = chkRows();
+    const sum = cb(kv([[b(CST.ok[0], 'live'), num2(n.ok)], [b(CST.mismatch[0], 'err'), num2(n.mismatch), n.mismatch ? 'bad' : ''], [b(CST.unread[0], 'draft'), num2(n.unread)], [b(CST.checking[0], 'draft'), num2(n.checking)]]) + '<p class="hint">After an account opens we read back the rules the engine holds and compare them with what we sent. A difference is reported only: the account keeps trading and nothing is changed.</p>');
+    const tb = rows.length ? table(['Account', 'Trader', 'Plan', 'Result', 'What Differs', 'Checked'], rows.map((x) => { const s0 = CST[x.state] || [word(x.state), 'plain'];
+      const what = x.state === 'unread' ? `<span class="hint">${esc(x.error || 'Could not be read back.')}</span>` : x.diffs.map((d) => `<div><span class="mono">${esc(d.field)}</span> <span class="hint">engine ${esc(shortV(d.held))}, we sent ${esc(d.extra ? 'nothing' : shortV(d.sent))}</span></div>`).join('') || '—';
+      return [acctCell(x.account, x.ext), x.trader ? `<a class="lnk" href="${esc(F.userHref(x.trader.tid || x.trader.id))}">${esc(x.trader.name)}</a>` : '—', esc([x.plan, kL(x.size)].filter(Boolean).join(' ')) || '—', b(s0[0], s0[1]), what, esc(at(x.at))]; }), { cls: 'wrapm opq rbchk' }) : '';
+    return '<div style="margin-top:14px">' + card('Engine Rules Check', rows.length ? num2(rows.length) + (rows.length === 1 ? ' account needs a look' : ' accounts need a look') : 'Every checked account matches', sum + tb) + '</div>';
+  }
+  function vOpening() {
+    const lateMin = (D.opening && D.opening.ok && D.opening.data.lateMin) || 10;
+    const head = ph('Account Opening', `New engine accounts that failed to open, or are still not open ${lateMin} minutes after the purchase. Requeue sends the same opening request again, so it can never open a second account. The trader is told in their bell. A refund stays with Finance.`, '<button class="pill" data-act="reload" data-k="opening">Refresh</button>');
+    const rows = openRows();
+    const body = () => (rows.length ? table(['Account', 'Order', 'Trader', 'Plan', 'Status', 'Problem', ['Age', 'num'], ''], rows.map((x) => { const s0 = OST[x.status] || [word(x.status), 'plain'];
+      return [acctCell(x.account, x.ext), x.order ? `<span class="mono">${esc(x.order)}</span>${x.phase2 ? '<div class="hint">Phase 2</div>' : ''}${x.orderStatus && x.orderStatus !== 'paid' ? `<div class="hint">${esc(word(x.orderStatus))}</div>` : ''}` : '<span class="hint">—</span>',
+        x.trader ? `<a class="lnk" href="${esc(F.userHref(x.trader.tid || x.trader.id))}">${esc(x.trader.name)}</a>` : '—', esc([x.plan, kL(x.size)].filter(Boolean).join(' ')) || '—',
+        b(s0[0], s0[1]) + `<div class="hint">${num2(x.tries)} ${x.tries === 1 ? 'try' : 'tries'}${x.requeuedAt ? ' · requeued ' + esc(F.ago(x.requeuedAt)) : ''}</div>`,
+        `<span class="hint" style="word-break:break-word">${esc(x.error || '—')}</span>`, esc(ageTxt(x.ageSec)),
+        risk ? (x.canRequeue ? `<button class="pill sm" data-act="askRequeue" data-id="${esc(x.trade)}" data-k="${esc(x.account || x.ext)}">Requeue</button>` : `<span class="hint" title="${esc(x.why || '')}">Not Now</span>`) : ''];
+    }), { cls: 'wrapm opq', empty: 'No failed or stuck openings.' }) : cb('<div class="empty">No failed or stuck openings.</div>'));
+    return `${head}${gcard('Failed or Stuck Openings', rows.length ? num2(rows.length) + (rows.length === 1 ? ' account' : ' accounts') : '', 'opening', 'openings', body)}${risk ? '' : '<p class="hint" style="margin-top:12px">Only Risk and admins can requeue an opening.</p>'}${vChecks()}`;
+  }
   // ---------- confirm drawer ----------
   const ask = (o) => { S.drawer = Object.assign({ id: 'confirm', reason: '', err: '', busy: false }, o); return 1; };
   const reasonField = (d, label, need) => `<div class="fl"><label for="why">${label}</label><textarea id="why" rows="3" maxlength="1000" placeholder="${need ? 'Required. Kept in the audit log.' : 'Optional'}">${esc(d.reason)}</textarea></div>`;
@@ -259,6 +325,7 @@ function startBoard(root) {
     else if (S.drawer === d) S.drawer = null;
     toast(x.data.pending ? 'Sent. The engine has not confirmed it yet.' : d.done);
     (d.reload || []).forEach((k) => load(k));
+    if (d.then) d.then(x.data);
   }
   // ---------- one account: status and trading mode (our mirror) ----------
   const TMODE = { OPEN: 'Open', CLOSE_ONLY: 'Close Only', CLOSED: 'Closed', NOT_OPEN_YET: 'Not Open Yet' };
@@ -286,8 +353,8 @@ function startBoard(root) {
     return kv(rows) + (err && !now ? `<p class="dn" role="alert">${esc(err)}</p>` : '') + (d.sent && d.settled && now && now.mode !== d.want ? '<p class="hint">The engine has not reported the change yet. Open this again in a moment to check.</p>' : '');
   };
   const APP = { title: 'Trading Engine', stats: () => [['New Accounts', MODES[mode()] || '—'], ['Environment', esc(word(st().environment) || '—')], ['Webhook Secret', secretWord()]],
-    areas: [{ h: 'Engine' }, { id: 'ov', n: 'Status', tabs: [['status', 'Status']] }, { id: 'md', n: 'Rollout', tabs: [['mode', 'Rollout']] }, { id: 'wh', n: 'Webhook', b: () => (hook() || {}).dead || null, bad: true, tabs: [['webhook', 'Webhook']] }, { h: 'Accounts' }, { id: 'ac', n: 'Account Controls', tabs: [['accounts', 'Account Controls']] }, { id: 'fl', n: 'Risk Flags', b: () => openFlags().length || null, tabs: [['flags', 'Risk Flags']] }, { id: 'us', n: 'Usage', tabs: [['usage', 'Usage']] }],
-    views: { status: vStatus, mode: vMode, webhook: vWebhook, accounts: vAccounts, flags: vFlags, usage: vUsage },
+    areas: [{ h: 'Engine' }, { id: 'ov', n: 'Status', tabs: [['status', 'Status']] }, { id: 'md', n: 'Rollout', tabs: [['mode', 'Rollout']] }, { id: 'wh', n: 'Webhook', b: () => (hook() || {}).dead || null, bad: true, tabs: [['webhook', 'Webhook']] }, { id: 'rc', n: 'Reconciliation', b: diffBadge, bad: true, tabs: [['recon', 'Reconciliation']] }, { h: 'Accounts' }, { id: 'op', n: 'Account Opening', b: () => (openRows().length + chkRows().filter((x) => x.state === 'mismatch').length) || null, bad: true, tabs: [['opening', 'Account Opening']] }, { id: 'ac', n: 'Account Controls', tabs: [['accounts', 'Account Controls']] }, { id: 'fl', n: 'Risk Flags', b: () => openFlags().length || null, tabs: [['flags', 'Risk Flags']] }, { id: 'us', n: 'Usage', tabs: [['usage', 'Usage']] }],
+    views: { status: vStatus, mode: vMode, webhook: vWebhook, recon: vRecon, opening: vOpening, accounts: vAccounts, flags: vFlags, usage: vUsage },
     route: (hv, P) => { if (hv === 'accounts' && P.acct) S.acct = P.acct.slice(0, 64); },
     click: (a, el, id, k) => { switch (a) {
       case 'refresh': loadAll(); return 0;
@@ -302,6 +369,8 @@ function startBoard(root) {
         ask({ title: v[0], acct, want, text: v[1], ok: v[0], danger: k === 'FLATTEN' || k === 'CLOSE', need: true, path: `/account/${enc}/${k === 'CLOSE' ? 'close' : 'trading'}`, body: (reason) => (k === 'CLOSE' ? { reason } : { mode: k, reason }), done: k === 'CLOSE' ? 'Account closed' : k === 'FLATTEN' ? 'Flatten sent' : k === 'OPEN' ? 'Trading opened' : 'Set to close only' });
         lookUp(S.drawer); return 1; }
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
+      case 'askRecon': return ask({ title: 'Run Check Now', text: 'Compares every engine account with our copy now, the same check that runs each night. It only reads: nothing is changed. It can take a few minutes; Risk gets the usual alert if anything differs.', ok: 'Run Check Now', path: '/reconcile/run', body: () => ({}), done: 'Check started. The report shows here when it finishes.', then: (r) => pollRecon(Date.parse(r.at) || Date.now()) });
+      case 'askRequeue': return ask({ title: 'Requeue Account Opening', text: `Sends the same opening request for ${k} to the engine again. If the engine already has this account with the same settings it is marked open; it can never open a second account. The trader gets a bell when it opens. No refund is made.`, ok: 'Requeue', need: true, path: `/provision/${encodeURIComponent(id)}/requeue`, body: (reason) => ({ reason }), done: 'Requeued. The engine is being asked again.', reload: ['opening', 'status'], then: () => { [3000, 8000].forEach((ms) => setTimeout(() => { if (root.isConnected) load('opening', true); }, ms)); } });
       case 'doAsk': submit(); return 0;
       default: return 0; } },
     drawer: (d) => { const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };

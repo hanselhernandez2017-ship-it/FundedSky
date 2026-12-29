@@ -8,6 +8,8 @@
 //              flags: risk          diagnostics: admins only
 //   changes    test-webhook, redrive: risk          flags review: risk
 //              register-webhook, mode, account trading, account close: admins only
+//   lane C     reconcile (report), provision (failed or late openings): the board's readers (risk, finance)
+//              reconcile/run (Run Check Now), provision/:tradeId/requeue: risk (and admins). Support does not open this board.
 // Every change needs confirm: true; mode, trading and close also need a reason (3+ characters). Each change, and each change the
 // engine refused or may not have done, writes one audit row (pte.*) with the staff member, the reason and the engine's code.
 //
@@ -42,6 +44,22 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const client = () => require('./client');
 const CTL = () => require('./control');
+const RECON = () => require('./reconcile');
+const OPEN = () => require('./opening');
+// Run Check Now. Lane B (engine-reconcile-plus) adds reconcile.runNow(), which takes the reconcile lease itself: when it is merged,
+// switch this one line to  const runCheck = () => RECON().runNow();
+const runCheck = () => RECON().nightly();
+const RUN_LEASE = 'pte.reconcile.run';
+const RUN_STALE_SEC = 120;
+// How much a nightly difference matters, for the Reconciliation table. A severity the report already carries wins (lane B may add it).
+// high: money, status or an account that exists on one side only; medium: counts and records that should follow; low: the rest.
+const SEV_HIGH = /^(status|account phase|balance|payout|pending payout|approved payouts|missing on the engine|on the engine but not|provisioning failed|our cursor is ahead|closed here with engine events)/;
+const SEV_MED = /^(fills count|engine status we recorded|provisioning late|dead webhook|payouts in engine review|engine sent no lastSequence|no engine account id)/;
+function severityOf(d) {
+  if (d && ['high', 'medium', 'low'].includes(d.severity)) return d.severity;
+  const w = String((d && d.what) || '');
+  return SEV_HIGH.test(w) ? 'high' : SEV_MED.test(w) ? 'medium' : 'low';
+}
 // An error from server/pte/client.js (the engine refused, timed out or is not connected), not one of ours (bad())
 const isEng = (e) => !!e && e instanceof client().HttpError;
 const PLATFORM = { role: 'platform', subject: ids.PLATFORM };
@@ -238,6 +256,44 @@ module.exports = function mount(r, h, deps = {}) {
 
   // GET /pte/mode: which new prop accounts open on the engine
   r.get('/pte/mode', h(async (req) => { needRead(req.user); return readMode(); }));
+
+  // ---------- reconciliation (server/pte/reconcile.js) ----------
+  // GET /pte/reconcile: the last report (kv pte.reconcile.report) with a severity on each difference, and whether a check is running
+  r.get('/pte/reconcile', h(async (req) => {
+    needRead(req.user);
+    const [rep, run] = await Promise.all([RECON().report(), db.one("SELECT v->>'at' AS at FROM kv WHERE k=$1", [RUN_LEASE])]);
+    const running = !!(run && run.at && Date.now() - Date.parse(run.at) < RUN_STALE_SEC * 1000);
+    return { report: rep ? Object.assign({}, rep, { diffs: (Array.isArray(rep.diffs) ? rep.diffs : []).map((d) => Object.assign({}, d, { severity: severityOf(d) })) }) : null, running };
+  }));
+
+  // POST /pte/reconcile/run { confirm: true }: run the full check now, in the background (it reads every engine account). One at a
+  // time across instances (lease). Reads only: it changes no account. Audited pte.reconcile.run; the check writes pte.reconcile.
+  r.post('/pte/reconcile/run', h(async (req, res) => {
+    need(req.user, 'risk'); confirmed(req.body);
+    const L = await require('../lease').acquire(RUN_LEASE, { staleSec: RUN_STALE_SEC, maxSec: 900 });
+    if (!L) bad('A check is already running. Its report shows here when it finishes.', 409);
+    await core.audit(req.user.id, 'pte.reconcile.run', 'pte', { by: req.user.id });
+    const go = () => runCheck();
+    Promise.resolve().then(() => (db.job ? db.job(go) : go()))
+      .catch(async (e) => { console.error('[pte] reconcile run', e && e.message); await core.audit(req.user.id, 'pte.reconcile.run.failed', 'pte', { error: String((e && e.message) || e).slice(0, 200) }).catch(() => {}); })
+      .finally(() => L.release());
+    res.status(202);
+    return { ok: true, started: true, at: new Date().toISOString() };
+  }));
+
+  // ---------- account opening (server/pte/opening.js) ----------
+  // GET /pte/provision: openings that failed, or are still not open 10 minutes after the purchase; and the read-back of opened
+  // accounts (checks: Engine Rules Verified / Mismatch / Unread, server/pte/provision.js lane A)
+  r.get('/pte/provision', h(async (req) => { needRead(req.user); const [rows, checks] = await Promise.all([OPEN().list(), OPEN().checks()]); return { lateMin: OPEN().LATE_MIN, rows, checks }; }));
+
+  // POST /pte/provision/:tradeId/requeue { reason, confirm: true }: send the same opening request again (never a second account).
+  // No refund here: a refund stays a staff action on the order (owner Q1).
+  r.post('/pte/provision/:tradeId/requeue', h(async (req) => {
+    need(req.user, 'risk'); const b = req.body || {}; confirmed(b);
+    const reason = reasonOf(b);
+    const id = posId(req.params.tradeId); if (!id) bad('That account opening was not found.', 404);
+    return OPEN().requeue(id, req.user, reason);
+  }));
 
   // ---------- webhook ----------
   // POST /pte/register-webhook { confirm: true, rotate?: true }: points the engine at our /api/hooks/pte and saves the signing secret
