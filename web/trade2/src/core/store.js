@@ -4,6 +4,7 @@
    Keys used by the shell and areas (add new keys in your area's README section, prefix area-private ones):
      layout      'desktop' | 'phone'            set by the shell from the window width
      theme       'dark' | 'light'               set by core/theme.js
+     themeRev    counter, bumps when the page is shown again from the back/forward cache: canvases repaint
      screen      'trade' | 'markets' | 'portfolio' | 'account'   set by the router (phone screens; desktop is always trade)
      session     { signedIn, user }              set by main.js from engine 'session'
      market      market id, e.g. 'BTC-USD'      set by the router

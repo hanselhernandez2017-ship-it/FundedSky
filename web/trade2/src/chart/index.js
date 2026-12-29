@@ -56,11 +56,6 @@ function themeTokens(theme) {
   return { ...x, sf: isDark(x) ? x.bg : x.p1 };
 }
 
-/* Legend interval in TradingView's style: minutes as a number ("15"), the rest as labels ("1H", "1D"). */
-function tfShort(tf) {
-  return /^\d+m$/.test(tf) ? tf.slice(0, -1) : calc.TFS[tf].label;
-}
-
 function crossTime(t, tf) {
   const d = new Date(t * 1000);
   const day = DAYS[d.getUTCDay()] + ' ' + d.getUTCDate() + ' ' + MON[d.getUTCMonth()];
@@ -346,7 +341,7 @@ function mountChart(el, ctx, opts) {
     });
   }
 
-  /* ---------- legend (polish §4.1): "BTC-USD · 15 · FundedSky" + live dot + O H L C and change; phone shows O and C.
+  /* ---------- legend (polish §4.1): "BTC-USD · 15m" + live dot + O H L C and change; phone shows O and C.
      Indicator rows only when the trader added indicators. A text halo in the surface colour keeps candles from cutting
      through it; its right edge stops before the price scale (--psw, set by the rAF loop). ---------- */
   function buildLegend() {
@@ -359,7 +354,7 @@ function mountChart(el, ctx, opts) {
     const more = main0.length > 4 && !legend.dataset.open ? main0.length - 3 : 0;
     const shownRows = more ? main0.slice(0, 3) : main0;
     const conn = ctx.store.get().conn;
-    legend.innerHTML = '<div class="ch-l1">' + coinIcon(m, 16) + '<b class="ch-lsym">' + esc(pairName(m.id)) + ' \u00b7 ' + tfShort(tf) + (ph ? '' : '<span class="ch-fsn"> \u00b7 FundedSky</span>') + '</b>'
+    legend.innerHTML = '<div class="ch-l1">' + coinIcon(m, 16) + '<b class="ch-lsym">' + esc(pairName(m.id)) + ' \u00b7 ' + calc.TFS[tf].label + '</b>'
       + '<i class="ch-ldot" data-live data-state="' + esc(conn ? conn.state : 'connecting') + '" title="' + liveWord(conn) + '"></i><span data-ohlc></span></div>'
       + (main0.length ? '<div class="ch-lrows' + (ph ? ' inline' : '') + '">' + shownRows.map(row).join('') + (more ? '<button class="ch-lmore" data-li="more">\u25be ' + more + ' More</button>' : '') + '</div>' : '');
     pkey = '';
@@ -421,7 +416,7 @@ function mountChart(el, ctx, opts) {
     });
   }
   /* Narrow charts (320 phones, 1024 desktops): before the line would be cut, drop High / Low and the change (t1), then
-     "FundedSky" and Open (t2), so Close never hides under the price scale. Runs when values change and on resize. */
+     Open (t2), so Close never hides under the price scale. Runs when values change and on resize. */
   function fitLegend() {
     const l1 = legend.firstChild;
     if (!l1 || !l1.classList) return;
@@ -494,7 +489,7 @@ function mountChart(el, ctx, opts) {
     const c = alpha(t.tx, isDark(t) ? 0.045 : 0.06);
     wm = LWC.createTextWatermark(pane, { horzAlign: 'center', vertAlign: 'center', lines: [
       { text: pairName(mkt().id), color: c, fontSize: ph ? 34 : 56, fontStyle: '650', fontFamily: '"Mona Sans", system-ui, sans-serif' },
-      { text: calc.TFS[tf].label + ' \u00b7 FundedSky', color: c, fontSize: ph ? 11 : 14, fontFamily: '"Mona Sans", system-ui, sans-serif' }
+      { text: calc.TFS[tf].label, color: c, fontSize: ph ? 11 : 14, fontFamily: '"Mona Sans", system-ui, sans-serif' }
     ] });
   }
   /* Normal scale: our own tick labels and grid (scale.js) so tags can hide the labels under them. Log / Percent: the
@@ -1317,7 +1312,7 @@ function mountChart(el, ctx, opts) {
     ctx.store.watch('prefs', () => overlay.sync()),
     ctx.store.watch('alerts', () => overlay.sync()),
     ctx.store.watch(['landscape', 'layout', 'phoneTab'], () => requestAnimationFrame(syncLand)),
-    ctx.store.watch('theme', (s) => {
+    ctx.store.watch(['theme', 'themeRev'], (s) => {
       t = themeTokens(s.theme);
       chart.applyOptions(chartOptions(t, tf, fmtPrice));
       applyCursor();
