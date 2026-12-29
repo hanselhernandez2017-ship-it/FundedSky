@@ -230,12 +230,23 @@ function create(deps) {
     for (const k of cache.keys()) { if (bytes <= o.cacheMax) break; if (k !== id) drop(k); }
   };
 
+  // { our id: ?v hash } of the current map (what server/trade/offered.js keeps in kv; no address, no image)
+  const snapshot = () => Object.fromEntries([...src].map(([id, s]) => [id, s.v]));
+  // a saved snapshot after a restart: listed at once, readable only after the next list read gives the addresses
+  function restore(map) {
+    if (src.size || !isObj(map)) return;
+    for (const [id, v] of Object.entries(map)) if (INS.ID_RE.test(id) && /^[0-9a-f]{12}$/.test(v)) src.set(id, { url: null, v });
+  }
+  // true for a restored logo whose address is not known yet
+  const pending = (mid) => { const id = keyOf(mid); return !!id && !src.get(id).url; };
+
   // pairs: [[our id, engine instrument], ...] for every instrument that became a market of ours
   function setList(pairs) {
     const next = new Map();
     for (const [id, x] of Array.isArray(pairs) ? pairs : []) { const p = pick(x); if (p && p.url) next.set(id, { url: p.url, kind: p.kind, field: p.field, v: hashOf(p.url) }); }
     for (const id of [...cache.keys()]) { const n = next.get(id); if (!n || n.url !== cache.get(id).url) drop(id); }
     src = next;
+    if (Array.isArray(pairs) && pairs.length && api.onList) api.onList(snapshot());
   }
   // the id whose logo a market shows: its own, or for a stock / index / commodity on a dex (XYZ-AAPL-PERP) its symbol's (AAPL-PERP)
   const keyOf = (id) => {
@@ -251,7 +262,7 @@ function create(deps) {
   // -> { type, body, v } or null (no logo, or the image could not be used; the reason is logged once per address)
   async function serve(mid) {
     const id = keyOf(mid); if (!id) return null;
-    const s = src.get(id); if (!s) return null;
+    const s = src.get(id); if (!s || !s.url) return null;
     const c = cache.get(id);
     if (c && c.url === s.url && o.now() < c.exp) return c.ok ? { type: c.type, body: c.body, v: s.v } : null;
     if (inflight.has(id)) return inflight.get(id);
@@ -276,7 +287,9 @@ function create(deps) {
   }
   const stats = () => ({ logos: src.size, cached: [...cache.values()].filter((c) => c.ok).length, failed: [...cache.values()].filter((c) => !c.ok).length, bytes });
   function clear() { src = new Map(); cache.clear(); inflight.clear(); bytes = 0; }
-  return { setList, has, url, serve, stats, clear };
+  const api = { setList, has, url, serve, stats, clear, snapshot, restore, pending, onList: null };
+  return api;
 }
 
+// the shared instance is the object create() returns (onList is set on it)
 module.exports = Object.assign(create(), { create, FIELDS, TYPES, MAX_BYTES, DATA_MAX, pick, check, describe, sniff, svgSafe, accept, fetchImage });

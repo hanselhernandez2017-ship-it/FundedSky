@@ -278,8 +278,15 @@ function mount(app, { h, limit }) {
   app.get('/api/trade/logo/:id', limit(300, 60000, 'trade-logo'), async (req, res) => {
     res.set({ 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox", 'Cross-Origin-Resource-Policy': 'same-site' });
     const id = clean(req.params.id, 60); let r = null;
-    try { r = INS.ID_RE.test(id) ? await LOGOS().serve(id) : null; } catch (e) { r = null; }
-    if (!r) return res.status(404).set('Cache-Control', 'public, max-age=300').type('text/plain').send('No logo for this market.');
+    let waiting = false;
+    try {
+      if (INS.ID_RE.test(id)) {
+        // listed from the saved map right after a restart: wait for the read that is under way, and do not let a browser keep the miss
+        if (LOGOS().pending(id)) await OFF().reading(5000);
+        waiting = LOGOS().pending(id); r = await LOGOS().serve(id);
+      }
+    } catch (e) { r = null; }
+    if (!r) return res.status(404).set('Cache-Control', waiting ? 'no-store' : 'public, max-age=300').type('text/plain').send('No logo for this market.');
     res.set('Cache-Control', 'public, max-age=86400').type(r.type).send(r.body);
   });
   app.get('/api/trade/ticker', P, h(async (req, res) => { const pa = await pteOf(req); if (pa) { priv(res, 2); return PTE().ticker(clean(req.query.m, 60), pa); } const ins = mkt(req.query.m); pub(res, 2); const F = FEED(); await ENG().controls(); const q = quoteOut(ins.id, F.quote(ins.id)); const s = await F.stats24(ins.id).catch(() => ({}));
