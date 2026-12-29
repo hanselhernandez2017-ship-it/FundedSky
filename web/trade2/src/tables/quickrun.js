@@ -4,12 +4,14 @@
    order of twice the position's size (Risk review §2.7), so it can't stop half way. */
 
 import { esc } from '../core/dom.js';
-import { size, price, usd, pairName } from '../core/format.js';
+import { size, price, orderUsd, pairName } from '../core/format.js';
 import { notify } from '../core/notify.js';
 import { report, send } from './editors.js';
 import { reasons, partSize, entryStop } from './quick.js';
 import { maySkip } from './oneclick.js';
-import { confirmOrder, makeClientId } from '../ticket/confirm.js';
+import { confirmOrder, makeClientId, oneClickCap } from '../ticket/confirm.js';
+import { roomShare } from '../core/risk.js';
+import { warnHedge } from '../copy/ticket.js';
 
 /* one action at a time per position, shared by every mount, and held for half a second after it, so a double click or a
    double tap cannot send twice */
@@ -91,13 +93,23 @@ export function reverse(ctx, accountId, pos, getEnv) {
     const done = r.order.filled;
     if (done < req.size - m.sizeStep / 2) notify('info', { title: 'Reverse: Partly Filled', body: 'Filled ' + size(done, m) + ' of ' + size(req.size, m) + ' ' + m.base + '. Check your positions.', tone: 'wa', market: now.market });
   });
+  /* Skip Reverse Confirmation (Trading Settings): the new position is an opening order, so it still asks when it is over the
+     One-Click Max Order or less than 25% of a loss limit is left */
+  let ask = '';
+  if (ctx.store.get().prefs.skipReverseConfirm) {
+    const a = ctx.account(accountId);
+    const share = a ? roomShare(a) : null;
+    if (!a || pos.size * pos.markPrice > oneClickCap(ctx, a) + 1e-6) ask = 'This Reverse is over your One-Click Max Order, so it asks first.';
+    else if (share != null && share < 0.25) ask = 'Less than 25% of your Daily Loss or Max Loss is left, so Reverse asks first.';
+    else { warnHedge(ctx, req, pos); go(); return; }
+  }
   const fee = 2 * pos.size * pos.markPrice * m.takerFee;
   confirmOrder(ctx, req, {
     source: 'reverse', forceConfirm: true, ref: pos.markPrice, position: pos,
     title: 'Reverse ' + pairName(pos.market) + ' ' + word(pos.side) + '?', pill: 'Reverse', tags: ['Market'],
     rows: [['Now', word(pos.side) + ' ' + size(pos.size, m) + ' ' + esc(m.base)], ['After', to + ' ' + size(pos.size, m) + ' ' + esc(m.base)],
-      ['Order', (req.side === 'buy' ? 'Buy ' : 'Sell ') + size(req.size, m) + ' ' + esc(m.base) + ' at market \u2248 ' + price(pos.markPrice, m)], ['Fee (Taker)', usd(fee)]],
-    note: 'One market order closes your ' + word(pos.side) + ' and opens a ' + to + ' of the same size. The new position has no Stop Loss or Take Profit. The price can move while it fills (slippage), and the new ' + to + ' may fill only in part.',
+      ['Order', (req.side === 'buy' ? 'Buy ' : 'Sell ') + size(req.size, m) + ' ' + esc(m.base) + ' at market \u2248 ' + price(pos.markPrice, m)], ['Fee (Taker)', orderUsd(fee)]],
+    note: (ask ? ask + ' ' : '') + 'One market order closes your ' + word(pos.side) + ' and opens a ' + to + ' of the same size. The new position has no Stop Loss or Take Profit. The price can move while it fills (slippage), and the new ' + to + ' may fill only in part.',
     yes: 'Close And Open ' + to
   }).then((ok) => { if (ok) go(); });
 }

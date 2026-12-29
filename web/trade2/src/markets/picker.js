@@ -12,8 +12,9 @@ import { starBtn, paintStar, toggleFav, STATUS_WORD } from './shared.js';
 import { mountWatchlist } from './watchlist.js';
 
 const CATS = [['favs', 'Watchlist'], ['all', 'All'], ['trending', 'Trending'], ['crypto', 'Crypto'], ['stocks', 'Stocks'], ['indices', 'Indices'], ['metals', 'Metals'], ['energy', 'Energy']];
-const COLS = [['market', 'Market'], ['last', 'Last Price'], ['chg', '24h Change'], ['vol', '24h Volume'], ['fund', 'Funding (1h)'], ['oi', 'Open Interest']];
+const COLS = [['market', 'Market'], ['last', 'Last Price'], ['chg', '24h Change'], ['vol', '24h Volume'], ['fund', 'Funding (1h)'], ['oi', 'Open Interest'], ['cap', 'Position Cap']];
 const TRENDING_N = 10;
+const money = (v) => (v > 0 ? compactUsd(v) : '\u2014');
 
 /* Tab and sort are remembered until the page is reloaded. */
 const memory = { cat: 'all', key: 'vol', dir: -1, picked: false };
@@ -33,12 +34,15 @@ export function mountPicker(el, ctx, opts) {
   let hi = -1;
   let shown = [];
   let tickers = new Map();
+  /* the most one position may be worth, per market, on the account on screen (the server's figure; none: a dash) */
+  let caps = {};
+  let gone = false;
 
   const hbtn = (k, label) => '<button type="button" data-sort="' + k + '">' + label + '<i aria-hidden="true"></i></button>';
   const thead = add
     ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + [['market', 'Market'], ['last', 'Last'], ['chg', '24h %']].map(([k, l]) => hbtn(k, l)).join('') + '</div>'
     : page
-    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
+    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + hbtn('oi', 'OI') + hbtn('cap', 'Cap') + '</span>' + '<span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
     : '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + COLS.map(([k, l]) => hbtn(k, l)).join('') + '</div>';
 
   el.innerHTML = '<div class="mk-top"><div class="mk-shead"><label class="mk-search">' + ICON.search
@@ -124,7 +128,18 @@ export function mountPicker(el, ctx, opts) {
     return '<div class="mk-row" role="row" id="' + uid + '-' + i + '" data-id="' + esc(m.id) + '" aria-current="' + (m.id === s.market) + '"><span role="gridcell">' + starBtn(ctx, m.id) + '</span>'
       + '<span class="mk-n" role="gridcell">' + coinIcon(m, page ? 28 : add ? 24 : 20) + '<span class="mk-nl"><b>' + esc(pairName(m.id)) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
       + (page ? '<span class="mk-pc" role="gridcell"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span>' : '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>')
-      + (page || add ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span>') + '</div>';
+      + (page || add ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span><span class="num mu" role="gridcell" data-k="cap"></span>') + '</div>';
+  }
+
+  /* the Add Markets sheet shows no cap column, so it does not ask */
+  async function readCaps() {
+    if (add || !ctx.engine.getCaps) return;
+    let next = null;
+    try { next = await ctx.engine.getCaps(ctx.store.get().session.signedIn ? ctx.store.get().accountId : null); } catch (e) { next = null; }
+    if (gone) return;
+    caps = next || {};
+    for (const [id, t] of tickers) t.cap = caps[id];
+    if (memory.key === 'cap' && bySort) render(); else paint();
   }
 
   function setHi(i, scroll) {
@@ -159,7 +174,7 @@ export function mountPicker(el, ctx, opts) {
       setText(c, pct(t.change24hPct));
       c.className = page ? 'num ' + (t.change24hPct >= 0 ? 'up' : 'dn') : tone(t.change24hPct);
       if (page) {
-        setText(r.querySelector('[data-k="meta"]'), memory.key === 'fund' ? 'Funding ' + funding(t.funding) : m.name + ' · Vol ' + compactUsd(t.volume24h));
+        setText(r.querySelector('[data-k="meta"]'), memory.key === 'fund' ? 'Funding ' + funding(t.funding) : memory.key === 'oi' ? m.name + ' · OI ' + money(t.openInterest) : memory.key === 'cap' ? m.name + ' · Cap ' + money(t.cap) : m.name + ' · Vol ' + compactUsd(t.volume24h));
         continue;
       }
       if (add) continue;
@@ -167,7 +182,8 @@ export function mountPicker(el, ctx, opts) {
       const f = r.querySelector('[data-k="f"]');
       setText(f, funding(t.funding));
       f.className = 'num ' + tone(t.funding);
-      setText(r.querySelector('[data-k="oi"]'), compactUsd(t.openInterest));
+      setText(r.querySelector('[data-k="cap"]'), money(t.cap));
+      setText(r.querySelector('[data-k="oi"]'), money(t.openInterest));
     }
   }
 
@@ -186,7 +202,8 @@ export function mountPicker(el, ctx, opts) {
   }
 
   const offs = [
-    ctx.engine.subscribe('tickers', {}, (all) => { const first = !tickers.size; tickers = new Map(all.map((t) => [t.market, t])); if (first) render(); else paint(); }),
+    ctx.engine.subscribe('tickers', {}, (all) => { const first = !tickers.size; tickers = new Map(all.map((t) => [t.market, { ...t, cap: caps[t.market] }])); if (first) render(); else paint(); }),
+    ctx.store.watch('accountId', readCaps),
     ctx.store.watch('feed', () => render()),
     ctx.store.watch('favs', () => {
       if (onList()) return;
@@ -223,5 +240,6 @@ export function mountPicker(el, ctx, opts) {
     })
   ];
   render();
-  return () => { if (undoList) undoList(); offs.forEach((f) => f()); };
+  readCaps();
+  return () => { gone = true; if (undoList) undoList(); offs.forEach((f) => f()); };
 }

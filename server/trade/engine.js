@@ -820,9 +820,9 @@ function create(o) {
   // What the order ticket shows for one market and account (acctId null: signed out): the highest leverage, whether the market is
   // thin and why, and for prop accounts the open-interest cap (percent, size and about how much in dollars). maxSlipPct: the ticket's
   // Max At Market walks its live book within this of the mid (maxAtMarket); engine (PTE) accounts do not send it.
-  async function limits(acctId, marketId) {
+  async function limits(acctId, marketId, row) {
     const c = await config(); const ins = INS.ID_RE.test(String(marketId || '')) ? inst(marketId) : null; if (!ins) bad('That market is not available.', 404);
-    const a = acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null; const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
+    const a = row || (acctId ? await db.one('SELECT * FROM trade_accounts WHERE id=$1', [acctId]) : null); const q = feed.quote(ins.id) || {}; const th = thinOf(ins);
     const out = { market: ins.id, maxLev: capOf(a || { kind: 'practice' }, ins), marketMaxLev: marketMaxLev(ins), thin: th, thinMaxLev: th ? thinLev() : null, thinOiPct: th && PROP(a) ? c.thinOiPct : null,
       execDelayMs: c.execDelayMs, depthWindowMs: c.depthWindowMs, maxSlipPct: c.maxSlipPct, maxNotional: c.maxPositionNotional, oiPct: null, oiCap: null, oiCapUsd: null };
     if (PROP(a)) {

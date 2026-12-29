@@ -42,7 +42,7 @@
 .mk-hd .x{display:none}
 .mk-hd.tight .mk-range{width:40px}
 .mk-tip{position:fixed;z-index:80;max-width:min(280px,calc(100vw - 16px));padding:8px 12px;background:var(--p2);border:1px solid var(--ln);border-radius:8px;box-shadow:var(--shadow);color:var(--t2);font-size:12px;line-height:1.45;pointer-events:none}
-.mk-pop{position:absolute;left:8px;top:calc(100% + 8px);z-index:40;width:min(800px,calc(100vw - 32px));height:520px;max-height:72vh;display:flex;flex-direction:column;background:var(--p2);border:1px solid var(--ln);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;animation:mkpop .15s var(--ease)}
+.mk-pop{position:absolute;left:8px;top:calc(100% + 8px);z-index:40;width:min(900px,calc(100vw - 32px));height:520px;max-height:72vh;display:flex;flex-direction:column;background:var(--p2);border:1px solid var(--ln);border-radius:12px;box-shadow:var(--shadow);overflow:hidden;animation:mkpop .15s var(--ease)}
 @keyframes mkpop{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:none}}
 .mk-pop>section{display:flex;flex-direction:column;min-height:0;flex:1}
 .mk-picker{display:flex;flex-direction:column;min-height:0;font-variant-numeric:normal}
@@ -67,7 +67,7 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 /* phone chips: 32px to look at, 44px to press */
 .mk-picker.page .mk-cats{gap:4px;padding:0 var(--gutter)}
 .mk-picker.page .mk-cats button{height:44px;min-width:44px;justify-content:center;padding:0 12px;font-size:13px;border:solid transparent;border-width:6px 0;border-radius:8px/14px;background-clip:padding-box}
-.mk-th,.mk-row{display:grid;grid-template-columns:28px minmax(0,2.6fr) .9fr .8fr .8fr .9fr .8fr;gap:8px;align-items:center;padding:0 12px}
+.mk-th,.mk-row{display:grid;grid-template-columns:28px minmax(0,2.6fr) .9fr .8fr .8fr .9fr .8fr .8fr;gap:8px;align-items:center;padding:0 12px}
 .mk-th{height:30px;font-size:11px;color:var(--mu);border-bottom:1px solid var(--ln2)}
 /* the header keeps the same scrollbar gutter as the rows, so the columns line up with or without a visible scrollbar */
 .mk-picker.pop .mk-th{overflow:hidden;scrollbar-gutter:stable}
@@ -271,3 +271,4 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 /* once the price block has scrolled away the compact price needs the bell's room; the bell is back at the top */
 .t2-phd.min .mk-bar .mk-bell{display:none}
 @media (max-width:374px){.mk-picker.add .mk-th,.mk-picker.add .mk-row{grid-template-columns:32px minmax(0,1fr) 68px 56px;gap:4px;padding:0 16px 0 7px}.mk-picker.add .mk-lev{display:none}.mk-picker.add .mk-star{width:32px}.mk-picker.add .mk-nl .pill{display:none}}
+@media (max-width:359px){.mk-thm{gap:6px}.mk-picker.page .mk-thm [data-sort=oi]{display:none}}

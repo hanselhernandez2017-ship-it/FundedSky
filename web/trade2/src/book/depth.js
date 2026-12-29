@@ -2,7 +2,7 @@
    buckets wide enough to cover the chosen range. Hovering (or dragging a finger sideways) reads price, size and cost. */
 
 import { on, rafThrottle, setText } from '../core/dom.js';
-import { price, size, usd, compactUsd } from '../core/format.js';
+import { price, size, orderUsd as usd, compactUsd } from '../core/format.js';
 import { tokens } from '../core/theme.js';
 import { roundTo } from '../engine/adapter.js';
 import { bookPrefs, setBookPrefs } from './prefs.js';

@@ -72,12 +72,25 @@ export function initKeys(root, ctx) {
     const pressed = combo(e);
     /* a timeframe being typed keeps its letters */
     const act = buf && /^[mhdw]$/i.test(e.key) ? null : actionFor(bindings((ctx.store.get().prefs || {}).hotkeys), pressed);
-    if (act && (act.id === 'search' || act.id === 'search2')) {
+    if (act && act.id.indexOf('search') === 0) {
       /* a Ctrl key searches from anywhere; with focus in the chart, "/" belongs to the chart (indicators, spec §5.5) */
       const ctrl = e.ctrlKey || e.metaKey;
       if ((ctrl || !typing) && !(inChart && pressed === '/')) { e.preventDefault(); search(); return; }
     }
     if (typing) return;
+    if (act && act.id === 'pnl') {
+      e.preventDefault();
+      clear();
+      const p = ctx.store.get().prefs || {};
+      if (!e.repeat) ctx.store.set({ prefs: { ...p, hidePnl: !p.hidePnl } });
+      return;
+    }
+    if (act && act.id === 'leverage') {
+      /* the ticket's own leverage button, so the same dialog and the same reasons it is off */
+      const b = root.querySelector('[data-mount="ticket"] [data-act="lev"][data-k="lev"]');
+      if (b) { e.preventDefault(); clear(); if (!e.repeat) b.click(); }
+      return;
+    }
     if (act && act.group === 'order' && trade(act.id, e, !!extraCell(t))) { e.preventDefault(); clear(); return; }
     if (act && act.id.indexOf('tf:') === 0) { e.preventDefault(); clear(); if (!e.repeat) setTf(t, act.id.slice(3)); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
