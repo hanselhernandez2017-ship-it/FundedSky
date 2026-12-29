@@ -190,9 +190,6 @@
 .ac-eqg+.ac-key{margin-top:var(--sp-8)}
 .ac-key i{display:inline-block;width:14px;border-top:1px dashed var(--mu)}
 .ac-key i.floor{border-color:var(--wa);margin-left:var(--sp-8)}
-.ac-l4{display:flex;align-items:flex-end;gap:8px;min-width:0}
-.ac-l4 .ac-l3{flex:1;min-width:0}
-.ac-mini{display:block;width:76px;height:24px;flex:0 0 auto}
 .ac-list .ac-line{border-top:1px solid var(--ln2);border-radius:0}
 .ac-list .ac-grp+.ac-line{border-top:0}
 .ac-foot{margin:0;padding:0 var(--sp-16) var(--sp-12);font-size:11px}

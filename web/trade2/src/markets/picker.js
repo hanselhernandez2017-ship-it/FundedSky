@@ -7,7 +7,6 @@ import { esc, on, setText } from '../core/dom.js';
 import { ICON } from '../core/icons.js';
 import { price, pct, funding, compactUsd, tone, pairName } from '../core/format.js';
 import { score, sortMarkets } from './search.js';
-import { paintSpark, REFRESH_MS } from './spark.js';
 import { coinIcon } from '../core/coins.js';
 import { starBtn, paintStar, toggleFav, STATUS_WORD } from './shared.js';
 import { mountWatchlist } from './watchlist.js';
@@ -39,8 +38,8 @@ export function mountPicker(el, ctx, opts) {
   const thead = add
     ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + [['market', 'Market'], ['last', 'Last'], ['chg', '24h %']].map(([k, l]) => hbtn(k, l)).join('') + '</div>'
     : page
-    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span></span><span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
-    : '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + COLS.map(([k, l]) => hbtn(k, l) + (k === 'chg' ? '<span class="mk-thc">24h Chart</span>' : '')).join('') + '</div>';
+    ? '<div class="mk-th" role="group" aria-label="Sort by"><span></span><span class="mk-thm">' + hbtn('market', 'Market') + hbtn('vol', 'Volume') + hbtn('fund', 'Funding') + '</span>' + '<span class="mk-thr">' + hbtn('last', 'Last') + hbtn('chg', '24h %') + '</span></div>'
+    : '<div class="mk-th" role="group" aria-label="Sort by"><span></span>' + COLS.map(([k, l]) => hbtn(k, l)).join('') + '</div>';
 
   el.innerHTML = '<div class="mk-top"><div class="mk-shead"><label class="mk-search">' + ICON.search
     + '<input type="search" placeholder="Search Markets" aria-label="Search markets" role="combobox" aria-expanded="true" aria-controls="' + uid + '" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="go">'
@@ -124,9 +123,7 @@ export function mountPicker(el, ctx, opts) {
     const name = '<span class="mu mk-nm"' + (page ? ' data-k="meta"' : '') + '>' + esc(m.name) + '</span>';
     return '<div class="mk-row" role="row" id="' + uid + '-' + i + '" data-id="' + esc(m.id) + '" aria-current="' + (m.id === s.market) + '"><span role="gridcell">' + starBtn(ctx, m.id) + '</span>'
       + '<span class="mk-n" role="gridcell">' + coinIcon(m, page ? 28 : add ? 24 : 20) + '<span class="mk-nl"><b>' + esc(pairName(m.id)) + '</b><span class="mk-lev">' + m.maxLeverage + '×</span>' + (st ? '<span class="pill wa">' + st + '</span>' : '') + '</span>' + name + '</span>'
-      + (page ? '<span class="mk-spk" role="gridcell" data-k="s"></span>' : '')
       + (page ? '<span class="mk-pc" role="gridcell"><span class="num" data-k="p"></span><span class="num" data-k="c"></span></span>' : '<span class="num" role="gridcell" data-k="p"></span><span class="num" role="gridcell"><span data-k="c"></span></span>')
-      + (page || add ? '' : '<span class="mk-spk" role="gridcell" data-k="s"></span>')
       + (page || add ? '' : '<span class="num mu" role="gridcell" data-k="v"></span><span class="num" role="gridcell" data-k="f"></span><span class="num mu" role="gridcell" data-k="oi"></span>') + '</div>';
   }
 
@@ -146,7 +143,6 @@ export function mountPicker(el, ctx, opts) {
     rows.innerHTML = shown.length ? shown.map(rowHtml).join('') : emptyHtml();
     paintHead();
     paint();
-    observe();
     const cur = shown.findIndex((m) => m.id === ctx.store.get().market);
     /* phone: no highlight until the keyboard is used or something is typed */
     if (page && !query) { hi = -1; input.removeAttribute('aria-activedescendant'); return; }
@@ -173,31 +169,6 @@ export function mountPicker(el, ctx, opts) {
       f.className = 'num ' + tone(t.funding);
       setText(r.querySelector('[data-k="oi"]'), compactUsd(t.openInterest));
     }
-  }
-
-  /* Sparklines only for rows on screen (and 200px around): a list of 130 markets asks for the dozen or so the trader can see,
-     in one batched request (spark.js), and more as they scroll into view. */
-  const seen = new Set();
-  const io = typeof IntersectionObserver === 'function'
-    ? new IntersectionObserver((entries) => {
-      for (const e of entries) {
-        if (e.isIntersecting) { if (!seen.has(e.target)) { seen.add(e.target); spark(e.target); } } else seen.delete(e.target);
-      }
-    }, { rootMargin: '200px 0px' })
-    : null;
-  function spark(r) {
-    const t = tickers.get(r.dataset.id);
-    if (t && r.isConnected) paintSpark(ctx, r.querySelector('[data-k="s"]'), r.dataset.id, t.last, page ? { w: 48, h: 22 } : { w: 64, h: 22 });
-  }
-  function observe() {
-    if (!io) return;
-    io.disconnect();
-    seen.clear();
-    rows.querySelectorAll('.mk-row').forEach((r) => io.observe(r));
-  }
-  function sparks() {
-    if (!io) { rows.querySelectorAll('.mk-row').forEach(spark); return; }
-    seen.forEach(spark);
   }
 
   function pick(id) {
@@ -252,6 +223,5 @@ export function mountPicker(el, ctx, opts) {
     })
   ];
   render();
-  const redraw = setInterval(sparks, REFRESH_MS);
-  return () => { clearInterval(redraw); if (io) io.disconnect(); if (undoList) undoList(); offs.forEach((f) => f()); };
+  return () => { if (undoList) undoList(); offs.forEach((f) => f()); };
 }

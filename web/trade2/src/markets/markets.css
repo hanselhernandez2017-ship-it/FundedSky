@@ -67,14 +67,13 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 /* phone chips: 32px to look at, 44px to press */
 .mk-picker.page .mk-cats{gap:4px;padding:0 var(--gutter)}
 .mk-picker.page .mk-cats button{height:44px;min-width:44px;justify-content:center;padding:0 12px;font-size:13px;border:solid transparent;border-width:6px 0;border-radius:8px/14px;background-clip:padding-box}
-.mk-th,.mk-row{display:grid;grid-template-columns:28px minmax(0,2.6fr) .9fr .8fr 64px .8fr .9fr .8fr;gap:8px;align-items:center;padding:0 12px}
+.mk-th,.mk-row{display:grid;grid-template-columns:28px minmax(0,2.6fr) .9fr .8fr .8fr .9fr .8fr;gap:8px;align-items:center;padding:0 12px}
 .mk-th{height:30px;font-size:11px;color:var(--mu);border-bottom:1px solid var(--ln2)}
 /* the header keeps the same scrollbar gutter as the rows, so the columns line up with or without a visible scrollbar */
 .mk-picker.pop .mk-th{overflow:hidden;scrollbar-gutter:stable}
 .mk-picker.pop .mk-rows{scrollbar-gutter:stable}
 .mk-th button{display:inline-flex;align-items:center;justify-content:flex-end;gap:2px;height:100%;min-width:0;font-size:11px;color:var(--mu);white-space:nowrap}
 .mk-th button:nth-child(2){justify-content:flex-start}
-.mk-thc{text-align:right;white-space:nowrap}
 .mk-th button[aria-pressed=true]{color:var(--tx)}
 .mk-th button i{font-style:normal}
 .mk-row>span:nth-child(n+3){text-align:right;white-space:nowrap}
@@ -88,7 +87,7 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-nl b{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mk-nm{font-size:11.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* phone Markets screen: symbol over name, price over change, hairlines between */
-.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:44px minmax(0,1fr) 48px 80px;gap:8px;padding:0 var(--gutter) 0 1px}
+.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:44px minmax(0,1fr) 80px;gap:8px;padding:0 var(--gutter) 0 1px}
 .mk-picker.page .mk-th{height:44px}
 .mk-picker.page .mk-th button{min-width:36px;justify-content:flex-start}
 .mk-thm,.mk-thr{display:flex;gap:12px;height:100%;min-width:0}
@@ -112,8 +111,8 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-picker .empty .btn{margin-top:8px}
 .mk-picker.page .empty .btn{height:44px}
 /* narrow phones: a smaller line chart, then none, so the symbol is never cut */
-@media (max-width:389px){.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:44px minmax(0,1fr) 32px 76px;gap:6px}}
-@media (max-width:374px){.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:40px minmax(0,1fr) 76px;gap:4px;padding-left:3px}.mk-picker.page .mk-th>span:nth-child(3),.mk-picker.page .mk-spk{display:none}.mk-picker.page .mk-star{width:40px}.mk-thm{gap:8px}.mk-picker.page .mk-th button{min-width:0}.mk-picker.page .mk-nm{font-size:11.5px}}
+@media (max-width:389px){.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:44px minmax(0,1fr) 76px;gap:6px}}
+@media (max-width:374px){.mk-picker.page .mk-th,.mk-picker.page .mk-row{grid-template-columns:40px minmax(0,1fr) 76px;gap:4px;padding-left:3px}.mk-picker.page .mk-star{width:40px}.mk-thm{gap:8px}.mk-picker.page .mk-th button{min-width:0}.mk-picker.page .mk-nm{font-size:11.5px}}
 /* phone header market button and price block */
 .mk-bar{display:flex;align-items:center;min-width:0;font-variant-numeric:normal}
 .mk-bar .mk-pick{display:flex;align-items:center;gap:6px;min-height:44px;min-width:0}
@@ -150,7 +149,7 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .mk-info .mk-rrow .mk-range{width:72px}
 .t2-sbody .mk-info{padding:0 16px 16px;height:auto;overflow:visible}
 @media (min-width:768px){.t2-sbody .mk-info h4{margin-top:16px}}
-/* sparklines and the 24h range */
+/* the equity graph (accounts/equity.js) and the 24h range */
 .spk{display:block;width:100%;height:100%;overflow:visible}
 .spk polyline{fill:none;stroke-width:1.4;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 .spk polygon{stroke:none;opacity:.14}
@@ -158,16 +157,10 @@ html[data-theme=light] .mk-picker.page{--mk-surf:var(--p1);--mk-field:var(--bg)}
 .spk.dn polyline{stroke:var(--no)}.spk.dn polygon{fill:var(--no)}
 .spk line{stroke-width:1;stroke-dasharray:3 3;vector-effect:non-scaling-stroke;stroke:var(--mu);opacity:.6}
 .spk line.floor{stroke:var(--wa)}
-.mk-spk{display:block;height:22px;min-width:0}
-.mk-spk .spk polygon{display:none}
-.mk-spk .spk polyline{stroke-width:1.25}
 .mk-range{position:relative;display:inline-block;width:72px;height:var(--bar-h);border-radius:2px;background:var(--ln)}
 .mk-range i{display:none}
 .mk-range em{position:absolute;top:50%;width:2px;height:9px;margin:-4.5px 0 0 -1px;border-radius:1px;background:var(--tx)}
 .mk-rg{display:flex!important;align-items:center;gap:8px;font-size:12px!important}
-.mk-week{margin:16px 0 0}
-.mk-week figcaption{font-size:11px;margin-bottom:8px}
-.mk-week>div{height:72px}
 .mk-pbs .pill[hidden],.mk-info .pill[hidden]{display:none}
 /* bell: price alerts */
 .mk-bell{position:relative;display:inline-grid;place-items:center;width:28px;height:22px;border-radius:6px;color:var(--mu);flex:0 0 auto}
@@ -239,7 +232,6 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 .mk-wn b{font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mk-wn small{font-size:10.5px;color:var(--mu);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .mk-wn small.wa{color:var(--wa)}
-.mk-wgo .mk-spk{width:32px;height:18px;flex:0 0 auto}
 .mk-wp{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto;white-space:nowrap}
 .mk-wp span{font-size:11.5px;border-radius:3px}
 .mk-wp span+span{font-size:10.5px}
@@ -249,11 +241,10 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 .mk-wadd{display:flex;align-items:center;justify-content:center;gap:6px;min-height:40px;flex:0 0 auto;border-top:1px solid var(--ln2);font-size:12px;font-weight:600;color:var(--skytx)}
 .mk-wadd:hover{background:var(--p3)}
 .mk-wl .empty{padding:20px 12px}
-@container (max-width:184px){.mk-wgo .mk-spk{display:none}}
 .mk-wl.col{align-items:stretch}
 .mk-wopen{display:flex;flex-direction:column;align-items:center;gap:8px;height:100%;width:100%;padding:12px 0;color:var(--mu);font-size:11.5px;font-weight:600}
 .mk-wopen span{writing-mode:vertical-rl}
-@media (pointer:coarse){.mk-wl:not(.page) .mk-wgrip{display:grid}.mk-wl:not(.page) .mk-wic .mk-star{opacity:1;background:none}.mk-wl:not(.page) .mk-wic .mk-ic{display:none}.mk-wl:not(.page) .mk-wgo .mk-spk{display:none}}
+@media (pointer:coarse){.mk-wl:not(.page) .mk-wgrip{display:grid}.mk-wl:not(.page) .mk-wic .mk-star{opacity:1;background:none}.mk-wl:not(.page) .mk-wic .mk-ic{display:none}}
 .mk-picker.page [hidden]{display:none}
 .mk-wl.page{height:auto;container-type:normal}
 .mk-wl.page .mk-wll{overflow:visible}
@@ -268,13 +259,12 @@ html[data-theme=light] .mk-seg button[aria-pressed=true]{box-shadow:inset 0 0 0 
 .mk-wl.page .mk-wn small,.mk-wl.page .mk-wp span+span{line-height:16px}
 .mk-wl.page .mk-wn b{font-size:14px}
 .mk-wl.page .mk-wn small{font-size:12px}
-.mk-wl.page .mk-wgo .mk-spk{width:48px;height:22px}
 .mk-wl.page .mk-wp{min-width:74px}
 .mk-wl.page .mk-wp span{font-size:13.5px}
 .mk-wl.page .mk-wp span+span{font-size:12px;font-weight:500}
 .mk-wl.page .mk-wgrip{display:grid;width:44px}
 .mk-wl.page .mk-wadd{min-height:52px;font-size:14px;border-top:0;border-bottom:1px solid var(--ln2)}
-@media (max-width:374px){.mk-wl.page .mk-wgo .mk-spk{display:none}.mk-wl.page .mk-wic .mk-star{width:40px}.mk-wl.page .mk-wgrip{width:40px}.mk-wl.page .mk-wr{gap:4px;padding:0 3px}}
+@media (max-width:374px){.mk-wl.page .mk-wic .mk-star{width:40px}.mk-wl.page .mk-wgrip{width:40px}.mk-wl.page .mk-wr{gap:4px;padding:0 3px}}
 /* Add Markets sheet */
 .mk-picker.add{height:min(560px,calc(100dvh - 140px))}
 .mk-picker.add .mk-shead{padding:0 16px 8px}

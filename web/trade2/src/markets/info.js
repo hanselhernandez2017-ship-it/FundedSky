@@ -3,7 +3,7 @@
 
 import { esc, setText } from '../core/dom.js';
 import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
-import { paintSpark, paintRange, RANGE_HTML, REFRESH_MS } from './spark.js';
+import { paintRange, RANGE_HTML } from './spark.js';
 import { CATEGORY_WORD, STATUS_WORD, TIPS } from './shared.js';
 
 const UNDERLYING = { crypto: 'the price of ', stocks: 'the share price of ', indices: 'the level of the ', metals: 'the price of ', energy: 'the price of ' };
@@ -17,17 +17,14 @@ const fee = (f) => (f * 100).toFixed(3) + '%';
 export function mountInfo(el, ctx) {
   el.classList.add('mk-info');
   let unsub = () => {};
-  let week = null;
   function build() {
     const m = ctx.market();
     unsub();
-    clearInterval(week);
     const row = (label, value, note) => '<div><dt>' + label + (note ? '<small>' + note + '</small>' : '') + '</dt><dd>' + value + '</dd></div>';
     const live = (k) => '<span data-k="' + k + '"></span>';
     const group = (title, rows) => '<h4>' + title + '</h4><dl>' + rows.join('') + '</dl>';
     el.innerHTML = '<h3>' + esc(m.name) + ' <span class="pill">' + esc(CATEGORY_WORD[m.category] || m.category) + '</span><span class="pill wa" data-k="pill" hidden></span></h3>'
       + '<p class="mk-about mu">' + esc(about(m)) + '</p>'
-      + '<figure class="mk-week"><figcaption class="mu">Last 7 Days</figcaption><div data-k="week"></div></figure>'
       + group('24h Stats', [
         '<div class="mk-rrow"><dt>24h Range</dt><dd><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></dd></div>',
         row('24h Change', live('chg')),
@@ -53,13 +50,7 @@ export function mountInfo(el, ctx) {
       ])
       + '<p class="mu" data-k="why" hidden></p>';
     const q = (k) => el.querySelector('[data-k="' + k + '"]');
-    let last = null;
-    const chart = () => paintSpark(ctx, q('week'), m.id, last, { bars: 168, w: 320, h: 72 });
-    week = setInterval(chart, REFRESH_MS);
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {
-      const first = last == null;
-      last = t.last;
-      if (first) chart();
       setText(q('lo'), price(t.low24h, m));
       setText(q('hi'), price(t.high24h, m));
       paintRange(el.querySelector('.mk-range'), t);
@@ -81,5 +72,5 @@ export function mountInfo(el, ctx) {
   }
   build();
   const off = ctx.store.watch(['market', 'feed'], build);
-  return () => { clearInterval(week); unsub(); off(); };
+  return () => { unsub(); off(); };
 }

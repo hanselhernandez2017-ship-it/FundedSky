@@ -61,7 +61,6 @@ export function createLiveEngine(opts = {}) {
     getSession,
     /* the account on screen: its capabilities, and its engine's markets and charts (see adapter.js) */
     useAccount: (id) => data.setSource(acc.useAccount(serverId(id))),
-    feedKey: data.feedKey,
     subscribe(channel, params, cb) {
       if (typeof params === 'function') {
         cb = params;
@@ -81,8 +80,6 @@ export function createLiveEngine(opts = {}) {
     getTickers: data.getTickers,
     getTicker: data.getTicker,
     getCandles: data.getCandles,
-    /* optional (not in METHODS): sparklines for many markets at once */
-    getSparks: data.getSparks,
     getBook: data.getBook,
     getTrades: data.getTrades,
 
