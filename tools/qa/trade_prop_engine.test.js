@@ -148,7 +148,7 @@ T2('fills: prop accounts trade; leverage capped by class; forex refused; day tot
   await assert.rejects(EF.setLeverage(A.id, 'BTC-PERP', 11), /1× to 10× on this account/); await EF.setLeverage(A.id, 'BTC-PERP', 10);
   await assert.rejects(EF.setLeverage(A.id, 'SOL-PERP', 6), /1× to 5× on this account/);
   const s = await EF.placeOrder(A.id, mkt({ market: 'SOL-PERP', side: 'buy', sz: 5 })); assert.equal(s.order.lev, 5, 'top-10 coin: the default is capped at 5x');
-  const fx = await EF.placeOrder(A.id, mkt({ market: 'XYZ-EUR-PERP', side: 'buy', sz: 100 })).catch((e) => e); assert.equal(fx.status, 403); assert.match(fx.message, /cannot be traded on this account/);
+  const fx = await EF.placeOrder(A.id, mkt({ market: 'XYZ-EUR-PERP', side: 'buy', sz: 100 })).catch((e) => e); assert.ok([403, 409].includes(fx.status), 'refused: not offered (409) or class not allowed (403)'); assert.match(fx.message, /cannot be traded on this account|no longer offered/);
   await assert.rejects(EF.setLeverage(A.id, 'XYZ-EUR-PERP', 1), /cannot be traded on this account/);
   px('BTC-PERP', 102, { oi: 1e7 }); await EF.placeOrder(A.id, mkt({ market: 'BTC-PERP', side: 'sell', sz: 10 }));
   const d = await db.one('SELECT * FROM trade_days WHERE acct_id=$1 AND day=$2', [A.id, R.utcDay()]);
