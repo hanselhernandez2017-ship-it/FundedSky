@@ -641,12 +641,13 @@ function create(deps) {
   // Cancel All on the leader cancels the follower's copied orders only (its own orders stay); a TP / SL the copy set on a whole
   // position is not one of them, so a position keeps its stop
   // entriesOnly (the leader stopped trading, accountDown): the copied pending entries go, the TP / SL protecting positions stay
-  const DOWN_WHY = { payout: ' because the leader has a payout request', personal_lock: ' because the leader\'s risk settings cancelled its orders' };
+  const DOWN_WHY = { payout: ' because of the leader\'s payout request', personal_lock: ' because the leader\'s risk settings cancelled its orders' };
   async function cancelAlls(ctx, F, put) {
     const market = ctx.market; const only = !!ctx.p.entriesOnly; const why = only ? (DOWN_WHY[ctx.p.down] || ' because the leader stopped trading') : '';
     await Promise.all(F.map(async (f) => {
       const A = adapter(f.row);
-      try { const n = await cancelCopied(f.row, A, market, only); return put(f, n ? { status: 'done', code: 'done', reason: `Cancelled ${n} copied pending order${n === 1 ? '' : 's'}${why}.`, size: n } : { status: 'noop', code: 'noop', reason: 'No copied orders to cancel on this account.' }); }
+      // only what this group copied during the follower's current stay (groupCopies): copies kept from an earlier stay or group are the trader's own
+      try { const ours = await groupCopies(ctx.act.group_id, f.acct); const n = await cancelCopied(f.row, A, market, only, ours); return put(f, n ? { status: 'done', code: 'done', reason: `Cancelled ${n} copied pending order${n === 1 ? '' : 's'}${why}.`, size: n } : { status: 'noop', code: 'noop', reason: 'No copied orders to cancel on this account.' }); }
       catch (e) { return put(f, reasonOf(e, { label: market ? labelOf(market) : 'this market' })); }
     }));
   }
@@ -744,11 +745,11 @@ function create(deps) {
     if (row && !had) {
       const A = adapter(row); let cancelled = 0; const closed = []; const notClosed = [];
       const ours = await groupCopies(act.group_id, row.id, s.member);
-      try { cancelled = await cancelCopied(row, A, null, true, ours); } catch (e) { warn('stop cancel T' + row.id, e); notClosed.push({ market: null, reason: FAILED }); }
+      try { cancelled = await cancelCopied(row, A, null, true, ours); } catch (e) { warn('stop cancel T' + row.id, e); notClosed.push({ market: null, what: 'cancel', reason: FAILED }); }
       if (s.close) {
         // closes made by an earlier run of this action that stopped before its result was saved (a crash): kept on the action row
         for (const c of Array.isArray(act.payload.closed) ? act.payload.closed : []) if (c && c.market) closed.push(c);
-        let P = []; try { P = await A.run(() => A.positions(row)); } catch (e) { notClosed.push({ market: null, reason: FAILED }); }
+        let P = []; try { P = await A.run(() => A.positions(row)); } catch (e) { notClosed.push({ market: null, what: 'read', reason: FAILED }); }
         P.sort((x, y) => (x.market < y.market ? -1 : x.market > y.market ? 1 : 0));
         const base = cidFor(act.leader_acct, act.id, row.id, row.epoch, '');
         for (const p of P) {
@@ -778,7 +779,7 @@ function create(deps) {
       // the base cid on every stop result with 'close' (a close that filled only in part too): its fills are copied fills for Risk
       await record(act, f, { status: st, code, reason, size: closed.length ? r9(closedSz) : null, filled: closed.length ? r9(closedSz) : null, cid: s.close ? cidFor(act.leader_acct, act.id, row.id, row.epoch, '') : null });
       audit('trade.copy.stop', 'T' + row.id, { group: +act.group_id, member: +s.member, ...(s.off ? { off: true } : {}), positions: result.positions, cancelled, closed, notClosed });
-      if (notClosed.length) { const g = await D().one('SELECT user_id FROM copy_groups WHERE id=$1', [act.group_id]); if (g) sendBell(g.user_id, 'Copy Trading: Copied Position Not Closed', `${f.name}: ${notClosed.map((x) => (x.market ? `the copied ${labelOf(x.market)} position wasn't closed (${x.reason.replace(/[.\s]+$/, '')})` : x.reason.replace(/[.\s]+$/, ''))).join('; ')}. Close it yourself in SkyX.`); }
+      if (notClosed.length) { const g = await D().one('SELECT user_id FROM copy_groups WHERE id=$1', [act.group_id]); if (g) { const b = stopFailBell(f.name, notClosed); sendBell(g.user_id, b.title, b.body); } }
       const text = [s.close ? (closed.length ? `Closed ${nPos(closed.length)}` : 'Nothing to close') : 'Positions kept open', cancelled ? `Cancelled ${cancelled} pending order${cancelled === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
       try { bus.emit('copy', { acct: +act.leader_acct, group: +act.group_id, action: +act.id, kind: 'stop', market: null, stop: result, copied: 0, skipped: 0, failed: st === 'failed' ? 1 : 0, total: 1, text, results: [{ acct: f.acct, name: f.name, status: st, code, reason }] }); } catch (e) { warn('toast', e); }
     }
@@ -788,16 +789,29 @@ function create(deps) {
     await D().q("UPDATE copy_actions SET state='done', done_at=now() WHERE id=$1 AND state <> 'done'", [act.id]);
   }
 
+  // the bell when a stop did not finish (wording.md section 13): a cancel that failed is not a position left open, and the trader is
+  // told which thing to check. L: notClosed ({ market } a position not closed; { what: 'read' } positions not read; { what: 'cancel' })
+  function stopFailBell(name, L) {
+    const cancelOnly = L.every((x) => x.what === 'cancel'); const anyCancel = L.some((x) => x.what === 'cancel');
+    const part = (x) => (x.market ? `the copied ${labelOf(x.market)} position wasn't closed` + (x.reason && x.reason !== FAILED ? ` (${x.reason.replace(/[.\s]+$/, '')})` : '')
+      : x.what === 'read' ? "its copied positions couldn't be checked, so they weren't closed" : 'its copied pending orders may not all have been cancelled');
+    const end = cancelOnly ? "Check it in SkyX and cancel any copied pending order you don't want."
+      : anyCancel ? "Check it in SkyX: close any copied position you don't want to keep and cancel any copied pending order you don't want."
+        : "Check it in SkyX and close any copied position you don't want to keep.";
+    return { title: cancelOnly ? 'Copy Trading: Copied Orders Not Cancelled' : 'Copy Trading: Copied Position Not Closed', body: `${name}: ${L.map(part).join('; ')}. ${end}` };
+  }
+
   // ---------- accounts that stop trading ----------
   const LEAD_WHY = { breached: ['Paused: the leader breached a rule.', 'breached a rule'], passed: ['Paused: the leader passed its evaluation.', 'passed its evaluation'], closed: ['Paused: the leader account closed.', 'was closed'],
     paused: ['Paused: the leader account is paused.', 'was paused'], liquidated: ['Paused: the leader was liquidated.', 'was liquidated'], personal: ['Paused: the leader hit its own risk settings and its positions were closed.', 'hit its own risk settings and its positions were closed'] };
-  // a follower that can't trade any more: why it is off, and the bell (its positions: closed by the account's rules on a breach or a
-  // liquidation, closed by FundedSky with the account; a pass needs the account flat, so there is nothing to say about them)
-  const OFF_WHY = { breached: ['Switched off: this account breached a rule.', (n) => `${n} breached a rule, so it no longer copies trades. Its open positions were closed by the account's rules.`],
+  // a follower that can't trade any more: why it is off, and the bell (its positions: on our engine closed by the account's rules on a
+  // breach or a liquidation and with the account on a close, engine.js; a pass needs the account flat, so there is nothing to say). On the
+  // external engine ('pte', ext) our code mirrors what the engine reports and nothing makes it flatten, so the bell says nothing about them.
+  const OFF_WHY = { breached: ['Switched off: this account breached a rule.', (n, ext) => `${n} breached a rule, so it no longer copies trades.` + (ext ? '' : " Its open positions were closed by the account's rules.")],
     passed: ['Switched off: this evaluation passed.', (n) => `${n} passed its evaluation, so it no longer copies trades.`],
-    closed: ['Switched off: this account closed.', (n) => `${n} was closed, so it no longer copies trades. Any open positions were closed with the account.`],
-    liquidated: ['Switched off: this account was liquidated.', (n) => `${n} was liquidated, so it no longer copies trades. Its open positions were closed by the account's rules.`] };
-  const KEPT = 'Your follower accounts keep their positions and their own TP/SL; their copied pending orders are cancelled.';
+    closed: ['Switched off: this account closed.', (n, ext) => `${n} was closed, so it no longer copies trades.` + (ext ? '' : ' Any open positions were closed with the account.')],
+    liquidated: ['Switched off: this account was liquidated.', (n, ext) => `${n} was liquidated, so it no longer copies trades.` + (ext ? '' : " Its open positions were closed by the account's rules.")] };
+  const KEPT = 'Your follower accounts keep their positions and every TP / SL on them; their copied pending orders are cancelled.';
   // the followers' copied pending entries of this group, cancelled because the system cancelled the leader's own orders (positions and
   // TP / SL stay). key: once per cause (leader_cid; a payout code, a personal lock); without one, at most once per 30 s per cause
   async function cancelFollowers(gid, leaderAcct, down, key) {
@@ -826,24 +840,24 @@ function create(deps) {
   async function followerDown(row, kind) {
     const w = OFF_WHY[kind]; if (!w) return;
     const r = await CG().memberOff(row.id, w[0]);
-    if (r && r.changed) sendBell(row.user_id, 'Account Stopped Copying', w[1](CG().nameOf(row)));
+    if (r && r.changed) sendBell(row.user_id, 'Account Stopped Copying', w[1](CG().nameOf(row), row.engine === 'pte'));
   }
   // A payout request on a leader (trade_accounts.pay_lock; its own orders were cancelled, bridge.payLockSync / the engine's worker):
   // the group pauses and the followers' copied pending entries are cancelled, once per payout. When the payout is sent, denied or
   // cancelled, a group paused for it (by the system, with this reason) resumes by itself. Run by the sweeper and on bridge's nudge.
-  const PAY_WHY = 'Paused: the leader has a payout request.';
   async function payLocks() {
     const L = await D().all("SELECT g.id, g.leader_acct, t.pay_lock, t.user_id, t.kind, t.fs_account FROM copy_groups g JOIN trade_accounts t ON t.id = g.leader_acct WHERE g.status <> 'ended' AND t.pay_lock IS NOT NULL");
     for (const x of L) {
-      const r = await CG().leaderDown(+x.leader_acct, PAY_WHY);
+      const r = await CG().leaderDown(+x.leader_acct, CG().PAY_PAUSE);
       await cancelFollowers(+x.id, +x.leader_acct, 'payout', 'payout-' + x.pay_lock);
-      if (r && r.changed) sendBell(x.user_id, 'Copy Trading Paused', `${CG().nameOf({ id: x.leader_acct, kind: x.kind, fs_account: x.fs_account })} has a payout request, so copying from it is paused until the payout is sent, not approved or cancelled. ${KEPT}`);
+      const nm = CG().nameOf({ id: x.leader_acct, kind: x.kind, fs_account: x.fs_account });
+      if (r && r.changed) sendBell(x.user_id, 'Copy Trading Paused', `${nm} has a payout request, so copying from it is paused. Copying resumes by itself when the payout is paid, denied or cancelled, as long as ${nm} can still trade. ${KEPT}`);
     }
-    const R = await D().all("SELECT g.id, g.user_id, t.id AS acct, t.kind, t.fs_account FROM copy_groups g JOIN trade_accounts t ON t.id = g.leader_acct WHERE g.status = 'paused' AND g.paused_by = 'system' AND g.paused_reason = $1 AND t.pay_lock IS NULL", [PAY_WHY]);
+    const R = await D().all("SELECT g.id, g.user_id, t.id AS acct, t.kind, t.fs_account FROM copy_groups g JOIN trade_accounts t ON t.id = g.leader_acct WHERE g.status = 'paused' AND g.paused_by = 'system' AND g.paused_reason = $1 AND t.pay_lock IS NULL", [CG().PAY_PAUSE]);
     for (const x of R) {
       // a leader that can't lead now (breached, paused...) stays paused; the trader resumes it later
       try { await CG().resume(null, x.id, { by: 'system' }); } catch (e) { if (e && (e.status === 409 || e.status === 404)) continue; throw e; }
-      sendBell(x.user_id, 'Copying Resumed', `${CG().nameOf({ id: x.acct, kind: x.kind, fs_account: x.fs_account })}'s payout request is closed, so copying from it is on again, from the next order.`);
+      sendBell(x.user_id, 'Copying Resumed', `The payout request on ${CG().nameOf({ id: x.acct, kind: x.kind, fs_account: x.fs_account })} is closed, so copying from it is on again from the next order. Pending orders cancelled for the payout aren't placed again.`);
     }
   }
   const onPayLock = () => { for (const ms of [300, 1500]) { const t = setTimeout(() => payLocks().catch((e) => warn('payout lock', e)), ms); if (t.unref) t.unref(); } };

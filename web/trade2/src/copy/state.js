@@ -78,10 +78,12 @@ function notices(ctx, before, after) {
       const L = now.leader;
       const down = L && (L.accountStatus === 'breached' || L.accountStatus === 'liquidated');
       const flat = !down && /flatten|risk setting/i.test(now.pausedReason || '');
+      const pay = !down && /payout/i.test(now.pausedReason || '');
       /* paused by the system (the leader can't trade, or has a payout request): the leader's orders were cancelled, so were the copies */
       const cut = now.pausedBy === 'system' ? ' Their copied pending orders are cancelled.' : '';
-      ctx.toast({ title: 'Copying Paused \u00b7 ' + noOf(ctx, L) + (down ? (L.accountStatus === 'breached' ? ' Breached' : ' Liquidated') : flat ? ' Flattened' : ''),
-        body: (down ? 'Followers keep their open positions and their own TP / SL.' : flat ? 'Your risk settings closed the leader\u2019s positions. Followers keep theirs.' : 'Nothing new is copied. Followers keep their open positions.') + cut,
+      ctx.toast({ title: 'Copying Paused \u00b7 ' + noOf(ctx, L) + (down ? (L.accountStatus === 'breached' ? ' Breached' : ' Liquidated') : flat ? ' Flattened' : pay ? ' Payout Requested' : ''),
+        body: (down ? 'Followers keep their open positions and every TP / SL on them.' : flat ? 'Your risk settings closed the leader\u2019s positions. Followers keep theirs.'
+          : pay ? 'The leader has a payout request, so nothing new is copied. Copying resumes by itself when it\u2019s paid, denied or cancelled. Followers keep their open positions.' : 'Nothing new is copied. Followers keep their open positions.') + cut,
         tone: 'wa', key: 'copy-group:' + was.id, link: openLink(ctx) });
     }
     for (const f of now.followers) {

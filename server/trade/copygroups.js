@@ -405,10 +405,26 @@ async function memberOff(acctId, reason, opt) {
   return { changed: true, group: +r.group_id };
 }
 // pause the group this account leads (the fan-out: leader breached, liquidated or flattened by its own risk settings) -> { changed, group }
+// A group already paused for the leader's payout (PAY_PAUSE, by the system) takes the new cause instead (changed true: the fan-out sends
+// its bell), so the trader hears of a breach or a staff pause during a payout and the payout's auto-resume no longer applies to it.
+// Any other pause (the trader's, staff's, an earlier system cause) stays as it is.
+const PAY_PAUSE = 'Paused: the leader has a payout request.';
 async function leaderDown(acctId, reason, opt) {
   const o = Object.assign({ by: 'system' }, opt || {});
-  const g = await db().one("SELECT id, status FROM copy_groups WHERE leader_acct=$1 AND status <> 'ended'", [acctId]); if (!g) return { changed: false, group: null };
-  if (g.status === 'paused') return { changed: false, group: +g.id };
+  const g = await db().one("SELECT id, status, paused_by, paused_reason FROM copy_groups WHERE leader_acct=$1 AND status <> 'ended'", [acctId]); if (!g) return { changed: false, group: null };
+  if (g.status === 'paused') {
+    const why = clean(reason || "Paused: the leader can't trade right now.", 300);
+    if (g.paused_by !== 'system' || g.paused_reason !== PAY_PAUSE || why === PAY_PAUSE) return { changed: false, group: +g.id };
+    const out = await txn(async (t) => {
+      const x = await lockGroup(t, null, g.id);
+      if (x.status !== 'paused' || x.paused_by !== 'system' || x.paused_reason !== PAY_PAUSE) return null;
+      await t.q('UPDATE copy_groups SET paused_reason=$2, paused_by=$3, updated_at=now() WHERE id=$1', [x.id, why, o.by]);
+      await audit(t, o.actor || null, 'pause', x, [x.leader_acct], { by: o.by, reason: why, was: x.paused_reason });
+      return x;
+    });
+    if (!out) return { changed: false, group: +g.id };
+    emit('pause', out, [], o.by); return { changed: true, group: +g.id };
+  }
   await pause(null, g.id, Object.assign({}, o, { reason: reason || "Paused: the leader can't trade right now." }));
   return { changed: true, group: +g.id };
 }
@@ -442,4 +458,4 @@ async function activity(userId, groupId, before) {
   return out;
 }
 
-module.exports = { MAX, KINDS, STAFF_OFF, bus, onStop, pendingCloses, closeDone, pendingCancels, cancelDone, staffClear, positionsIn, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };
+module.exports = { MAX, KINDS, STAFF_OFF, PAY_PAUSE, bus, onStop, pendingCloses, closeDone, pendingCancels, cancelDone, staffClear, positionsIn, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };

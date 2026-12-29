@@ -215,7 +215,7 @@ function mountCopy(el, ctx, o) {
         + '<div class="cp-addfoot">' + btn('addx', 'Cancel', 'sm') + btn('addgo', st.busy === 'add' ? spin + 'Adding\u2026' : 'Add ' + (st.add.size || '') + (st.add.size === 1 ? ' Follower' : ' Followers'), 'sm pri', !st.add.size || !!st.busy) + '</div>'
         + '<p class="cp-hint">A new follower copies only orders you place from now on. It doesn\u2019t copy positions already open.</p></div>';
     } else if (!paused && room > 0 && addable.some((x) => !x.why)) adder = '<button type="button" class="cp-addlink" data-cp="add">' + ICON.plus + 'Add Follower</button>';
-    return '<div class="cp-body"><p class="cp-intro">' + (paused ? 'Copying is paused.' : 'Changes apply from the next order. Removing a follower keeps its open positions and cancels its copied pending orders.') + '</p>'
+    return '<div class="cp-body"><p class="cp-intro">' + (paused ? 'Copying is paused.' : 'Changes apply from the next order. Switching a follower off or removing it keeps its open positions and cancels its copied pending orders.') + '</p>'
       + (paused ? banner('wa', 'Copying Paused' + (down ? ' \u00b7 ' + noOf(ctx, g.leader) + ' ' + downWord : ''), down ? 'Nothing new is copied. Followers keep their open positions and their own TP / SL.' : 'Nothing new is copied. Followers keep their open positions.') : '')
       + (st.error ? banner('no', st.error.title, st.error.text) : '')
       + '<div class="cp-lab">Leader</div><div class="cp-leadcard">' + (L ? tile(L, 'cpg', !!down) + who(L, down ? downWord : esc(sinceText(g))) : '')

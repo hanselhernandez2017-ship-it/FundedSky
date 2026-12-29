@@ -581,7 +581,7 @@ T2('leader paused by staff: copied pending entries cancelled (also when the grou
   assert.equal(await copiedOpen(f.id), 0, 'the copy of the leader\'s cancelled order is cancelled'); near(await pos(f.id), 2);
   assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND type='sl'", [f.id])).n, 1, 'its stop stays');
   const g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.equal(g.pausedBy, 'system');
-  const b = NOTES.find((n) => n.title === 'Copy Trading Paused'); assert.ok(b); assert.match(b.body, /was paused, so copying from it is paused\. Your follower accounts keep their positions and their own TP\/SL; their copied pending orders are cancelled\./);
+  const b = NOTES.find((n) => n.title === 'Copy Trading Paused'); assert.ok(b); assert.match(b.body, /was paused, so copying from it is paused\. Your follower accounts keep their positions and every TP \/ SL on them; their copied pending orders are cancelled\./);
   const r = (await results((await downCancels(S.g.id))[0].id))[0]; assert.match(r.reason, /^Cancelled 1 copied pending order because the leader stopped trading\.$/);
   // the same event again: nothing more
   await fan.accountDown(S.L.id, 'paused', 'ev-qa-1'); assert.equal((await downCancels(S.g.id)).length, 1);
@@ -603,13 +603,13 @@ T2('payout request on the leader: the group pauses, copies cancelled once; resum
   assert.equal(await copiedOpen(f.id), 0);
   let g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.equal(g.pausedReason, 'Paused: the leader has a payout request.');
   const dc = await downCancels(S.g.id); assert.equal(dc.length, 1); assert.equal(dc[0].leader_cid, 'down-payout-' + code);
-  assert.match((await results(dc[0].id))[0].reason, /because the leader has a payout request\.$/);
-  assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1); assert.match(NOTES.find((n) => n.title === 'Copy Trading Paused').body, /has a payout request, so copying from it is paused until the payout is sent, not approved or cancelled\. .*copied pending orders are cancelled\./);
+  assert.match((await results(dc[0].id))[0].reason, /^Cancelled 1 copied pending order because of the leader's payout request\.$/);
+  assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1); assert.equal(NOTES.find((n) => n.title === 'Copy Trading Paused').body, `${S.L.fs_account} has a payout request, so copying from it is paused. Copying resumes by itself when the payout is paid, denied or cancelled, as long as ${S.L.fs_account} can still trade. Your follower accounts keep their positions and every TP / SL on them; their copied pending orders are cancelled.`);
   await fan.payLocks(); assert.equal((await downCancels(S.g.id)).length, 1, 'once per payout'); assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 1);
   await assert.rejects(CG.resume(S.uid, S.g.id), /payout request/, 'the trader cannot resume while the payout is open');
   // the payout is over: the group resumes by itself, with a bell
   await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await fan.payLocks();
-  g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'active'); assert.ok(NOTES.some((n) => n.title === 'Copying Resumed' && /payout request is closed, so copying from it is on again, from the next order\./.test(n.body)));
+  g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'active'); assert.ok(NOTES.some((n) => n.title === 'Copying Resumed' && n.body === `The payout request on ${S.L.fs_account} is closed, so copying from it is on again from the next order. Pending orders cancelled for the payout aren't placed again.`));
   // a group the trader paused is never resumed by it
   await db.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [S.L.id, code + 'B']); await CG.pause(S.uid, S.g.id); await fan.payLocks();
   await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await fan.payLocks();
@@ -648,6 +648,72 @@ T2('staff-locked accounts are listed as locked, not available, until staff clear
   const c = await CG.staffClear(g.id, f.id); assert.equal(c.changed, true); assert.equal(c.name, f.fs_account); assert.equal(c.left, true);
   l = await CG.list(uid); assert.ok(l.available.some((x) => x.acct === f.id)); assert.deepEqual(l.locked, []);
   await sleep(30); await fan.drain();
+});
+
+// A group paused for the leader's payout that then breaches (or is paused by staff) takes the new cause and its bell; the payout's
+// auto-resume no longer applies to it. A trader's pause is never replaced.
+T2('payout pause, then the leader breaches: the pause takes the breach, with its bell; no silent auto-resume later', async () => {
+  prices(); const S = await setup(50000, [100000]); NOTES.length = 0;
+  const code = 'P-QA' + crypto.randomBytes(3).toString('hex').toUpperCase();
+  await db.q('UPDATE trade_accounts SET pay_lock=$2 WHERE id=$1', [S.L.id, code]); await fan.payLocks(); await sleep(20); await fan.drain();
+  assert.equal((await CG.list(S.uid)).groups[0].pausedReason, 'Paused: the leader has a payout request.');
+  await fan.accountDown(S.L.id, 'breached', 'ev-qa-pb'); await sleep(20); await fan.drain();
+  const g = (await CG.list(S.uid)).groups[0]; assert.equal(g.status, 'paused'); assert.equal(g.pausedBy, 'system'); assert.equal(g.pausedReason, 'Paused: the leader breached a rule.');
+  const bells = NOTES.filter((n) => n.title === 'Copy Trading Paused'); assert.equal(bells.length, 2, 'the payout bell, then the breach bell'); assert.match(bells[1].body, /breached a rule, so copying from it is paused\./);
+  const a = await db.one("SELECT meta FROM audit WHERE target=$1 AND action='trade.copy.pause' ORDER BY id DESC LIMIT 1", ['CG' + S.g.id]); assert.equal(a.meta.was, 'Paused: the leader has a payout request.'); assert.equal(a.meta.reason, 'Paused: the leader breached a rule.');
+  // the payout ends: nothing resumes, no bell
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [S.L.id]); await fan.payLocks();
+  assert.equal((await CG.list(S.uid)).groups[0].status, 'paused'); assert.ok(!NOTES.some((n) => n.title === 'Copying Resumed'));
+  // the same breach again: no change, no bell
+  await fan.accountDown(S.L.id, 'breached', 'ev-qa-pb2'); assert.equal(NOTES.filter((n) => n.title === 'Copy Trading Paused').length, 2);
+  // a trader's pause is not replaced by a system cause
+  const S2 = await setup(50000, [100000]); await CG.pause(S2.uid, S2.g.id); assert.equal((await CG.leaderDown(S2.L.id, 'Paused: the leader breached a rule.')).changed, false);
+  assert.equal((await CG.list(S2.uid)).groups[0].pausedBy, 'trader');
+});
+
+// the system's cancel of the followers' copied entries (leader down) touches only this group's copies of the follower's current stay
+T2('leader down cancels only the current stay\'s copies: an entry copied in an earlier stay stays', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await restingCopy(S);
+  const oldCopy = await db.one("SELECT id FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f.id]);
+  // as if this copy came from an earlier stay: the follower's current stay starts after it
+  await db.q("UPDATE copy_members SET joined_at = now() + interval '1 second' WHERE acct_id=$1 AND left_at IS NULL", [f.id]); await sleep(1100);
+  await restingCopy(S); assert.equal(await copiedOpen(f.id), 2);
+  await fan.accountDown(S.L.id, 'paused', 'ev-qa-stay'); await sleep(20); await fan.drain();
+  assert.equal((await db.one('SELECT status FROM trade_orders WHERE id=$1', [oldCopy.id])).status, 'open', 'the earlier stay\'s copy stays');
+  assert.equal(await copiedOpen(f.id), 1);
+  assert.match((await results((await downCancels(S.g.id))[0].id))[0].reason, /^Cancelled 1 copied pending order because the leader stopped trading\.$/);
+});
+
+// a stop that did not finish: the bell names what to check (a failed cancel is not a position left open)
+T2('stop failure bells: cancel failure, read failure, a position not closed', async () => {
+  prices(); const S = await setup(50000, [100000, 100000]); const [f1, f2] = S.F; NOTES.length = 0;
+  await order(S.L, { side: 'buy', sz: 1 }); await restingCopy(S);
+  const realCancel = E.cancel; const realPos = E.positions;
+  E.cancel = async () => { throw new Error('engine down'); };
+  try { await CG.removeMember(S.uid, S.g.id, f1.id, { positions: 'keep' }); await sleep(30); await fan.drain(); } finally { E.cancel = realCancel; }
+  const b1 = NOTES.find((n) => n.body.startsWith(f1.fs_account + ':'));
+  assert.equal(b1.title, 'Copy Trading: Copied Orders Not Cancelled');
+  assert.equal(b1.body, `${f1.fs_account}: its copied pending orders may not all have been cancelled. Check it in SkyX and cancel any copied pending order you don't want.`);
+  // the positions can't be read (close): read failure only, nothing else claimed
+  const realDb = db.all; let failRead = true;
+  db.all = async (sql, v) => { if (failRead && /SELECT market, sz FROM trade_positions WHERE acct_id=\$1$/.test(sql) && +v[0] === f2.id) throw new Error('read failed'); return realDb.call(db, sql, v); };
+  try { await CG.end(S.uid, S.g.id, { positions: 'close' }); await sleep(30); await fan.drain(); } finally { failRead = false; db.all = realDb; }
+  const b2 = NOTES.find((n) => n.body.startsWith(f2.fs_account + ':'));
+  assert.equal(b2.title, 'Copy Trading: Copied Position Not Closed');
+  assert.equal(b2.body, `${f2.fs_account}: its copied positions couldn't be checked, so they weren't closed. Check it in SkyX and close any copied position you don't want to keep.`);
+  void realPos;
+});
+
+T2('follower bells on the external engine say nothing about positions they can\'t vouch for', async () => {
+  const uid = await user(); const L = await acct(uid, 50000, { engine: 'pte', ext: 'qa-ext-' + crypto.randomBytes(4).toString('hex') });
+  const Fs = []; for (let i = 0; i < 3; i++) Fs.push(await acct(uid, 50000, { engine: 'pte', ext: 'qa-ext-' + crypto.randomBytes(4).toString('hex') }));
+  await CG.create(uid, { leader: L.id, followers: Fs.map((x) => x.id), consent: true }); NOTES.length = 0;
+  const kinds = ['breached', 'closed', 'liquidated']; for (let i = 0; i < 3; i++) await fan.accountDown(Fs[i].id, kinds[i]);
+  const body = (i) => NOTES.find((n) => n.body.startsWith(Fs[i].fs_account + ' ')).body;
+  assert.equal(body(0), `${Fs[0].fs_account} breached a rule, so it no longer copies trades.`);
+  assert.equal(body(1), `${Fs[1].fs_account} was closed, so it no longer copies trades.`);
+  assert.equal(body(2), `${Fs[2].fs_account} was liquidated, so it no longer copies trades.`);
 });
 
 // crash recovery of an intent on our engine: a resting order that reduces (nothing filled) is sized from the leader's position at that time
