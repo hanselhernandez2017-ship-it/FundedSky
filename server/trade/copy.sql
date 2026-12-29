@@ -121,6 +121,32 @@ BEGIN
     ALTER TABLE copy_groups ADD COLUMN paused_by TEXT;
   END IF;
 END $$;
+-- copy_members.cancel_done_at: the fan-out ran a leaving follower's stop (its copied pending orders were cancelled), whatever the
+-- positions choice, so the sweeper re-queues a 'keep' stop lost in a crash too (copygroups.js pendingCancels). Added once; the
+-- members that left before it are marked done then (their stop ran with the code of that time), so none is replayed long after.
+-- off_by also takes 'staff_cleared' (staff cleared the staff lock, copygroups.js staffClear); a staff stop sets 'staff' on every member.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_members' AND column_name = 'cancel_done_at') THEN
+    ALTER TABLE copy_members ADD COLUMN cancel_done_at TIMESTAMPTZ;
+    UPDATE copy_members SET cancel_done_at = COALESCE(close_done_at, left_at) WHERE left_at IS NOT NULL;
+  END IF;
+END $$;
+-- copy_actions.kind 'stop': the job that runs when a follower leaves or the group stops (cancel its copied pending orders; with
+-- 'close', close its copied positions; leader_cid 'stop-<member>'). It was a 'close' row before; those rows are renamed once, in the
+-- same block, so a stop still waiting keeps its unique (leader_acct, kind, leader_cid) and is never queued twice.
+-- copy_groups.ended_by: who stopped the group ('trader' | 'staff' | 'system'; NULL for groups stopped before it was kept).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'copy_actions_kind_ck') THEN
+    ALTER TABLE copy_actions DROP CONSTRAINT IF EXISTS copy_actions_kind_check;
+    ALTER TABLE copy_actions ADD CONSTRAINT copy_actions_kind_ck CHECK (kind IN ('order', 'modify', 'cancel', 'cancel_all', 'close', 'tpsl', 'leverage', 'stop'));
+    UPDATE copy_actions SET kind = 'stop' WHERE kind = 'close' AND leader_cid LIKE 'stop-%';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'copy_groups' AND column_name = 'ended_by') THEN
+    ALTER TABLE copy_groups ADD COLUMN ended_by TEXT;
+  END IF;
+END $$;
 -- copy_results.code (task 2): the result's stable code for the trader's label (wording.md section 8, web/trade2/src/copy/reasons.js):
 -- filled, partial, resting, done (copied); margin, too_small, position_limit, open_interest, risk_settings, rule, market_not_offered,
 -- close_only, market_paused, payout, inactive, close_part, noop, failed; and late, paused, liquidity, skipped (the UI's fallback
@@ -157,6 +183,7 @@ BEGIN
     -- an account's stays over time (the risk scan asks "were these two in the same group at that time")
     -- close requests the fan-out has not done yet (also after a restart)
     ARRAY['copy_members_close', 'CREATE INDEX copy_members_close ON copy_members(id) WHERE close_copied AND close_done_at IS NULL'],
+    ARRAY['copy_members_cancel', 'CREATE INDEX copy_members_cancel ON copy_members(id) WHERE role = ''follower'' AND left_at IS NOT NULL AND NOT close_copied AND cancel_done_at IS NULL'],
     ARRAY['copy_members_acct', 'CREATE INDEX copy_members_acct ON copy_members(acct_id, joined_at DESC)'],
     -- the worker's queue per group in outbox order, a group's activity newest first, a retried leader request, a leader order's copies
     ARRAY['copy_actions_todo', 'CREATE INDEX copy_actions_todo ON copy_actions(group_id, id) WHERE state <> ''done'''],
@@ -178,7 +205,7 @@ END $$;
 -- and leader it copied. Our engine's fills find their order through order_id (trade_orders.cid); engine (PTE) fills carry the order's
 -- clientOrderId in trade_fills.cid (server/pte/ingest.js). A copied order's cid is 'cp_' + 30 hex; its TP / SL legs add '~tp' / '~sl'
 -- (our engine) or ':tp' / ':sl' (the external engine); a flip whose new side was refused retries its closing part as '<cid>-c', and the
--- closes made when copying stops are '<cid>-1', '-2'... (one per market). copy_results.follower_cid holds the base: the cid up to the
+-- closes made when copying stops are '<cid>-' + 10 hex of the market (one per market). copy_results.follower_cid holds the base: the cid up to the
 -- first '-', '~' or ':' (the 30 hex never contain one). Fills of orders the trader placed by hand never match. Made once (checked in the catalog), so a boot takes no lock.
 DO $$
 BEGIN

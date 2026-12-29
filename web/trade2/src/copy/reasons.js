@@ -24,9 +24,9 @@ const REASONS = {
   inactive: ['Account Can\u2019t Trade', (x) => 'This account can\u2019t trade' + (x.status && x.status !== 'active' ? ' (' + x.status + ')' : '') + '.'],
   close_part: ['Close Only Copied', () => 'Only the closing part was copied, so this account didn\u2019t open the new side.'],
   noop: ['Nothing To Copy', () => 'No position to close on this account.'],
-  late: ['Not Copied In Time', () => 'We couldn\u2019t confirm the leader\u2019s order in time, so it wasn\u2019t copied to this account.'],
-  paused: ['Copying Paused', () => 'Copying was paused, so this order wasn\u2019t copied.'],
-  liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size right now.'],
+  late: ['Not Copied In Time', () => 'We couldn\u2019t confirm the leader\u2019s order in time, so it wasn\u2019t copied to this account. It won\u2019t be placed later.'],
+  paused: ['Copying Paused', () => 'Copying was paused, so this order wasn\u2019t copied. It won\u2019t be placed later.'],
+  liquidity: ['Not Enough Liquidity', () => 'There wasn\u2019t enough in the order book to fill this size right now. It won\u2019t be placed later.'],
   failed: ['Failed', () => 'Couldn\u2019t place the copy on this account. It won\u2019t be retried. Check this account.'],
   fallback: ['Skipped', () => 'This account couldn\u2019t take this order.']
 };

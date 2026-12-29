@@ -136,6 +136,21 @@ test('switch a follower off: reason and confirm; audited with actor; the trader 
   assert.ok(trader.includes('Switched off by FundedSky Support.')); assert.ok(!trader.includes('qa private note'));
   assert.equal((await call('POST', `/${G}/off`, 'admin', { acct: T.f1.id, confirm: true, reason: 'again' })).json.changed, false);
   assert.equal((await audits(G, 'trade.staff.copy_off')).length, 1, 'no second row');
+  // one bell to the trader with the neutral sentence (never the staff reason); offBy and staffLock in the trader's view
+  const bells = async () => db.all("SELECT title, body FROM notifications WHERE user_id=$1 AND title='Account Stopped Copying' ORDER BY id", [U.owner.id]);
+  for (let i = 0; i < 50 && !(await bells()).length; i++) await new Promise((x) => setTimeout(x, 20));
+  const B = await bells(); assert.equal(B.length, 1); assert.match(B[0].body, /Switched off by FundedSky Support\. Contact Support for details\./); assert.ok(!B[0].body.includes('qa private'));
+  let me = (await CG.list(U.owner.id)).groups.find((g) => g.id === G).followers.find((x) => x.acct === T.f1.id); assert.equal(me.offBy, 'staff'); assert.equal(me.staffLock, true);
+  await assert.rejects(CG.setOn(U.owner.id, G, T.f1.id, true), /FundedSky Support switched this account off/);
+  // Switch Back On (admin / risk, reason, confirm): copies again, the lock is gone, audited
+  for (const [w, st] of [['support', 403], ['finance', 403], ['owner', 403], [undefined, 401]]) assert.equal((await call('POST', `/${G}/on`, w, { acct: T.f1.id, confirm: true, reason: 'qa on' })).status, st, String(w));
+  assert.equal((await call('POST', `/${G}/on`, 'risk', { acct: T.f1.id, confirm: true })).status, 400, 'no reason');
+  const on = await call('POST', `/${G}/on`, 'risk', { acct: T.f1.id, confirm: true, reason: 'qa back on' }); assert.equal(on.status, 200); assert.equal(on.json.changed, true);
+  me = (await CG.list(U.owner.id)).groups.find((g) => g.id === G).followers.find((x) => x.acct === T.f1.id); assert.equal(me.on, true); assert.equal(me.offBy, null); assert.equal(me.staffLock, false);
+  const so = await audits(G, 'trade.staff.copy_on'); assert.equal(so.length, 1); assert.equal(so[0].actor_id, U.risk.id); assert.equal(so[0].meta.reason, 'qa back on');
+  assert.equal((await call('POST', `/${G}/on`, 'admin', { acct: T.f1.id, confirm: true, reason: 'again' })).json.changed, false);
+  // off again for the tests below
+  assert.equal((await call('POST', `/${G}/off`, 'risk', { acct: T.f1.id, confirm: true, reason: 'qa private note 2' })).json.changed, true);
 });
 
 test('end group: positions choice required; audited; close is recorded for the fan-out; ended once', { skip: skip() }, async () => {
@@ -150,5 +165,17 @@ test('end group: positions choice required; audited; close is recorded for the f
   assert.ok(!JSON.stringify([await CG.list(U.owner.id, { ended: true }), await CG.activity(U.owner.id, String(G))]).includes('qa private end'));
   assert.equal((await call('POST', `/${G}/end`, 'risk', { positions: 'keep', reason: 'qa test', confirm: true })).status, 409);
   assert.equal((await audits(G, 'trade.staff.copy_end')).length, 1);
+  // the trader's bell; endedBy staff; every account of the group keeps the staff lock until staff clear it (Clear Staff Lock)
+  const eb = async () => db.all("SELECT body FROM notifications WHERE user_id=$1 AND title='Copy Trading Stopped'", [U.owner.id]);
+  for (let i = 0; i < 50 && !(await eb()).length; i++) await new Promise((x) => setTimeout(x, 20));
+  const EB = await eb(); assert.equal(EB.length, 1); assert.match(EB[0].body, /Stopped by FundedSky Support\. Contact Support for details\./); assert.ok(!EB[0].body.includes('qa private'));
+  const ended = (await CG.list(U.owner.id, { ended: true })).ended.find((x) => x.id === G); assert.equal(ended.endedBy, 'staff'); assert.equal(ended.endedReason, 'Stopped by FundedSky Support. Contact Support for details.');
+  await assert.rejects(CG.create(U.owner.id, { leader: T.lead.id, followers: [T.f2.id], consent: true }), /FundedSky Support switched this account off/);
+  let dv = (await call('GET', '/' + G, 'admin')).json; assert.ok(dv.members.every((m) => m.staffLock), 'every account locked'); assert.equal(dv.group.endedBy, 'staff');
+  assert.equal((await call('POST', `/${G}/clear`, 'support', { acct: T.lead.id, confirm: true, reason: 'qa clear' })).status, 403);
+  for (const x of [T.lead, T.f2]) { const c = await call('POST', `/${G}/clear`, 'risk', { acct: x.id, confirm: true, reason: 'qa clear' }); assert.equal(c.status, 200); assert.equal(c.json.changed, true); }
+  assert.equal((await call('POST', `/${G}/clear`, 'risk', { acct: T.lead.id, confirm: true, reason: 'qa clear' })).json.changed, false, 'once');
+  assert.equal((await audits(G, 'trade.staff.copy_clear')).length, 2);
+  dv = (await call('GET', '/' + G, 'admin')).json; assert.equal(dv.members.find((m) => m.acct === T.lead.id).staffLock, false); assert.equal(dv.members.find((m) => m.acct === T.f1.id).staffLock, true);
   const d = (await call('GET', '/' + G, 'finance')).json; assert.equal(d.group.status, 'ended'); assert.equal(d.members.length, 3); assert.ok(d.audit.some((x) => x.action === 'trade.staff.copy_end')); assert.equal(d.actions[0].results.length, 2); assert.equal(d.can.write, false);
 });

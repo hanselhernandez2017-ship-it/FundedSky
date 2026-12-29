@@ -114,7 +114,14 @@ const pos = async (id, m) => { const p = await db.one('SELECT sz FROM trade_posi
 const results = (actionId) => db.all('SELECT * FROM copy_results WHERE action_id=$1 ORDER BY follower_acct', [actionId]);
 const lastAction = async (leader, kind) => db.one('SELECT * FROM copy_actions WHERE leader_acct=$1 AND ($2::text IS NULL OR kind=$2) ORDER BY id DESC LIMIT 1', [leader, kind || null]);
 // the leader's own call through the capture, as api.js does it, then wait for the fan-out
-async function lead(kind, L, body, call) { const r = await fan.wrap(kind, await rowOf(L.id), body, call); await sleep(5); await fan.drain(); return r; }
+// settle: the leader's answer is saved ('ready') after it is sent, then the group is kicked; wait for that before draining (a busy
+// database can take longer than a fixed sleep, and drain() returns at once while nothing is queued yet)
+async function settle(L, since) {
+  for (let i = 0; i < 200 && (await db.one("SELECT 1 FROM copy_actions WHERE leader_acct=$1 AND id > $2 AND state='intent'", [L.id, since])); i++) await sleep(10);
+  await sleep(5); await fan.drain();
+}
+const maxAct = async () => +(await db.one('SELECT COALESCE(max(id), 0) AS n FROM copy_actions')).n;
+async function lead(kind, L, body, call) { const since = await maxAct(); const r = await fan.wrap(kind, await rowOf(L.id), body, call); await settle(L, since); return r; }
 const order = (L, b) => { const body = Object.assign({ cid: cid(), market: 'BTC-PERP', type: 'market' }, b); return lead('order', L, body, () => E.placeOrder(L.id, body)); };
 const T2 = DB_OK ? test : test.skip;
 
@@ -219,11 +226,11 @@ T2('limit orders copy the price; modify and cancel follow; Cancel All cancels co
   // a manual resting order on a follower (never touched)
   const man = await E.placeOrder(f1.id, { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 80 });
   // three leader changes in a row without waiting: move, resize, cancel -> applied in that order on every follower
-  const id = String(r.order.id);
+  const id = String(r.order.id); const since = await maxAct();
   await fan.wrap('modify', await rowOf(S.L.id), { orderId: id, price: 96 }, () => E.modifyOrder(S.L.id, id, { px: 96 }));
   await fan.wrap('modify', await rowOf(S.L.id), { orderId: id, size: 2 }, () => E.modifyOrder(S.L.id, id, { sz: 2 }));
   let o1 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [rs.find((y) => +y.follower_acct === f1.id).follower_order_id]);
-  await sleep(5); await fan.drain();
+  await settle(S.L, since);
   o1 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [o1.id]); near(+o1.px, 96); near(+o1.sz, 4, 1e-9);
   const o2 = await db.one('SELECT * FROM trade_orders WHERE id=$1', [rs.find((y) => +y.follower_acct === f2.id).follower_order_id]); near(+o2.px, 96); near(+o2.sz, 1);
   const mods = await db.all("SELECT id FROM copy_actions WHERE leader_acct=$1 AND kind='modify' ORDER BY id", [S.L.id]); assert.equal(mods.length, 2);
@@ -333,7 +340,7 @@ T2('leader down pauses the group (followers keep positions); stop with keep or c
   near(await pos(f1.id), 0.5, 1e-9); assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f1.id])).n, 0);
   assert.equal((await CG.pendingCloses()).filter((x) => x.group === S.g.id).length, 0, 'close done');
   const st = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.leader_cid LIKE 'stop-%' AND r.follower_acct=$1", [f1.id]); assert.equal(st.status, 'done'); assert.match(st.reason, /Closed 1 copied position at market/);
-  const cf = await db.all("SELECT * FROM copy_fills WHERE acct_id=$1 AND action_kind='close'", [f1.id]); assert.ok(cf.length >= 1, 'the stop close is tagged too');
+  const cf = await db.all("SELECT * FROM copy_fills WHERE acct_id=$1 AND action_kind='stop'", [f1.id]); assert.ok(cf.length >= 1, 'the stop close is tagged too');
   assert.ok(AUD.some((x) => x.action === 'trade.copy.stop' && x.target === 'T' + f1.id && x.meta.positions === 'close'));
 });
 
@@ -350,6 +357,164 @@ T2('consent and staff lock (copygroups.js): consent recorded with the Terms vers
   await CG.resume(null, g.id, { by: 'staff' });
   await db.q("UPDATE trade_accounts SET pay_lock='P-QA2' WHERE id=$1", [f2.id]); await CG.setOn(uid, g.id, f2.id, false);
   await assert.rejects(CG.setOn(uid, g.id, f2.id, true), /payout request/);
+  await db.q('UPDATE trade_accounts SET pay_lock=NULL WHERE id=$1', [f2.id]);
+  // the staff lock survives leaving: removed and added back, or used to start a new group -> the same 409 until staff clear it
+  await CG.setOn(null, g.id, f.id, false, { by: 'staff', reason: 'Switched off by FundedSky Support.' }); await CG.removeMember(uid, g.id, f.id);
+  const f3 = await acct(uid, 50000); const STAFF = /^FundedSky Support switched this account off\. Contact Support to switch it back on\.$/;
+  await assert.rejects(CG.addMember(uid, g.id, f.id, { consent: true }), (e) => e.status === 409 && STAFF.test(e.message));
+  await assert.rejects(CG.create(uid, { leader: f.id, followers: [f3.id], consent: true }), (e) => e.status === 409 && STAFF.test(e.message));
+  await assert.rejects(CG.create(uid, { leader: f3.id, followers: [f.id], consent: true }), (e) => e.status === 409 && STAFF.test(e.message));
+  assert.equal((await CG.staffClear(g.id, L.id)).changed, false, 'nothing to clear on the leader');
+  assert.equal((await CG.staffClear(g.id, f.id, { actor: null })).changed, true); assert.equal((await CG.staffClear(g.id, f.id)).changed, false, 'once');
+  await CG.addMember(uid, g.id, f.id, { consent: true });
+  // a group stopped by staff locks every account in it (leader too); the trader's own stop does not
+  await CG.end(null, g.id, { by: 'staff', reason: 'Stopped by FundedSky Support. Contact Support for details.' });
+  await assert.rejects(CG.create(uid, { leader: L.id, followers: [f3.id], consent: true }), (e) => e.status === 409 && STAFF.test(e.message));
+  await assert.rejects(CG.create(uid, { leader: f3.id, followers: [f2.id], consent: true }), (e) => e.status === 409 && STAFF.test(e.message));
+  assert.equal((await CG.staffClear(g.id, L.id)).changed, true); assert.equal((await CG.staffClear(g.id, f2.id)).changed, true);
+  const g2 = await CG.create(uid, { leader: L.id, followers: [f2.id], consent: true });
+  await assert.rejects(CG.staffClear(g.id, L.id), /latest Copy Trading group is a different one/);
+  await CG.end(uid, g2.id); await CG.create(uid, { leader: L.id, followers: [f2.id], consent: true });
+  assert.ok(await db.one("SELECT 1 FROM audit WHERE target=$1 AND action='trade.copy.staff_clear'", ['T' + f.id]), 'audit row');
+});
+
+// a flip whose new side is refused is retried as its closing part with the SAME order type: a resting limit stays a resting limit
+T2('flip retry keeps the order type: a resting limit sell larger than the long -> a resting reduce-only limit at the same price', async () => {
+  prices(); const S = await setup(50000, [10000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 0.2);
+  await db.q('UPDATE trade_accounts SET balance=1 WHERE id=$1', [f.id]); await E.refresh(f.id);
+  const body = { cid: cid(), market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 3, px: 105, tp: 90 };
+  await lead('order', S.L, body, () => E.placeOrder(S.L.id, body));
+  const act = await lastAction(S.L.id, 'order'); const r = (await results(act.id))[0];
+  assert.equal(r.code, 'close_part', JSON.stringify(r)); assert.match(r.reason, /Only the closing part was copied/); assert.match(r.reason, /Not enough margin/);
+  const o = await db.one('SELECT * FROM trade_orders WHERE acct_id=$1 AND cid=$2', [f.id, r.follower_cid + '-c']);
+  assert.ok(o, 'the retry is <cid>-c'); assert.equal(o.type, 'limit'); near(+o.px, 105); near(+o.sz, 0.2); assert.equal(o.reduce_only, true); assert.equal(o.status, 'open', 'resting, not a market close');
+  assert.equal((await db.one('SELECT count(*)::int n FROM trade_orders WHERE parent_id=$1', [o.id])).n, 0, 'no TP / SL on the reduce-only retry');
+  near(await pos(f.id), 0.2, 1e-9);
+});
+
+// a crash in the middle of a stop with 'close': BTC closed, ETH not yet, nothing recorded. The rerun closes ETH with its own id (never
+// BTC's close answered again), reports both, and closeDone only once ETH is closed. A close that fills only in part keeps the cid.
+T2('stop close after a crash: per-market close ids, the rerun closes the rest, reports both; a part-filled close is still tagged', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); const eb = { cid: cid(), market: 'ETH-PERP', side: 'buy', type: 'market', sz: 2 }; await lead('order', S.L, eb, () => E.placeOrder(S.L.id, eb));
+  near(await pos(f.id), 2); near(await pos(f.id, 'ETH-PERP'), 4);
+  const m = await db.one("SELECT id FROM copy_members WHERE acct_id=$1 AND left_at IS NULL", [f.id]);
+  // the trader's stop, committed; the fan-out that takes it (fan3) dies while ETH's close is on its way
+  await db.q("UPDATE copy_members SET left_at=now(), close_copied=true WHERE id=$1", [m.id]);
+  const hang = Object.create(E); hang.placeOrder = (id, b) => (b.market === 'ETH-PERP' && b.reduceOnly ? new Promise(() => {}) : E.placeOrder(id, b));
+  const fan3 = FAN.create({ db: () => db, eng: () => hang, feed: () => F, groups: () => CG, pte: () => PTE.api, pteMarket: () => PTE.market, notify: async () => {}, audit: async () => {}, staleMs: 60000, log: () => {} });
+  await fan3.stopQueue({ members: [m.id] });
+  for (let i = 0; i < 100 && (await pos(f.id)) !== 0; i++) await sleep(20);
+  near(await pos(f.id), 0, 1e-9); near(await pos(f.id, 'ETH-PERP'), 4); await sleep(50); fan3.stop(); await sleep(100);
+  const act = await db.one("SELECT * FROM copy_actions WHERE leader_cid=$1", ['stop-' + m.id]); assert.equal(act.state, 'ready'); assert.equal((await results(act.id)).length, 0);
+  assert.equal((await db.one('SELECT close_done_at FROM copy_members WHERE id=$1', [m.id])).close_done_at, null);
+  assert.equal(act.payload.closed.length, 1); assert.equal(act.payload.closed[0].market, 'BTC-PERP');
+  // the rerun (this instance, after a restart)
+  await fan.kick(act.group_id); for (let i = 0; i < 100 && !(await results(act.id)).length; i++) await sleep(30); await fan.drain();
+  near(await pos(f.id, 'ETH-PERP'), 0, 1e-9);
+  const r = (await results(act.id))[0]; assert.equal(r.status, 'done', JSON.stringify(r)); assert.match(r.reason, /Closed 2 copied positions at market/);
+  assert.equal(act.kind, 'stop'); assert.equal(r.code, 'stop_closed'); near(+r.size, 6); assert.deepEqual((await db.one('SELECT payload FROM copy_actions WHERE id=$1', [act.id])).payload.result.closed.map((x) => [x.market, x.sz]), [['BTC-PERP', 2], ['ETH-PERP', 4]]);
+  const cids = (await db.all("SELECT cid, market FROM trade_orders WHERE acct_id=$1 AND reduce_only AND cid LIKE $2 ORDER BY market", [f.id, r.follower_cid + '-%'])).map((x) => x.market);
+  assert.deepEqual(cids, ['BTC-PERP', 'ETH-PERP'], 'one close id per market');
+  assert.ok((await db.one('SELECT close_done_at, cancel_done_at FROM copy_members WHERE id=$1', [m.id])).close_done_at, 'closeDone after ETH closed');
+  assert.equal((await db.all("SELECT * FROM copy_fills WHERE acct_id=$1 AND action_kind='stop'", [f.id])).length >= 2, true);
+  // a part-filled stop close (a thin ETH book): the result keeps the base cid, so the fills are copied fills for Risk
+  const S2 = await setup(50000, [100000]); const f2 = S2.F[0];
+  const e2 = { cid: cid(), market: 'ETH-PERP', side: 'buy', type: 'market', sz: 2 }; await lead('order', S2.L, e2, () => E.placeOrder(S2.L.id, e2)); near(await pos(f2.id, 'ETH-PERP'), 4);
+  F.setBook('ETH-PERP', ladder(49.95, 0.05, 0.1, 20, -1), ladder(50.05, 0.05, 0.1, 20, 1));
+  await CG.end(S2.uid, S2.g.id, { positions: 'close' }); await sleep(30); await fan.drain();
+  const r2 = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.leader_cid LIKE 'stop-%' AND r.follower_acct=$1", [f2.id]);
+  assert.ok(['partial', 'failed'].includes(r2.status), JSON.stringify(r2)); assert.match(r2.follower_cid || '', /^cp_[0-9a-f]{30}$/);
+  const left = await pos(f2.id, 'ETH-PERP'); assert.ok(left > 0 && left < 4, 'part filled: ' + left);
+  const cf2 = await db.all("SELECT * FROM copy_fills WHERE acct_id=$1 AND action_kind='stop'", [f2.id]); assert.ok(cf2.length >= 1, 'the part fill is a copied fill');
+  prices();
+});
+
+// one drainer per group across instances: while another session holds the group's lock, nothing is copied; then it goes
+T2('per-group advisory lock: a group locked by another instance waits, then drains', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  const other = await db.session('qa-copy-lock'); other.on('error', () => {});
+  await other.query("SELECT pg_advisory_lock(hashtext('copy.drain'), ($1::bigint % 2147483647)::int)", [S.g.id]);
+  try {
+    await order(S.L, { side: 'buy', sz: 1 }); await sleep(300);
+    const act = await lastAction(S.L.id, 'order'); assert.equal(act.state, 'ready', 'not drained while locked'); assert.equal((await results(act.id)).length, 0); near(await pos(f.id), 0);
+    await other.query("SELECT pg_advisory_unlock(hashtext('copy.drain'), ($1::bigint % 2147483647)::int)", [S.g.id]);
+    for (let i = 0; i < 100 && !(await results(act.id)).length; i++) await sleep(30); await fan.drain();
+    assert.equal((await results(act.id))[0].status, 'done'); near(await pos(f.id), 2);
+  } finally { await other.end().catch(() => {}); }
+});
+
+// 'keep' stop lost in a crash (committed, the hook never ran): the sweeper re-queues it from cancel_done_at and cancels the copy
+T2('keep stop after a crash: the sweeper cancels the copied pending order (pendingCancels), once', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  const lim = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 90 }; await lead('order', S.L, lim, () => E.placeOrder(S.L.id, lim));
+  const openCopies = async () => (await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%' AND type='limit'", [f.id])).n;
+  assert.equal(await openCopies(), 1);
+  const m = await db.one("SELECT id FROM copy_members WHERE acct_id=$1 AND left_at IS NULL", [f.id]);
+  await db.q("UPDATE copy_members SET left_at=now(), close_copied=false WHERE id=$1", [m.id]);
+  assert.ok((await CG.pendingCancels()).some((x) => x.member === +m.id));
+  // a fan-out whose sweeper sees only this test's group (never other groups on the lane database)
+  const mine = (L) => L.filter((x) => x.group === +S.g.id);
+  const G2 = Object.assign(Object.create(CG), { pendingCloses: async () => mine(await CG.pendingCloses()), pendingCancels: async () => mine(await CG.pendingCancels()) });
+  const fan4 = FAN.create({ db: () => db, eng: () => E, feed: () => F, groups: () => G2, pte: () => PTE.api, pteMarket: () => PTE.market, notify: async () => {}, audit: async () => {}, staleMs: 60000, orphanMs: 1e12, log: () => {} });
+  try {
+    await fan4.sweep(); await fan4.drain();
+    assert.equal(await openCopies(), 0, 'the copied pending order is cancelled');
+    assert.ok((await db.one('SELECT cancel_done_at FROM copy_members WHERE id=$1', [m.id])).cancel_done_at); assert.ok(!(await CG.pendingCancels()).some((x) => x.member === +m.id));
+    const r = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.leader_cid=$1", ['stop-' + m.id]); assert.equal(r.status, 'done'); assert.match(r.reason, /Copied positions kept open\. Cancelled 1 copied pending order\./);
+    const sa = await db.one("SELECT * FROM copy_actions WHERE leader_cid=$1", ['stop-' + m.id]); assert.equal(sa.kind, 'stop', 'its own kind, not a close'); assert.equal(r.code, 'stop_kept');
+    assert.deepEqual(sa.payload.result, { positions: 'keep', cancelled: 1, closed: [], notClosed: [] });
+    const av = (await CG.activity(S.uid, String(S.g.id))).actions.find((x) => x.id === +sa.id); assert.deepEqual(av.stop, { acct: f.id, positions: 'keep', cancelled: 1, closed: [], notClosed: [] });
+    const n = (await db.one('SELECT count(*)::int n FROM copy_actions WHERE group_id=$1', [S.g.id])).n; await fan4.sweep(); await fan4.drain();
+    assert.equal((await db.one('SELECT count(*)::int n FROM copy_actions WHERE group_id=$1', [S.g.id])).n, n, 'never queued again');
+  } finally { fan4.stop(); }
+});
+
+// crash recovery of an intent on our engine: a resting order that reduces (nothing filled) is sized from the leader's position at that time
+T2('resolveIntent: an unfilled resting reducing order is copied as a close, not as an opening order', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+  const b = { cid: cid(), market: 'BTC-PERP', side: 'sell', type: 'limit', sz: 1, px: 110 }; await E.placeOrder(S.L.id, b);
+  await db.q("UPDATE copy_members SET joined_at = now() - interval '1 hour' WHERE group_id=$1", [S.g.id]);
+  const i = await db.one("INSERT INTO copy_actions(group_id,leader_acct,kind,market,leader_cid,payload,state,created_at) VALUES($1,$2,'order','BTC-PERP',$3,$4,'intent',now() - interval '5 minutes') RETURNING id", [S.g.id, S.L.id, b.cid, JSON.stringify(b)]);
+  await fan.kick(S.g.id); await fan.drain();
+  const a = await db.one('SELECT * FROM copy_actions WHERE id=$1', [i.id]); near(+a.payload.res.psz, 1);
+  const r = (await results(i.id))[0]; assert.equal(r.status, 'resting', JSON.stringify(r));
+  const o = await db.one('SELECT * FROM trade_orders WHERE id=$1', [r.follower_order_id]); assert.equal(o.reduce_only, true); near(+o.sz, 2); near(+o.px, 110); assert.equal(o.side, 'sell');
+});
+
+// Close Copied Positions At Market closes only what the group being stopped copied (owner, Dec 29 2026): a position kept from an
+// earlier group is the trader's own now, and stays
+T2('stop with close: only this group\'s copies close; a position kept from an earlier group stays', async () => {
+  prices(); const S = await setup(50000, [100000]); const f = S.F[0];
+  await order(S.L, { side: 'buy', sz: 1 }); near(await pos(f.id), 2);
+  await CG.end(S.uid, S.g.id, { positions: 'keep' }); await sleep(30); await fan.drain(); near(await pos(f.id), 2, 1e-9);
+  const L2 = await acct(S.uid, 50000); const g2 = await CG.create(S.uid, { leader: L2.id, followers: [f.id], consent: true }); await fan.loadLeaders();
+  const eb = { cid: cid(), market: 'ETH-PERP', side: 'buy', type: 'market', sz: 1 }; await lead('order', L2, eb, () => E.placeOrder(L2.id, eb)); near(await pos(f.id, 'ETH-PERP'), 2);
+  const lim = { cid: cid(), market: 'BTC-PERP', side: 'buy', type: 'limit', sz: 1, px: 80 }; await lead('order', L2, lim, () => E.placeOrder(L2.id, lim));
+  await CG.end(S.uid, g2.id, { positions: 'close' }); await sleep(30); await fan.drain();
+  near(await pos(f.id, 'ETH-PERP'), 0, 1e-9); near(await pos(f.id), 2, 1e-9);
+  assert.equal((await db.one("SELECT count(*)::int n FROM trade_orders WHERE acct_id=$1 AND status='open' AND cid LIKE 'cp\\_%'", [f.id])).n, 0, 'its copied pending order is cancelled');
+  const r = await db.one("SELECT r.* FROM copy_results r JOIN copy_actions a ON a.id=r.action_id WHERE a.kind='stop' AND a.group_id=$1", [g2.id]);
+  assert.equal(r.code, 'stop_closed'); assert.match(r.reason, /Closed 1 copied position at market\. Cancelled 1 copied pending order\./); near(+r.size, 2);
+});
+
+// Too Small: the sentence and the stored size carry the amount it would have been (not rounded to the step), so bell, toast and history match
+T2('too small: the amount in the sentence and in size is the unrounded copy size', async () => {
+  prices(); const S = await setup(50000, [1000]); const f = S.F[0]; NOTES.length = 0;
+  const eb = { cid: cid(), market: 'ETH-PERP', side: 'buy', type: 'market', sz: 0.2 }; await lead('order', S.L, eb, () => E.placeOrder(S.L.id, eb));
+  const r = (await results((await lastAction(S.L.id, 'order')).id))[0];
+  assert.equal(r.code, 'too_small'); assert.equal(r.reason, "0.004 ETH is below ETH-USD's minimum size. It won't be placed later."); near(+r.size, 0.004);
+  await sleep(20); assert.ok(NOTES.some((n) => n.body.includes("0.004 ETH is below ETH-USD's minimum size.")), 'the bell says the same');
+});
+
+// a group change reaches an open SkyX on every account of the group (stream event 'copy' { kind: 'group' })
+T2('group change: one stream event per account of the group', async () => {
+  const S = await setup(50000, [100000, 50000]); TOASTS.length = 0;
+  fan.groupChanged({ action: 'off', group: S.g.id, accts: [S.F[0].id], by: 'staff' }); await sleep(100);
+  const ev = TOASTS.filter((x) => x.kind === 'group' && x.group === S.g.id);
+  assert.deepEqual(ev.map((x) => x.acct).sort(), [S.L.id, ...S.F.map((x) => x.id)].sort()); assert.ok(ev.every((x) => x.action === 'off' && x.by === 'staff'));
 });
 
 // ---------- part 3: the external engine (in-process fake) ----------
@@ -376,7 +541,9 @@ T2('external engine: followers copy through tradeapi at trade priority; closes p
   const place = async (row, b) => { const body = Object.assign({ cid: cid(), market: 'BTC-PERP', type: 'market' }, b); return lead('order', row, body, (info) => PTE.api.placeOrder(row, body, info)); };
   const qty = async (row) => { const b = await PTE.api.copyBook(row, 'BTC-PERP'); return b.pos; };
   PTE.prio.length = 0;
-  await place(L, { side: 'buy', sz: 0.1 });
+  // an order that only opens: no copyBook (three engine reads) per follower, the instrument list gives the size step
+  const book0 = PTE.api.copyBook; let books = 0; PTE.api.copyBook = (...x) => { books++; return book0(...x); };
+  await place(L, { side: 'buy', sz: 0.1 }); PTE.api.copyBook = book0; assert.equal(books, 0, 'no copyBook for an opening order');
   let act = await lastAction(L.id, 'order'); assert.equal(+act.payload.res.psz, 0, 'the position before comes back from tradeapi (info.psz)');
   let r = (await results(act.id))[0]; assert.equal(r.status, 'done', JSON.stringify(r)); near(+r.filled, 0.2); assert.match(r.follower_order_id, /^cp_/); near(await qty(f), 0.2);
   const fol = PTE.prio.slice(); assert.ok(fol.length > 0 && fol.filter((p) => p === 'trade').length >= 3, 'follower calls at trade priority: ' + fol.join(','));

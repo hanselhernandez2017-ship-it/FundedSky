@@ -28,6 +28,9 @@
 //   onStop(fn)                       -> fn({ action: 'end' | 'remove', group, accts, closeCopied, members: [copy_members.id] }) after the commit
 //   pendingCloses()                  -> [{ member, group, acct, leftAt }] asked for and not done (also after a restart)
 //   closeDone(memberId)              -> marks one done (close_done_at); true the first time only
+//   pendingCancels() / cancelDone()  -> the same for followers that left with 'keep' (their copied pending orders; cancel_done_at)
+// Staff lock (off_by 'staff': staff switched the follower off, or stopped the group): only staff switch it back on, and the account
+// can't join any group again until staff clear it (staffClear, Back Office; off_by 'staff_cleared').
 'use strict';
 
 const EventEmitter = require('events');
@@ -39,6 +42,7 @@ const KINDS = new Set(['eval', 'funded', 'practice']);
 const NOT_FOUND = 'That trading account was not found.';
 const NO_GROUP = 'That Copy Trading group was not found.';
 const NOT_MEMBER = "That account isn't in this Copy Trading group.";
+const STAFF_OFF = 'FundedSky Support switched this account off. Contact Support to switch it back on.';
 const bus = new EventEmitter();
 bus.setMaxListeners(50);
 // 'keep' | 'close' from the stop dialog (missing: keep)
@@ -121,11 +125,21 @@ async function notInAGroup(t, accts) {
   if (!M.length) return; const a = accts.find((x) => x.id === M[0].acct_id);
   bad(`${nameOf(a)} is already in another Copy Trading group (CG${M[0].group_id}). An account can be in one group at a time.`, 409);
 }
+// Staff lock: an account whose latest stay in a group was switched off or stopped by FundedSky Support (off_by 'staff') can't join a
+// group again (as leader or follower, a new group or another one) until staff clear it (staffClear: off_by 'staff_cleared'). Leaving
+// the group never clears it, so removing a staff-switched-off follower and adding it back is refused too.
+async function notStaffLocked(t, accts) {
+  const L = await t.all('SELECT DISTINCT ON (acct_id) acct_id, off_by FROM copy_members WHERE acct_id = ANY($1::bigint[]) ORDER BY acct_id, id DESC', [accts.map((a) => a.id)]);
+  if (L.some((m) => m.off_by === 'staff')) bad(STAFF_OFF, 409);
+}
 
 // ---------- views ----------
 const iso = (d) => (d ? new Date(d).toISOString() : null);
+// offBy: who switched it off ('trader' | 'staff' | 'system'; a staff switch-off whose lock staff cleared stays 'staff'); staffLock: only
+// FundedSky Support can switch it back on (or let the account join a group again)
+const offByOf = (m) => (m.is_on ? null : m.off_by === 'staff_cleared' ? 'staff' : m.off_by || null);
 const memberView = (m) => ({ acct: +m.acct_id, name: nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), kind: m.kind, accountStatus: m.status, start: +m.start_balance,
-  role: m.role, on: !!m.is_on, scale: +m.scale, offReason: m.is_on ? null : m.off_reason || null, joinedAt: iso(m.joined_at), leftAt: iso(m.left_at),
+  role: m.role, on: !!m.is_on, scale: +m.scale, offReason: m.is_on ? null : m.off_reason || null, offBy: offByOf(m), staffLock: m.off_by === 'staff', joinedAt: iso(m.joined_at), leftAt: iso(m.left_at),
   ...(m.left_at ? { positions: m.close_copied ? 'close' : 'keep', closeDone: m.close_copied ? !!m.close_done_at : null } : {}) });
 // groups with their members: live members, or for an ended group the ones still in it when it ended
 async function views(q, G) {
@@ -133,7 +147,8 @@ async function views(q, G) {
   const M = await q.all(`SELECT m.*, a.kind, a.status, a.fs_account, a.start_balance FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id JOIN copy_groups g ON g.id = m.group_id
     WHERE m.group_id = ANY($1::bigint[]) AND (m.left_at IS NULL OR (g.ended_at IS NOT NULL AND m.left_at >= g.ended_at)) ORDER BY m.joined_at, m.id`, [G.map((g) => g.id)]);
   return G.map((g) => { const mine = M.filter((m) => m.group_id === g.id); const L = mine.find((m) => m.role === 'leader');
-    return { id: +g.id, code: 'CG' + g.id, engine: g.engine, status: g.status, pausedReason: g.status === 'paused' ? g.paused_reason : null, endedReason: g.ended_reason || null,
+    return { id: +g.id, code: 'CG' + g.id, engine: g.engine, status: g.status, pausedReason: g.status === 'paused' ? g.paused_reason : null, pausedBy: g.status === 'paused' ? g.paused_by || null : null,
+      endedReason: g.ended_reason || null, endedBy: g.status === 'ended' ? g.ended_by || null : null,
       maxFollowers: MAX[g.engine], createdAt: iso(g.created_at), updatedAt: iso(g.updated_at), endedAt: iso(g.ended_at),
       leader: L ? memberView(L) : null, followers: mine.filter((m) => m.role === 'follower').map(memberView) }; });
 }
@@ -156,6 +171,7 @@ async function create(userId, body, opt) {
     const by = (id) => A.find((a) => String(a.id) === String(id)); if ([lid, ...fids].some((id) => !by(id))) bad(NOT_FOUND, 404);
     const L = by(lid); const F = fids.map(by); const eng = L.engine || 'fs';
     for (const a of [L, ...F]) mustJoin(a);
+    if (o.by !== 'staff') await notStaffLocked(t, [L, ...F]);
     const other = F.find((a) => (a.engine || 'fs') !== eng);
     if (other) bad(`${nameOf(other)} runs on a different trading system from ${nameOf(L)}. All accounts in a Copy Trading group must be on the same one.`, 409);
     if (F.length > MAX[eng]) bad(`A Copy Trading group can have up to ${MAX[eng]} followers for this leader.`, 409);
@@ -182,6 +198,7 @@ async function addMember(userId, groupId, acct, opt) {
     mustJoin(a);
     if ((a.engine || 'fs') !== g.engine) bad(`${nameOf(a)} runs on a different trading system from this group's accounts. All accounts in a Copy Trading group must be on the same one.`, 409);
     await notInAGroup(t, [a]);
+    if (o.by !== 'staff') await notStaffLocked(t, [a]);
     const n = await t.one("SELECT count(*)::int AS n FROM copy_members WHERE group_id=$1 AND role='follower' AND left_at IS NULL", [g.id]);
     if (n.n >= MAX[g.engine]) bad(`A Copy Trading group can have up to ${MAX[g.engine]} followers for this leader.`, 409);
     const L = await t.one('SELECT id, kind, fs_account, start_balance FROM trade_accounts WHERE id=$1', [g.leader_acct]);
@@ -208,7 +225,7 @@ async function setOn(userId, groupId, acct, on, opt) {
     if (m.role === 'leader') bad("The leader can't be switched off. To stop copying, use Stop Copying.", 409);
     if (m.is_on === on) return { g, accts: [], view: await viewOf(t, g.id) };
     // switched off by staff: only staff switch it back on
-    if (on && m.off_by === 'staff' && o.by !== 'staff') bad('FundedSky Support switched this account off. Contact Support to switch it back on.', 409);
+    if (on && m.off_by === 'staff' && o.by !== 'staff') bad(STAFF_OFF, 409);
     if (on) { const w = cannot(a); if (w) bad(`${nameOf(a)} can't copy trades: ${w}.`, 409); }
     const why = on ? null : clean(o.reason || 'Switched off by you.', 300);
     await t.q('UPDATE copy_members SET is_on=$2, off_reason=$3, off_by=$4, updated_at=now() WHERE id=$1', [m.id, on, why, on ? null : o.by || 'trader']);
@@ -246,8 +263,9 @@ async function removeMember(userId, groupId, acct, opt) {
 // close: the trader chose "Close Copied Positions At Market" (recorded on the followers' rows; the leader has nothing copied)
 async function endIn(t, g, reason, actor, by, close) {
   const M = await t.all('SELECT id, acct_id, role FROM copy_members WHERE group_id=$1 AND left_at IS NULL', [g.id]);
-  await t.q("UPDATE copy_groups SET status='ended', ended_at=now(), ended_reason=$2, paused_reason=NULL, updated_at=now() WHERE id=$1", [g.id, reason]);
-  await t.q("UPDATE copy_members SET left_at=(SELECT ended_at FROM copy_groups WHERE id=$1), close_copied=($2 AND role='follower'), updated_at=now() WHERE group_id=$1 AND left_at IS NULL", [g.id, !!close]);
+  await t.q("UPDATE copy_groups SET status='ended', ended_at=now(), ended_reason=$2, ended_by=$3, paused_reason=NULL, updated_at=now() WHERE id=$1", [g.id, reason, by || 'trader']);
+  // stopped by staff: every account of the group keeps the staff lock (off_by 'staff') until staff clear it (notStaffLocked)
+  await t.q("UPDATE copy_members SET left_at=(SELECT ended_at FROM copy_groups WHERE id=$1), close_copied=($2 AND role='follower'), off_by=CASE WHEN $3 THEN 'staff' ELSE off_by END, updated_at=now() WHERE group_id=$1 AND left_at IS NULL", [g.id, !!close, by === 'staff']);
   await audit(t, actor, 'end', g, M.map((m) => m.acct_id), { by, reason, positions: close ? 'close' : 'keep' });
   return { accts: M.map((m) => +m.acct_id), members: M.filter((m) => m.role === 'follower').map((m) => +m.id) };
 }
@@ -270,6 +288,35 @@ async function pendingCloses(q) {
   return R.map((r) => ({ member: +r.id, group: +r.group_id, acct: +r.acct_id, leftAt: iso(r.left_at) }));
 }
 const closeDone = async (memberId, q) => !!(await (q || db()).one('UPDATE copy_members SET close_done_at=now(), updated_at=now() WHERE id=$1 AND close_copied AND close_done_at IS NULL RETURNING id', [memberId]));
+// followers that left with 'keep' whose copied pending orders were not cancelled yet (the fan-out's sweeper, as for closes;
+// 'close' members are tracked by close_done_at, their stop cancels too)
+async function pendingCancels(q) {
+  const R = await (q || db()).all("SELECT id, group_id, acct_id, left_at FROM copy_members WHERE role='follower' AND left_at IS NOT NULL AND NOT close_copied AND cancel_done_at IS NULL ORDER BY id LIMIT 500");
+  return R.map((r) => ({ member: +r.id, group: +r.group_id, acct: +r.acct_id, leftAt: iso(r.left_at) }));
+}
+// the stop of a member ran (its copied pending orders were cancelled) -> true the first time only
+const cancelDone = async (memberId, q) => !!(await (q || db()).one('UPDATE copy_members SET cancel_done_at=now(), updated_at=now() WHERE id=$1 AND left_at IS NOT NULL AND cancel_done_at IS NULL RETURNING id', [memberId]));
+
+// Staff clear the staff lock of an account (Back Office): its latest stay in a group, in this group, switched off or stopped by staff.
+// A live member stays switched off (the trader can switch it back on); an account that left can join a group again. opt: { actor,
+// after(t, group) }. -> { changed, group view } (changed false: nothing to clear)
+async function staffClear(groupId, acct, opt) {
+  const o = opt || {};
+  const out = await txn(async (t) => {
+    const g = await lockGroup(t, null, groupId);
+    const id = parseId(acct); if (!id) bad(NOT_MEMBER, 404);
+    const m = await t.one('SELECT m.id, m.acct_id, m.off_by, m.left_at, a.kind, a.fs_account FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id WHERE m.acct_id=$1 ORDER BY m.id DESC LIMIT 1 FOR UPDATE OF m', [id]);
+    if (!m || +m.acct_id !== +id) bad(NOT_MEMBER, 404);
+    const mine = await t.one('SELECT 1 FROM copy_members WHERE id=$1 AND group_id=$2', [m.id, g.id]);
+    if (!mine) bad("That account's latest Copy Trading group is a different one. Clear it there.", 409);
+    if (m.off_by !== 'staff') return { g, changed: false, view: await viewOf(t, g.id) };
+    await t.q("UPDATE copy_members SET off_by='staff_cleared', updated_at=now() WHERE id=$1", [m.id]);
+    await audit(t, o.actor || null, 'staff_clear', g, [m.acct_id], { by: 'staff', acct: +m.acct_id, name: nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), left: !!m.left_at });
+    if (o.after) await o.after(t, g);
+    return { g, changed: true, view: await viewOf(t, g.id) };
+  });
+  if (out.changed) emit('staff_clear', out.g, [], 'staff'); return { changed: out.changed, view: out.view };
+}
 
 // pause (copies nothing until resumed) or resume. A group whose leader cannot trade stays paused.
 async function pause(userId, groupId, opt) {
@@ -362,7 +409,10 @@ async function activity(userId, groupId, before) {
     const p = x.payload && typeof x.payload === 'object' ? x.payload : {}; const d = {};
     for (const k of DETAIL) if (p[k] != null && typeof p[k] !== 'object') d[k] = p[k];
     // leaderOrderId / leaderCid: the leader's order this action copied (Order History matches it exactly); null for a stop or a cancel
-    return { id: +x.id, kind: x.kind, market: x.market, state: x.state, detail: d, leaderOrderId: x.leader_order_id || null, leaderCid: x.leader_cid && !/^stop-/.test(x.leader_cid) ? x.leader_cid : null, at: iso(x.created_at), doneAt: iso(x.done_at),
+    // a stop (kind 'stop': a follower left or the group stopped): what was asked and what happened, for the trader's wording
+    const stop = x.kind === 'stop' && p.stop ? { acct: +p.stop.acct, positions: p.stop.close ? 'close' : 'keep', cancelled: p.result ? +p.result.cancelled || 0 : null,
+      closed: p.result && Array.isArray(p.result.closed) ? p.result.closed : null, notClosed: p.result && Array.isArray(p.result.notClosed) ? p.result.notClosed : null } : undefined;
+    return { id: +x.id, kind: x.kind, market: x.market, state: x.state, detail: d, ...(stop ? { stop } : {}), leaderOrderId: x.leader_order_id || null, leaderCid: x.leader_cid && !/^stop-/.test(x.leader_cid) ? x.leader_cid : null, at: iso(x.created_at), doneAt: iso(x.done_at),
       results: R.filter((r) => r.action_id === x.id).map((r) => ({ acct: +r.follower_acct, name: nameOf({ id: r.follower_acct, kind: r.acct_kind, fs_account: r.fs_account }), status: r.status, code: r.code || null, reason: r.reason || null, orderId: r.follower_order_id || null, cid: r.follower_cid || null,
         size: r.size, filled: r.filled, avgPx: r.avg_px, latencyMs: r.latency_ms, at: iso(r.created_at) })) };
   });
@@ -374,4 +424,4 @@ async function activity(userId, groupId, before) {
   return out;
 }
 
-module.exports = { MAX, KINDS, bus, onStop, pendingCloses, closeDone, positionsIn, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };
+module.exports = { MAX, KINDS, STAFF_OFF, bus, onStop, pendingCloses, closeDone, pendingCancels, cancelDone, staffClear, positionsIn, nameOf, scaleOf, cannot, parseGroup, create, addMember, setOn, removeMember, end, pause, resume, list, rolesFor, roleOf, followersFor, memberOff, leaderDown, activity };

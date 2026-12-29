@@ -1,4 +1,4 @@
-const { Pool, types } = require('pg');
+const { Pool, Client, types } = require('pg');
 const { AsyncLocalStorage } = require('async_hooks');
 types.setTypeParser(1700, (v) => (v === null ? null : parseFloat(v))); // NUMERIC -> number
 types.setTypeParser(20, (v) => (v === null ? null : parseInt(v, 10)));  // BIGINT -> number
@@ -42,6 +42,12 @@ async function tx(fn) {
     throw e;
   } finally { c.removeListener('error', lost); c.release(broken); }
 }
+// One connection of its own, outside both pools, for session-level advisory locks held across many queries (the Copy Trading
+// fan-out's lock per group, server/trade/copyfan.js). The caller listens for 'error', and ends it. -> a connected pg Client
+async function session(name) {
+  const c = new Client({ connectionString: url, ssl, application_name: name || 'fundedsky-session', statement_timeout: 30000 });
+  await c.connect(); return c;
+}
 // Closes both pools (shutdown)
 async function end() { await Promise.all([pool.end(), jobPool ? jobPool.end() : null]); }
-module.exports = { pool, q, one, all, tx, job, end, inJob: () => !!ctx.getStore(), jobPool: () => jobPool };
+module.exports = { pool, q, one, all, tx, job, end, session, inJob: () => !!ctx.getStore(), jobPool: () => jobPool };

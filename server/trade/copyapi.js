@@ -13,8 +13,13 @@
 //        positions: 'keep' (default, "Keep Copied Positions Open") | 'close' ("Close Copied Positions At Market": only positions
 //        opened by copying, closed by the fan-out; the request is stored on the member rows)
 //   GET  /api/trade/copy/activity?group=&before=                   -> { group, actions: [...], next, changes? }
-// group: { id, code, engine, status, pausedReason, endedReason, maxFollowers, createdAt, updatedAt, endedAt, leader: member, followers: [member] }
-// member: { acct, name, kind, accountStatus, start, role, on, scale, offReason, joinedAt, leftAt, positions?, closeDone? } (the last two once it left)
+// group: { id, code, engine, status, pausedReason, pausedBy, endedReason, endedBy, maxFollowers, createdAt, updatedAt, endedAt, leader: member, followers: [member] }
+//        pausedBy / endedBy: 'trader' | 'staff' | 'system' (null: not paused / not ended, or ended before it was kept)
+// member: { acct, name, kind, accountStatus, start, role, on, scale, offReason, offBy, staffLock, joinedAt, leftAt, positions?, closeDone? } (the last two once it left)
+//        offBy: who switched it off ('trader' | 'staff' | 'system'; null while on); staffLock: only FundedSky Support can switch it back on
+// activity action kind 'stop' (a follower left or the group stopped) carries stop: { acct, positions 'keep' | 'close', cancelled,
+//        closed: [{ market, sz, filled }], notClosed: [{ market, reason }] }; its result code is stop_closed | stop_cancelled (close, only orders) |
+//        stop_kept (keep; status noop when nothing was cancelled) | stop_partial | noop (close, nothing there) | failed. The stream sends 'copy' { kind: 'group', action, group, by } to each account of a group that changed.
 'use strict';
 
 const { bad } = require('../util');

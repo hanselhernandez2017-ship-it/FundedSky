@@ -10,6 +10,10 @@
 //   GET  /copy/:id?before=                     -> { group, owner, members, stats, actions, next, audit, days, can }
 //   POST /copy/:id/end { positions: 'keep' | 'close', reason, confirm }
 //   POST /copy/:id/off { acct, reason, confirm }
+//   POST /copy/:id/on { acct, reason, confirm }      -> switches a follower back on (also one switched off by staff; clears the lock)
+//   POST /copy/:id/clear { acct, reason, confirm }   -> clears the staff lock (member.staffLock) of that account's latest stay
+//   Every change answers { ok, changed }. Staff End Group and Switch Off send the trader one bell (TOLD), and every change reaches an
+//   open SkyX through the stream ('copy' { kind: 'group' }, copyfan.js).
 'use strict';
 
 const { bad, clean } = require('../util');
@@ -19,7 +23,9 @@ const READERS = ['admin', 'risk', 'finance', 'support'];
 const WRITERS = ['admin', 'risk'];
 // skip rate, latency and failures cover this many days
 const DAYS = 30;
-const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.' };
+const TOLD = { end: 'Stopped by FundedSky Support. Contact Support for details.', off: 'Switched off by FundedSky Support. Contact Support for details.', on: null, clear: null };
+// the trader's bell after a staff change (notifications row, Accounts); never the staff reason
+const bellOf = (uid, title, body) => Promise.resolve().then(() => require('../core').notify(null, uid, title, body, 'accounts')).catch((e) => console.error('[copy] staff bell', e && e.message));
 const NO_GROUP = 'That Copy Trading group was not found.';
 
 // A result's label (wording review section 8): from the stored code (copy_results.code), else from the sentence the fan-out stored,
@@ -56,12 +62,14 @@ const statsOf = (s) => ({ tried: s ? s.tried : 0, skipped: s ? s.skipped : 0, fa
   skipRate: s && s.tried ? s.skipped / s.tried : null, p95: s && s.p95 != null ? Math.round(+s.p95) : null });
 
 // every stay in a group, live and past (the board shows who left and what was chosen for their copied positions)
-const MEMBERS = 'SELECT m.*, a.kind, a.status AS acct_status, a.fs_account, a.start_balance FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id';
+// staff_lock: staff switched it off or stopped its group, and this is the account's latest stay (it can't join a group until cleared)
+const MEMBERS = `SELECT m.*, a.kind, a.status AS acct_status, a.fs_account, a.start_balance,
+  (m.off_by = 'staff' AND NOT EXISTS (SELECT 1 FROM copy_members n WHERE n.acct_id = m.acct_id AND n.id > m.id)) AS staff_lock FROM copy_members m JOIN trade_accounts a ON a.id = m.acct_id`;
 const memberView = (m) => ({ id: +m.id, acct: +m.acct_id, name: CG().nameOf({ id: m.acct_id, kind: m.kind, fs_account: m.fs_account }), fs: m.fs_account || null, kind: m.kind,
   accountStatus: m.acct_status, start: +m.start_balance, role: m.role, on: !!m.is_on, scale: +m.scale, offReason: m.is_on ? null : m.off_reason || null,
-  joinedAt: iso(m.joined_at), leftAt: iso(m.left_at), ...(m.left_at && m.role === 'follower' ? { positions: m.close_copied ? 'close' : 'keep', closeDone: m.close_copied ? !!m.close_done_at : null } : {}) });
+  offBy: m.is_on ? null : m.off_by === 'staff_cleared' ? 'staff' : m.off_by || null, staffLock: !!m.staff_lock, joinedAt: iso(m.joined_at), leftAt: iso(m.left_at), ...(m.left_at && m.role === 'follower' ? { positions: m.close_copied ? 'close' : 'keep', closeDone: m.close_copied ? !!m.close_done_at : null } : {}) });
 const groupView = (g) => ({ id: +g.id, code: 'CG' + g.id, engine: g.engine, status: g.status, pausedReason: g.status === 'paused' ? g.paused_reason : null,
-  endedReason: g.ended_reason || null, maxFollowers: CG().MAX[g.engine], createdAt: iso(g.created_at), updatedAt: iso(g.updated_at), endedAt: iso(g.ended_at) });
+  pausedBy: g.status === 'paused' ? g.paused_by || null : null, endedReason: g.ended_reason || null, endedBy: g.status === 'ended' ? g.ended_by || null : null, maxFollowers: CG().MAX[g.engine], createdAt: iso(g.created_at), updatedAt: iso(g.updated_at), endedAt: iso(g.ended_at) });
 
 function routes(R, { h, db }) {
   // The trader's tick before copying, from the audit rows of starting the group and adding a follower (who, when, which accounts, and
@@ -158,7 +166,8 @@ function routes(R, { h, db }) {
     needWrite(req.user); const b = bodyOf(req);
     if (b.positions !== 'keep' && b.positions !== 'close') bad('Choose Keep Copied Positions Open or Close Copied Positions At Market.');
     const reason = reasonOf(b); const g = await groupRow(req.params.id); const done = {};
-    await CG().end(null, String(g.id), { by: 'staff', actor: req.user.id, reason: TOLD.end, positions: b.positions, after: staffRow(req, 'end', { reason, positions: b.positions }, done) });
+    const view = await CG().end(null, String(g.id), { by: 'staff', actor: req.user.id, reason: TOLD.end, positions: b.positions, after: staffRow(req, 'end', { reason, positions: b.positions }, done) });
+    if (done.changed) bellOf(g.user_id, 'Copy Trading Stopped', `Copying from ${view.leader ? view.leader.name : 'CG' + g.id} has stopped. ${TOLD.end}`);
     return { ok: true, changed: !!done.changed };
   }));
 
@@ -166,7 +175,28 @@ function routes(R, { h, db }) {
     needWrite(req.user); const b = bodyOf(req); const reason = reasonOf(b); const g = await groupRow(req.params.id);
     const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(b.acct || '')); if (!m) bad('Choose the follower account.');
     const done = {};
-    await CG().setOn(null, String(g.id), m[1], false, { by: 'staff', actor: req.user.id, reason: TOLD.off, after: staffRow(req, 'off', { reason, acct: +m[1] }, done) });
+    const view = await CG().setOn(null, String(g.id), m[1], false, { by: 'staff', actor: req.user.id, reason: TOLD.off, after: staffRow(req, 'off', { reason, acct: +m[1] }, done) });
+    const f = (view.followers || []).find((x) => +x.acct === +m[1]);
+    if (done.changed) bellOf(g.user_id, 'Account Stopped Copying', `${f ? f.name : 'T' + m[1]} no longer copies trades. ${TOLD.off}`);
+    return { ok: true, changed: !!done.changed };
+  }));
+
+  // staff undo a staff switch-off (or switch any follower back on): the account copies again; the staff lock is gone with it
+  R.post('/copy/:id/on', h(async (req) => {
+    needWrite(req.user); const b = bodyOf(req); const reason = reasonOf(b); const g = await groupRow(req.params.id);
+    const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(b.acct || '')); if (!m) bad('Choose the follower account.');
+    const done = {};
+    await CG().setOn(null, String(g.id), m[1], true, { by: 'staff', actor: req.user.id, after: staffRow(req, 'on', { reason, acct: +m[1] }, done) });
+    return { ok: true, changed: !!done.changed };
+  }));
+
+  // the staff lock of a follower switched off or an account of a group stopped by staff: the trader may switch it on again (a live
+  // follower) or use the account in a group again. Nothing else changes; the trader is told nothing.
+  R.post('/copy/:id/clear', h(async (req) => {
+    needWrite(req.user); const b = bodyOf(req); const reason = reasonOf(b); const g = await groupRow(req.params.id);
+    const m = /^[Tt]?0*([1-9]\d{0,14})$/.exec(String(b.acct || '')); if (!m) bad('Choose the account.');
+    const done = {};
+    await CG().staffClear(String(g.id), m[1], { actor: req.user.id, after: staffRow(req, 'clear', { reason, acct: +m[1] }, done) });
     return { ok: true, changed: !!done.changed };
   }));
 }
