@@ -358,7 +358,7 @@ function mount(app, { h, limit }) {
     const ins = mkt(req.query.m); await ENG().controls(); return ENG().limits(a ? a.id : null, ins.id); }));
   // each write goes through FAN().wrap(kind, account, body, call): call(info) is the route's own engine call, unchanged; for an account
   // that leads a Copy Trading group the action is recorded first and copied after the answer (never slowing or changing it)
-  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; ownCid(b); if (isPte(a)) noTrail(bodyOf(req)); else gate(a, b.reduceOnly === true || b.reduceOnly === 'true' ? 'reduce' : 'open');
+  app.post('/api/trade/order', W(40, 'trade-order'), h(async (req) => { const a = await acctOf(req); const b = req.body || {}; ownCid(b); if (!isPte(a)) gate(a, b.reduceOnly === true || b.reduceOnly === 'true' ? 'reduce' : 'open');
     return FAN().wrap('order', a, bodyOf(req), (info) => (isPte(a) ? PTE().placeOrder(a, bodyOf(req), info) : ENG().placeOrder(a.id, b))); }));
   app.post('/api/trade/cancel', W(60, 'trade-cancel'), h(async (req) => { const a = await acctOf(req); return FAN().wrap('cancel', a, bodyOf(req), () => (isPte(a) ? PTE().cancel(a, bodyOf(req).id) : ENG().cancel(a.id, (req.body || {}).id))); }));
   app.post('/api/trade/cancel-all', W(20, 'trade-cancel-all'), h(async (req) => { const a = await acctOf(req); const m = (req.body || {}).market; const id = m ? (isPte(a) ? clean(m, 60) : mkt(m).id) : null;
@@ -369,23 +369,13 @@ function mount(app, { h, limit }) {
     return FAN().wrap('leverage', a, { market: id, lev: b.lev }, () => ENG().setLeverage(a.id, id, b.lev)); }));
   // Trade 2 routes. The engine functions (setPositionTpSl, modifyOrder, equityHistory) come with the engine lane; until then each
   // route answers 501 not_supported after the sign-in and account checks.
-  // engine (PTE) accounts have no trailing stop yet (Trade 2 hides it there; this refuses an old or hand-made request)
-  const noTrail = (b) => {
-    if (b && b.trail != null && b.trail !== '' && b.trail !== false) bad('Trailing stops are not available on this account.', 409);
-    // take profit levels and break-even / trailing after TP1 (our engine only)
-    if (b && ((Array.isArray(b.tps) && b.tps.length) || b.beAfterTp1 === true || (b.trailAfterTp1 != null && b.trailAfterTp1 !== false))) bad('Take profit levels are not available on this account.', 409);
-
-    // chase orders and a market order's own max slippage (our engine only; Trade 2 hides both there, caps.chase / no maxSlipPct)
-    if (b && b.type === 'chase') bad('Chase orders are not available on this account.', 409);
-    if (b && b.slip != null && b.slip !== '') bad('Max slippage is not available on this account.', 409);
-  };
   const needs = (fn) => { if (typeof ENG()[fn] !== 'function') bad('This is not available yet.', 501); };
   // a halted market (board or Halt All) takes cancels only, so a new or moved trigger or price is refused before the engine's lock
   const notHalted = async (id) => { await ENG().controls(); if (mstat(id) === 'halted') require('./policy').marketGate('halted'); };
   // TP/SL on a whole position: { acct|acctId, market, tp?, sl? }; a missing field keeps it, null (or '') removes it. Reduces risk
   // only, so paused and payout-locked accounts can set it too (gate 'reduce'); removing works on a halted market, setting does not.
-  // trail: { by: 'px' | 'pct', value, activation? } sets a trailing stop as the position's stop loss (our engine only; engine.trailIn checks it)
-  app.post('/api/trade/tpsl', W(60, 'trade-tpsl'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { noTrail(bodyOf(req)); return FAN().wrap('tpsl', a, bodyOf(req), () => PTE().setPositionTpSl(a, bodyOf(req))); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
+  // trail: { by: 'px' | 'pct', value, activation? } sets a trailing stop as the position's stop loss (engine accounts: server/pte/tradeapi.js checks it, and what their terms allow)
+  app.post('/api/trade/tpsl', W(60, 'trade-tpsl'), h(async (req) => { const a = await acctOf(req); if (isPte(a)) { return FAN().wrap('tpsl', a, bodyOf(req), () => PTE().setPositionTpSl(a, bodyOf(req))); } needs('setPositionTpSl'); const b = bodyOf(req); const ins = mkt(b.market);
     const tp = pxIn(b, 'tp', 'take profit price'); const sl = pxIn(b, 'sl', 'stop loss price'); const trail = b.trail != null && b.trail !== '' && b.trail !== false ? b.trail : undefined;
     if (tp === undefined && sl === undefined && trail === undefined) bad('Enter a take profit or a stop loss price.');
     gate(a, 'reduce'); if (tp != null || sl != null || trail !== undefined) await notHalted(ins.id);

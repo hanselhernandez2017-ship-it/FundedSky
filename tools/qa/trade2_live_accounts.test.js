@@ -190,12 +190,13 @@ test('a TP / SL with no size of its own is a whole-position row (order history)'
 
 test('caps: absent keeps today\'s capabilities; a PTE account\'s caps replace them', async () => {
   const A = await load();
-  const today = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: true, trailingStop: true, tpLevels: true, chase: true };
+  const today = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'], leverageChange: true, trailingStop: true, tpLevels: true, chase: true,
+    noEntryTrail: false, noTrailActivation: false, noAfterTp1: false, levelsNeedSl: false, noChaseTpSl: false, chaseHolds: false };
   assert.deepEqual(A.toCaps(null), today);
   /* any caps object is an engine (PTE) account: no trailing stop unless its caps say so */
   assert.deepEqual(A.toCaps({ orderTypes: [] }), { ...today, trailingStop: false, tpLevels: false, chase: false });
   const pte = { orderTypes: ['market', 'limit', 'stop-market'], tif: ['gtc', 'ioc', 'post-only'], marginModes: ['cross'], leverageChange: false };
-  assert.deepEqual(A.toCaps(pte), { ...pte, trailingStop: false, tpLevels: false, chase: false });
+  assert.deepEqual(A.toCaps(pte), { ...pte, trailingStop: false, tpLevels: false, chase: false, noEntryTrail: false, noTrailActivation: false, noAfterTp1: false, levelsNeedSl: false, noChaseTpSl: false, chaseHolds: false });
   assert.equal(A.toCaps({ ...pte, trailingStop: true }).trailingStop, true);
   assert.equal(A.toCaps({ ...pte, chase: true }).chase, true, 'chase only when an engine says so');
   const c = A.toOrder({ id: '8', market: 'BTC-PERP', side: 'buy', type: 'limit', px: '99.9', sz: '1', filled: 0, status: 'open', chase: { maxPct: 1, ttlSec: 300, from: 99.9, until: 5, moves: 2 } }, 'T1');

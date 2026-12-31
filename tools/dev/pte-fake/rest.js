@@ -44,6 +44,7 @@ module.exports = function rest(route, state) {
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
     createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
+    workingLeverage: Object.fromEntries(a.working),
     currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false, risk: state.risk(a),
   });
   const orderView = (o) => ({
@@ -52,6 +53,9 @@ module.exports = function rest(route, state) {
     status: o.status, triggered: o.triggered, reason: o.reason, createdTsUs: o.createdTsUs, updatedTsUs: o.updatedTsUs, ocoGroup: o.ocoGroup,
     bracketStopLoss: o.bracket && o.bracket.sl !== undefined ? dec(o.bracket.sl) : null,
     bracketTakeProfit: o.bracket && o.bracket.tp !== undefined ? dec(o.bracket.tp) : null,
+    bracketTakeProfits: o.bracket && o.bracket.tps ? o.bracket.tps.map((t) => ({ price: dec(t.price), qty: dec(t.qty) })) : null,
+    trailing: o.trailing ? Object.fromEntries(Object.entries(o.trailing).map(([k, v]) => [k, dec(v)])) : null,
+    slippageRate: o.slippageRate ? dec(o.slippageRate) : null, chase: o.chase || null,
   });
 
   // state.service (POST /_fake/service): '' JSON bodies; 'gateway' as production answered on Dec 28 (/health 404, /ready a plain-text
@@ -105,7 +109,7 @@ module.exports = function rest(route, state) {
     state.termReads = (state.termReads || 0) + 1;
     return ok({ rulesVersion: 1, instrumentRevision: 1, terms: state.instruments.filter((i) => !((T.by || {})[i.instrumentId] || {}).omit).map((i) => {
       const x = (T.by || {})[i.instrumentId] || {}; const f = state.feeRates ? state.feeRates(a, i.instrumentId) : null; const max = x.maxLeverage || (state.levCap ? state.levCap(a, i) : Math.min(i.maxLeverage, Number(cfg.maxLeverage) || i.maxLeverage));
-      return { instrumentId: i.instrumentId, makerFeeRate: x.makerFeeRate || (f ? dec(f.maker) : (cfg.makerFeeRate || '0.00015')), takerFeeRate: x.takerFeeRate || (f ? dec(f.taker) : (cfg.takerFeeRate || '0.00045')), feePerContract: null, feeSource: f ? f.source : 'ACCOUNT', instrumentMaxLeverage: i.maxLeverage, accountMaxLeverage: Number(cfg.maxLeverage) || i.maxLeverage, profileMaxLeverage: null, thinMarket: !!x.thinMarket || (state.thin ? !!state.thin(a, i.instrumentId) : false), maxLeverage: max, workingLeverage: max, accountCloseOnly: false, marketSessionOpen: true, calendarVersion: null, accountHalted: false };
+      return { instrumentId: i.instrumentId, makerFeeRate: x.makerFeeRate || (f ? dec(f.maker) : (cfg.makerFeeRate || '0.00015')), takerFeeRate: x.takerFeeRate || (f ? dec(f.taker) : (cfg.takerFeeRate || '0.00045')), feePerContract: null, feeSource: f ? f.source : 'ACCOUNT', instrumentMaxLeverage: i.maxLeverage, accountMaxLeverage: Number(cfg.maxLeverage) || i.maxLeverage, profileMaxLeverage: null, thinMarket: !!x.thinMarket || (state.thin ? !!state.thin(a, i.instrumentId) : false), maxLeverage: max, workingLeverage: a.working.get(i.instrumentId) || max, accountCloseOnly: false, marketSessionOpen: true, calendarVersion: null, accountHalted: false };
     }) });
   });
   // the thin-market screen: volume under the threshold, or no fresh reading, is thin (guide "Screening thin markets by turnover")
@@ -154,6 +158,7 @@ module.exports = function rest(route, state) {
   });
   route('POST', '/v1/accounts/{id}/orders', TRADE, (c) => state.placeOrder(account(c), c.body));
   route('POST', '/v1/accounts/{id}/orders/oco', TRADE, (c) => state.placeOco(account(c), c.body));
+  route('POST', '/v1/accounts/{id}/leverage', TRADE, (c) => state.setLeverage(account(c), c.body));
   route('PATCH', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.replaceOrder(account(c), c.params.clientOrderId, c.body));
   route('DELETE', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.cancelOrder(account(c), c.params.clientOrderId));
 
