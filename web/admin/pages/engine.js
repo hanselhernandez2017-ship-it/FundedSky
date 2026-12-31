@@ -281,10 +281,103 @@ function startBoard(root) {
     const lab = x && x.ok ? `<span class="mono">${esc(x.data.account || RH.acct)}</span> · ${x.data.more ? 'Oldest ' + num2(rows.length) + ' changes only' : 'Newest first'}` : `<span class="mono">${esc(RH.acct)}</span>`;
     return '<div style="margin-top:14px">' + card('Rule History', lab, body) + '</div>';
   }
+  // ---------- change rules on one account (server/pte/rulesedit.js): admins and Risk. Always previewed first, then applied ----------
+  const ruler = admin || risk;
+  const CR = { acct: '', x: null };
+  async function loadTerms(acct, quiet) {
+    if (!quiet || CR.acct !== acct) { CR.acct = acct; CR.x = null; render(); }
+    const x = await call('/account/' + encodeURIComponent(acct) + '/terms');
+    if (CR.acct === acct) { CR.x = x; if (!(quiet && S.drawer)) render(); }
+  }
+  const showTerms = () => { const acct = ((root.querySelector('#acct') || {}).value || S.acct || '').trim(); S.acct = acct; if (!acct) { toast('Enter an account ID first.'); return; } history.replaceState(history.state, '', '#accounts?acct=' + encodeURIComponent(acct) + '&rules=1'); loadTerms(acct); };
+  const RST = { previewed: ['Previewed', 'plain'], refused: ['Refused', 'err'], expired: ['Expired', 'plain'], sending: ['Sending', 'draft'], uncertain: ['Not Confirmed', 'warn'], scheduled: ['Scheduled', 'draft'], applied: ['Applied', 'live'], rejected: ['Rejected', 'err'], cancelled: ['Cancelled', 'plain'] };
+  const ROP = { change: 'Change Rules', cancel: 'Cancel Scheduled Change', pause: 'Pause Trading', resume: 'Resume Trading', halt: 'Halt a Market', unhalt: 'Reopen a Market' };
+  // an engine time in UTC (the engine's day starts at 00:00 UTC), with the viewer's own time after it
+  const utcAt = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toUTCString().slice(5, 22) + ' UTC (' + at(t) + ')' : '—'; };
+  const chLines = (list) => (list && list.length ? list.map((c) => `<div>${esc(c.n)}: <span class="mono">${esc(c.from)}</span> → <span class="mono">${esc(c.to)}</span></div>`).join('') : '—');
+  const tradingWord = (v) => (v.operatorPaused ? b('Paused by Engine Operator', 'warn') : v.platformPaused ? b('Paused by FundedSky', 'warn') : b('Open', 'live'));
+  function vTerms() {
+    if (!CR.acct) return '';
+    const x = CR.x; let body;
+    if (!x) body = cb('<div class="empty">Loading the account\u2019s rules on the engine…</div>');
+    else if (!x.ok) body = cb(`<div class="empty"><b>${x.missing ? 'Not Available Yet' : 'Could Not Load'}</b><p class="hint" role="alert">${esc(x.error)}</p><p><button class="pill sm" data-act="showTerms">Try Again</button></p></div>`);
+    else {
+      const v = x.data; const s = v.scheduled;
+      const rows = v.terms.map((t) => [esc(t.n), esc(t.text)]).concat([['Trading', tradingWord(v)], ['Engine Status', esc(word(v.engineStatus) || '—')], ['Open Positions', num2(v.positions)], ['Rules Version', num2(v.rulesVersion)]]);
+      const sched = s ? `<div class="note" style="margin-top:14px"><b>Scheduled Change</b> <span class="hint">${s.effectiveAt ? 'takes effect ' + esc(utcAt(s.effectiveAt)) : 'at the next UTC day'}</span>${chLines(s.changes)}${s.ours ? `<div class="hint" style="word-break:break-word">${esc(s.by || 'Staff')} · ${esc(s.reason || '')}</div>` : `<div class="hint">${s.byOperator ? 'Scheduled by the engine operator: only they can cancel it.' : 'Not made in Back Office.'}</div>`}${s.byOperator ? '' : '<p style="margin-top:10px"><button class="pill sm dng" data-act="askRules" data-k="cancel">Cancel Scheduled Change</button></p>'}</div>` : '';
+      const halted = v.halted.length ? `<div style="margin-top:14px"><div class="hint" style="margin-bottom:6px">Halted Markets</div>${v.halted.map((m) => `<span class="b warn" style="margin:0 6px 6px 0">${esc(m.market)}</span><button class="pill sm" data-act="askRules" data-k="unhalt" data-id="${esc(m.id)}" style="margin:0 12px 6px 0">Reopen ${esc(m.market)}</button>`).join('')}</div>` : '';
+      const acts = `<div class="edact" style="margin-top:14px"><button class="pill pri" data-act="askRules" data-k="change">Change Rules</button>${v.platformPaused ? '<button class="pill" data-act="askRules" data-k="resume">Resume Trading</button>' : '<button class="pill dng" data-act="askRules" data-k="pause">Pause Trading</button>'}<button class="pill" data-act="askRules" data-k="halt">Halt a Market</button><button class="pill" data-act="showTerms">Refresh</button></div>`;
+      const recent = v.recent.length ? '<div style="margin-top:14px">' + table(['When', 'Change', 'Result', ['Before → After', 'dtd'], ['By and Why', 'dtd']], v.recent.map((e) => { const t = RST[e.status] || [word(e.status), 'plain'];
+        return [esc(at(Date.parse(e.at))) + (e.effectiveAt && e.status === 'scheduled' ? `<div class="hint">Takes effect ${esc(utcAt(e.effectiveAt))}</div>` : ''), `<b>${esc(ROP[e.op] || word(e.op))}</b>${e.when === 'next_day' ? '<div class="hint">Next UTC Day</div>' : ''}`, b(t[0], t[1]) + (e.code ? `<div class="hint">${esc(word(e.code))}</div>` : '') + (e.automatic ? '<div class="hint">At the day boundary</div>' : ''), chLines(e.changes), `<span style="word-break:break-word">${esc(e.reason || '—')}</span><div class="hint">${esc(e.by || '—')}</div>`]; }), { cls: 'rhist' }) + '</div>' : '';
+      body = cb(kv(rows) + sched + halted + acts + '<p class="hint" style="margin-top:12px">Every change is previewed on the engine first. Each preview and change is saved in the audit log with your name and reason; the trader gets a bell when it takes effect, never the reason.</p>') + recent;
+    }
+    const lab = x && x.ok ? `<span class="mono">${esc(x.data.account || CR.acct)}</span>` : `<span class="mono">${esc(CR.acct)}</span>`;
+    return '<div style="margin-top:14px">' + card('Change Rules', lab, body) + '</div>';
+  }
+  // the rules drawer: form -> preview (the engine's answer) -> done. Typed values are kept on the drawer between renders
+  const askRules = (op, id) => {
+    const v = CR.x && CR.x.ok ? CR.x.data : null; if (!v) { toast('Load the account first.'); return 0; }
+    const set = {}; v.terms.forEach((t) => { set[t.k] = t.value == null ? (t.off ? 0 : '') : t.value; });
+    S.drawer = { id: 'rules', op, acct: v.account, step: 'form', when: 'now', set, market: id || '', reason: '', busy: false, err: '' }; return 1;
+  };
+  const grab = (d) => {
+    if (d.step !== 'form') return;
+    const v = CR.x && CR.x.ok ? CR.x.data : { terms: [] };
+    v.terms.forEach((t) => { const el = root.querySelector('#rf-' + t.k); if (el) d.set[t.k] = el.value.trim(); });
+    const m = root.querySelector('#rmkt'); if (m) d.market = m.value; const w = root.querySelector('#why'); if (w) d.reason = w.value.trim();
+  };
+  async function previewRules() {
+    const d = S.drawer; if (!d || d.busy) return; grab(d);
+    if (d.reason.length < 3) { d.err = 'Write a reason (at least 3 characters).'; render(); return; }
+    if ((d.op === 'halt') && !d.market) { d.err = 'Pick a market.'; render(); return; }
+    const v = CR.x.data; const set = {};
+    if (d.op === 'change') v.terms.forEach((t) => { const now = t.value == null ? (t.off ? 0 : '') : t.value; if (String(d.set[t.k]) !== String(now) && d.set[t.k] !== '') set[t.k] = Number(d.set[t.k]); });
+    if (d.op === 'change' && !Object.keys(set).length) { d.err = 'Change at least one rule.'; render(); return; }
+    d.busy = true; d.err = ''; render();
+    const x = await call('/account/' + encodeURIComponent(d.acct) + '/rules/preview', { op: d.op, when: ['change', 'halt', 'unhalt'].includes(d.op) ? d.when : 'now', set: d.op === 'change' ? set : undefined, market: ['halt', 'unhalt'].includes(d.op) ? d.market : undefined, reason: d.reason });
+    d.busy = false; if (S.drawer !== d) return;
+    if (!x.ok) { d.err = x.error; render(); return; }
+    d.p = x.data; d.step = 'preview'; render();
+  }
+  async function applyRules() {
+    const d = S.drawer; if (!d || d.busy || !d.p) return;
+    d.busy = true; d.err = ''; render();
+    const x = await call('/account/' + encodeURIComponent(d.acct) + '/rules/apply', { edit: d.p.edit, confirm: true });
+    d.busy = false;
+    if (!x.ok) { if (S.drawer === d) { d.err = x.error; render(); } else toast(x.error); loadTerms(d.acct, true); return; }
+    if (S.drawer === d) { d.r = x.data; d.step = 'done'; render(); }
+    toast(x.data.status === 'applied' ? 'Change made' : x.data.status === 'scheduled' ? 'Change scheduled' : x.data.status === 'rejected' ? 'The engine refused the change' : 'Sent');
+    loadTerms(d.acct, true);
+    // the engine's history shows the decision (Rule History)
+    if (RH.acct === d.acct || x.data.status !== 'rejected') loadRules(d.acct);
+  }
+  const OUTB = { now: ['Applies Now', 'live'], next_day: ['Applies Next UTC Day', 'draft'], rejected: ['The Engine Would Refuse This', 'err'] };
+  function rulesDrawer(d) {
+    const v = CR.x && CR.x.ok ? CR.x.data : null; const title = ROP[d.op] || 'Change Rules';
+    const err = d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : '';
+    if (d.step === 'done') {
+      const r = d.r || {}; const t = RST[r.status] || [word(r.status), 'plain'];
+      return { title, body: `<p>${b(t[0], t[1])}</p><p class="lead" role="status">${esc(r.text || '')}</p>${r.effectiveAt && r.status === 'scheduled' ? `<p class="hint">Takes effect ${esc(utcAt(r.effectiveAt))}.</p>` : ''}${chLines(d.p.changes)}<p class="hint" style="margin-top:12px">The Rule History below shows the engine\u2019s record.</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' };
+    }
+    if (d.step === 'preview') {
+      const p = d.p; const o = OUTB[p.outcome] || [word(p.outcome), 'plain'];
+      const eff = p.outcome === 'next_day' && p.effectiveAt ? `<p class="hint">Expected at ${esc(utcAt(p.effectiveAt))}. The engine checks it again then and may still refuse it.</p>` : '';
+      return { title, body: `<p>${b(o[0], o[1])}</p><p class="lead" role="status">${esc(p.text)}</p>${eff}<div style="margin-top:12px">${kv([['Account', `<span class="mono">${esc(d.acct)}</span>`], ['Rules Version', num2(p.rulesVersion)], ['Reason', `<span style="word-break:break-word">${esc(d.reason)}</span>`]])}</div><div style="margin-top:12px"><div class="hint" style="margin-bottom:4px">Before → After</div>${chLines(p.changes)}</div>${err}`,
+        foot: `<button class="pill" data-act="rulesBack" ${d.busy ? 'disabled' : ''}>Back</button>${p.outcome === 'rejected' ? '' : `<button class="pill ${['pause', 'halt', 'cancel'].includes(d.op) ? 'dng' : 'pri'}" data-act="rulesApply" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : p.outcome === 'next_day' ? 'Schedule Change' : 'Apply Change'}</button>`}` };
+    }
+    const when = ['change', 'halt', 'unhalt'].includes(d.op) ? `<div class="fl"><label>When</label><div class="seg" role="radiogroup" aria-label="When">${[['now', 'Now'], ['next_day', 'Next UTC Day']].map(([k, l]) => `<button role="radio" aria-checked="${d.when === k}" class="${d.when === k ? 'on' : ''}" data-act="rulesWhen" data-k="${k}">${l}</button>`).join('')}</div></div>` : '';
+    let form = '';
+    if (d.op === 'change' && v) form = v.terms.map((t) => `<div class="fl"><label for="rf-${t.k}">${esc(t.n)}${t.k === 'minDays' ? '' : ' ($)'}</label><input id="rf-${t.k}" type="number" inputmode="decimal" min="0" step="${t.k === 'minDays' ? 1 : 0.01}" value="${esc(d.set[t.k])}">${t.off ? '<span class="hint">0 means no daily limit.</span>' : ''}</div>`).join('') + '<p class="hint">With open positions only these loss limits, the target and the minimum days can change. A limit the account has already reached is refused.</p>';
+    if (d.op === 'halt' && v) { const list = (v.markets || []).filter((m) => !m.halted); form = `<div class="fl"><label for="rmkt">Market</label><select id="rmkt"><option value="">Pick a market</option>${list.map((m) => `<option value="${esc(m.id)}" ${d.market === m.id ? 'selected' : ''}>${esc(m.market)}</option>`).join('')}</select><span class="hint">The trader cannot place orders in this market, exits included; its open orders are cancelled. Mandatory stops, marks, funding and rule checks continue.</span></div>`; }
+    const lead = { cancel: 'Cancels the change waiting for the next UTC day. The rules stay as they are now.', pause: 'Cancels the account\u2019s open orders and blocks new orders until you resume. Open positions and their mandatory stops stay; rule checks continue.', resume: 'Lifts FundedSky\u2019s pause. A payout Close Only or an engine operator pause stays in place.', unhalt: 'Lets the trader place orders in ' + esc(((v && v.halted.find((m) => m.id === d.market)) || {}).market || d.market) + ' again. Cancelled orders are not put back.', change: 'Enter the new values. Nothing changes until you preview and apply.', halt: 'Stops trading in one market on this account only.' }[d.op];
+    return { title, body: `<p class="lead">${lead}</p><div class="fg" style="margin-top:12px">${form}${when}${reasonField(d, 'Reason', true)}</div>${err}`,
+      foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="rulesPreview" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Checking…' : 'Preview'}</button>` };
+  }
   function vAccounts() {
-    if (!admin) return ph('Account Controls', 'Restrict or close one account that runs on the trading engine.') + `<div class="card m0">${cb('<div class="empty">Only admins can restrict or close an account.</div>')}</div>`;
-    return `${ph('Account Controls', 'Restrict or close one account that runs on the trading engine. Each action asks for a reason.')}
-      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="FundedSky or engine account ID"></div><div class="edact" style="margin-top:14px">${Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('')}<button class="pill" data-act="showRules">Rule History</button></div>`))}${vRules()}`;
+    if (!ruler) return ph('Account Controls', 'Change, restrict or close one account that runs on the trading engine.') + `<div class="card m0">${cb('<div class="empty">Only admins and Risk can change an engine account\u2019s rules, and only admins can restrict or close an account.</div>')}</div>`;
+    const acts = admin ? Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('') : '';
+    return `${ph('Account Controls', admin ? 'Change, restrict or close one account that runs on the trading engine. Each action asks for a reason.' : 'Change the rules of one account that runs on the trading engine. Each change asks for a reason.')}
+      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="FundedSky or engine account ID"></div><div class="edact" style="margin-top:14px">${acts}<button class="pill ${admin ? '' : 'pri'}" data-act="showTerms">Change Rules</button><button class="pill" data-act="showRules">Rule History</button></div>${admin ? '' : onlyAdmins('restrict or close an account')}`))}${vTerms()}${vRules()}`;
   }
   const openFlags = () => (D.flags && D.flags.ok ? list(D.flags.data, 'flags') : []);
   const DET = { copy_trading: 'Copy Trading', cross_hedge: 'Cross Hedging', burst_scalping: 'Burst Scalping', martingale: 'Martingale' };
@@ -409,7 +502,7 @@ function startBoard(root) {
   const APP = { title: 'Trading Engine', stats: () => [['New Accounts', MODES[mode()] || '—'], ['Environment', esc(word(st().environment) || '—')], ['Webhook Secret', secretWord()]],
     areas: [{ h: 'Engine' }, { id: 'ov', n: 'Status', tabs: [['status', 'Status']] }, { id: 'md', n: 'Rollout', tabs: [['mode', 'Rollout']] }, { id: 'wh', n: 'Webhook', b: () => (hook() || {}).dead || null, bad: true, tabs: [['webhook', 'Webhook']] }, { id: 'rc', n: 'Reconciliation', b: diffBadge, bad: true, tabs: [['recon', 'Reconciliation']] }, { h: 'Accounts' }, { id: 'op', n: 'Account Opening', b: () => (openRows().length + chkRows().filter((x) => x.state === 'mismatch').length) || null, bad: true, tabs: [['opening', 'Account Opening']] }, { id: 'ac', n: 'Account Controls', tabs: [['accounts', 'Account Controls']] }, { id: 'fl', n: 'Risk Flags', b: () => openFlags().length || null, tabs: [['flags', 'Risk Flags']] }, { id: 'us', n: 'Usage', tabs: [['usage', 'Usage']] }],
     views: { status: vStatus, mode: vMode, webhook: vWebhook, recon: vRecon, opening: vOpening, accounts: vAccounts, flags: vFlags, usage: vUsage },
-    route: (hv, P) => { if (hv === 'accounts' && P.acct) { S.acct = P.acct.slice(0, 64); if (P.history && admin && RH.acct !== S.acct) setTimeout(() => loadRules(S.acct), 0); } },
+    route: (hv, P) => { if (hv === 'accounts' && P.acct) { S.acct = P.acct.slice(0, 64); if (P.history && ruler && RH.acct !== S.acct) setTimeout(() => loadRules(S.acct), 0); if (P.rules && ruler && CR.acct !== S.acct) setTimeout(() => loadTerms(S.acct), 0); } },
     click: (a, el, id, k) => { switch (a) {
       case 'refresh': loadAll(); return 0;
       case 'runDiag': runDiag(); return 0;
@@ -423,6 +516,12 @@ function startBoard(root) {
         ask({ title: v[0], acct, want, text: v[1], ok: v[0], danger: k === 'FLATTEN' || k === 'CLOSE', need: true, path: `/account/${enc}/${k === 'CLOSE' ? 'close' : 'trading'}`, body: (reason) => (k === 'CLOSE' ? { reason } : { mode: k, reason }), done: k === 'CLOSE' ? 'Account closed' : k === 'FLATTEN' ? 'Flatten sent' : k === 'OPEN' ? 'Trading opened' : 'Set to close only' });
         lookUp(S.drawer); return 1; }
       case 'showRules': showRules(); return 0;
+      case 'showTerms': showTerms(); return 0;
+      case 'askRules': return askRules(k, id);
+      case 'rulesWhen': { const d = S.drawer; if (!d) return 0; grab(d); d.when = k === 'next_day' ? 'next_day' : 'now'; return 1; }
+      case 'rulesPreview': previewRules(); return 0;
+      case 'rulesBack': { const d = S.drawer; if (!d) return 0; d.step = 'form'; d.p = null; d.err = ''; return 1; }
+      case 'rulesApply': applyRules(); return 0;
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
       case 'askRecon': return ask({ title: 'Run Check Now', text: 'Compares every engine account with our copy now, the same check that runs each night. It only reads: nothing is changed. It can take a few minutes; Risk gets the usual alert if anything differs.', ok: 'Run Check Now', path: '/reconcile/run', body: () => ({}), done: 'Check started. The report shows here when it finishes.', then: (r) => pollRecon(Date.parse(r.at) || Date.now()) });
       case 'askRequeue': return ask({ title: 'Requeue Account Opening', text: `Sends the same opening request for ${k} to the engine again. If the engine already has this account with the same settings it is marked open; it can never open a second account. The trader gets a bell when it opens. No refund is made.`, ok: 'Requeue', need: true, path: `/provision/${encodeURIComponent(id)}/requeue`, body: (reason) => ({ reason }), done: 'Requeued. The engine is being asked again.', reload: ['opening', 'status'], then: () => { [3000, 8000].forEach((ms) => setTimeout(() => { if (root.isConnected) load('opening', true); }, ms)); } });
@@ -431,7 +530,7 @@ function startBoard(root) {
       case 'askCapReset': return ask({ title: 'Use Default Stream Limits', text: 'Clears the limits set here. The server setting is used where there is one, else the engine default (20 connections of 200 accounts, 4 kept for market data, alert at 80%).', ok: 'Use Defaults', need: true, path: '/capacity', body: (reason) => ({ reset: true, reason }), done: 'Stream limits back to the defaults', reload: ['cap'] });
       case 'doAsk': submit(); return 0;
       default: return 0; } },
-    drawer: (d) => { const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.fields ? d.fields(d) : ''}${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };
+    drawer: (d) => { if (d.id === 'rules') return rulesDrawer(d); const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.fields ? d.fields(d) : ''}${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);
@@ -488,6 +587,16 @@ function startBoard(root) {
     tp.innerHTML = `<span>${esc(c.labels[i])}</span>${c.sers.map((s, k) => (s.v[i] == null ? '' : `<div><i class="${k ? 'l2' : 'l1'}"></i>${esc(s.name || '')}<b>${c.fmt(s.v[i])}</b></div>`)).join('')}`; tp.style.display = 'block'; tp.style.left = x + '%'; tp.classList.toggle('lft', x > 65); });
   root.addEventListener('mouseout', (ev) => { const w = ev.target.closest && ev.target.closest('.chw'); if (!w || w.contains(ev.relatedTarget)) return; w.querySelectorAll('.chx,.tip').forEach((e) => { e.style.display = 'none'; }); });
   document.addEventListener('keydown', (ev) => { if (!root.isConnected) return; if (ev.key === 'Escape' && (S.drawer || S.gq)) { S.drawer = null; S.gq = ''; render(); } });
+  // an open drawer keeps keyboard focus inside it (Tab and Shift+Tab wrap around)
+  document.addEventListener('keydown', (ev) => {
+    if (!root.isConnected || ev.key !== 'Tab' || !S.drawer) return;
+    const dw = root.querySelector('.drw'); if (!dw) return;
+    const f = [...dw.querySelectorAll('button:not([disabled]),input,select,textarea,a[href],[tabindex]:not([tabindex="-1"])')].filter((el) => el.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0]; const last = f[f.length - 1];
+    if (!dw.contains(document.activeElement)) { ev.preventDefault(); first.focus(); return; }
+    if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); } else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+  });
   function ROUTE(hv, P) { if (APP.views[hv]) S.view = hv; if (APP.route) APP.route(hv, P); }
   // deep links: Board.dc.html#view?key=value
   const DEEP = () => { try { const raw = decodeURIComponent((location.hash || '').slice(1)); if (!raw) return; const [hv, hq] = raw.split('?'); const P = {}; (hq || '').split('&').forEach((kv) => { const [k, v] = kv.split('='); if (k) P[k] = v || ''; }); ROUTE(hv, P); } catch (e) { /* no deep link */ } };

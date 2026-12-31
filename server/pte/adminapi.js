@@ -8,6 +8,7 @@
 //              flags: risk          diagnostics: admins only
 //   changes    test-webhook, redrive: risk          flags review: risk
 //              register-webhook, mode, account trading, account close, stream capacity: admins only (capacity read: the board)
+//              account rules (Change Rules: terms, preview, apply; server/pte/rulesedit.js) and rule history: risk
 //   lane C     reconcile (report), provision (failed or late openings): the board's readers (risk, finance)
 //              reconcile/run (Run Check Now), provision/:tradeId/requeue: risk (and admins). Support does not open this board.
 // Every change needs confirm: true; mode, trading and close also need a reason (3+ characters). Each change, and each change the
@@ -393,9 +394,9 @@ module.exports = function mount(r, h, deps = {}) {
   // GET /pte/account/:id (admins): status and trading mode, for the confirm drawer
   r.get('/pte/account/:id', h(async (req) => { need(req.user); return accountState(await pteAccount(req.params.id)); }));
 
-  // GET /pte/account/:id/rules: the account's rule change history on the engine. Read only.
+  // GET /pte/account/:id/rules: the account's rule change history on the engine. Read only. Risk too (it changes rules here).
   r.get('/pte/account/:id/rules', h(async (req, res) => {
-    need(req.user); const ta = await pteAccount(req.params.id);
+    need(req.user, 'risk'); const ta = await pteAccount(req.params.id);
     try { return Object.assign({ account: ta.fs_account, ext: ta.ext_id }, await ruleHistory(ta.ext_id)); } catch (e) { return engineFail(res, e); }
   }));
 
@@ -478,6 +479,9 @@ module.exports = function mount(r, h, deps = {}) {
       return { ok: true, mode: v };
     });
   }));
+
+  // ---------- staff rule changes on one account (server/pte/rulesedit.js): admins and Risk ----------
+  require('./rulesedit').mount(r, h, { need, pteAccount, endedWhy, engineFail, isEng });
 };
 
 module.exports.hookUrl = hookUrl;

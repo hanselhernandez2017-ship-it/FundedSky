@@ -3,6 +3,7 @@
    Book, ticker, trades and candles are in market.js; /v1/webhook* is in hooks.js; /v1/ws is in ws.js. */
 const { Fail, dec, fakeLogoSvg, colourOf } = require('./state');
 const reports = require('./reports');
+const rulecmd = require('./rulecmd');
 
 const ALL = ['platform', 'reviewer', 'trader'];
 const PLATFORM = ['platform'];
@@ -40,11 +41,13 @@ module.exports = function rest(route, state) {
     });
   };
   const accountView = (a) => ({
-    accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
+    accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, risk: { startOfDayEquity: dec(a.sodEquity ?? a.initialBalance) }, status: a.status, statusReason: a.statusReason,
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
-    unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
+    unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.original || a.config, lastSequence: a.journal.length,
     createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
-    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false, risk: state.risk(a),
+    workingLeverage: Object.fromEntries(a.working),
+    currentConfig: a.current || a.config, effectiveConfig: Object.assign(effective(a.current || a.config), { rulesVersion: a.rulesVersion || 1 }), rulesVersion: a.rulesVersion || 1,
+    scheduledRules: a.scheduled || null, platformPaused: !!a.platformPaused, operatorPaused: false, risk: state.risk(a),
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -52,6 +55,9 @@ module.exports = function rest(route, state) {
     status: o.status, triggered: o.triggered, reason: o.reason, createdTsUs: o.createdTsUs, updatedTsUs: o.updatedTsUs, ocoGroup: o.ocoGroup,
     bracketStopLoss: o.bracket && o.bracket.sl !== undefined ? dec(o.bracket.sl) : null,
     bracketTakeProfit: o.bracket && o.bracket.tp !== undefined ? dec(o.bracket.tp) : null,
+    bracketTakeProfits: o.bracket && o.bracket.tps ? o.bracket.tps.map((t) => ({ price: dec(t.price), qty: dec(t.qty) })) : null,
+    trailing: o.trailing ? Object.fromEntries(Object.entries(o.trailing).map(([k, v]) => [k, dec(v)])) : null,
+    slippageRate: o.slippageRate ? dec(o.slippageRate) : null, chase: o.chase || null,
   });
 
   // state.service (POST /_fake/service): '' JSON bodies; 'gateway' as production answered on Dec 28 (/health 404, /ready a plain-text
@@ -95,15 +101,18 @@ module.exports = function rest(route, state) {
       .slice(0, int(q, 'limit', 100, 500)).map(accountView));
   });
   route('GET', '/v1/accounts/{id}', ALL, (c) => ok(accountView(account(c))));
+  route('GET', '/v1/accounts/{id}/personal-limits', ALL, (c) => ok(state.personalSnapshot(account(c))));
+  route('POST', '/v1/accounts/{id}/personal-limits', TRADE, (c) => ok({ event: state.setPersonal(account(c), c.body, c.claims.subject) }));
   // per-market terms; /_fake/terms overrides one instrument ({instrumentId, maxLeverage, makerFeeRate, takerFeeRate, thinMarket,
   // omit}) or turns the route off ({off: true}, then 404 as an engine without it)
   route('GET', '/v1/accounts/{id}/trading-terms', ALL, (c) => {
     const a = account(c); const T = state.terms || {}; const cfg = accountView(a).config || {};
     if (T.off) throw new Fail(404, 'NOT_FOUND', 'no route');
     state.termReads = (state.termReads || 0) + 1;
-    return ok({ rulesVersion: 1, instrumentRevision: 1, terms: state.instruments.filter((i) => !((T.by || {})[i.instrumentId] || {}).omit).map((i) => {
+    const halted = rulecmd.haltedIn(a.current || a.config);
+    return ok({ rulesVersion: a.rulesVersion || 1, instrumentRevision: 1, terms: state.instruments.filter((i) => !((T.by || {})[i.instrumentId] || {}).omit).map((i) => {
       const x = (T.by || {})[i.instrumentId] || {}; const f = state.feeRates ? state.feeRates(a, i.instrumentId) : null; const max = x.maxLeverage || (state.levCap ? state.levCap(a, i) : Math.min(i.maxLeverage, Number(cfg.maxLeverage) || i.maxLeverage));
-      return { instrumentId: i.instrumentId, makerFeeRate: x.makerFeeRate || (f ? dec(f.maker) : (cfg.makerFeeRate || '0.00015')), takerFeeRate: x.takerFeeRate || (f ? dec(f.taker) : (cfg.takerFeeRate || '0.00045')), feePerContract: null, feeSource: f ? f.source : 'ACCOUNT', instrumentMaxLeverage: i.maxLeverage, accountMaxLeverage: Number(cfg.maxLeverage) || i.maxLeverage, profileMaxLeverage: null, thinMarket: !!x.thinMarket || (state.thin ? !!state.thin(a, i.instrumentId) : false), maxLeverage: max, workingLeverage: max, accountCloseOnly: false, marketSessionOpen: true, calendarVersion: null, accountHalted: false };
+      return { instrumentId: i.instrumentId, makerFeeRate: x.makerFeeRate || (f ? dec(f.maker) : (cfg.makerFeeRate || '0.00015')), takerFeeRate: x.takerFeeRate || (f ? dec(f.taker) : (cfg.takerFeeRate || '0.00045')), feePerContract: null, feeSource: f ? f.source : 'ACCOUNT', instrumentMaxLeverage: i.maxLeverage, accountMaxLeverage: Number(cfg.maxLeverage) || i.maxLeverage, profileMaxLeverage: null, thinMarket: !!x.thinMarket || (state.thin ? !!state.thin(a, i.instrumentId) : false), maxLeverage: max, workingLeverage: a.working.get(i.instrumentId) || max, accountCloseOnly: false, marketSessionOpen: true, calendarVersion: null, accountHalted: halted.has(i.instrumentId) };
     }) });
   });
   // the thin-market screen: volume under the threshold, or no fresh reading, is thin (guide "Screening thin markets by turnover")
@@ -120,21 +129,8 @@ module.exports = function rest(route, state) {
     const volumeThin = markets.filter((m) => m.status !== 'FRESH' || Number(m.volumeUsd) < th).map((m) => m.instrumentId);
     return ok({ tradingProfile: { version: 'EVALUATION_V1', thinInstrumentIds: manual, thinMaxLeverage: b.thinMaxLeverage || 3, thinVolumeThresholdUsd: b.thinVolumeThresholdUsd, thinSnapshotUs: minute * 1000, volumeThinInstrumentIds: volumeThin }, markets });
   });
-  // a rule change simulated on a copy: no journal entry, no version (guide "Preview a rule change"). The fake judges version, config and
-  // open positions only; /_fake/next can fault it like any other path
-  route('POST', '/v1/accounts/{id}/rules/preview', PLATFORM, (c) => {
-    const a = account(c); const b = c.body || {};
-    for (const k of Object.keys(b)) if (!['requestId', 'expectedVersion', 'action', 'reason', 'config', 'scheduledRequestId', 'migrateTerms', 'prospectiveThresholds'].includes(k)) throw bad('unknown field ' + k);
-    for (const k of ['requestId', 'expectedVersion', 'action', 'reason']) if (b[k] === undefined) throw bad(k + ' is required');
-    if (!['APPLY_NOW', 'NEXT_DAY', 'CANCEL_CHANGE', 'PAUSE_TRADING', 'RESUME_TRADING'].includes(b.action)) throw bad('unknown action');
-    if (b.config !== undefined) { const invalid = (m) => new Fail(422, 'INVALID_CONFIG', m); state.checkV1(b.config, invalid); }
-    const data = { requestId: String(b.requestId), applicable: true, outcome: b.action === 'NEXT_DAY' ? 'RULES_SCHEDULED' : 'RULES_APPLIED', rulesVersion: 1 };
-    const no = (code, detail) => Object.assign(data, { applicable: false, outcome: 'RULES_REJECTED', code, detail });
-    if (b.expectedVersion !== 1) no('RULES_VERSION_CONFLICT', 'expectedVersion ' + b.expectedVersion + ' is not the current version 1');
-    else if (b.action === 'APPLY_NOW' && a.positions.size && b.config && b.config.maxLeverage !== a.config.maxLeverage) no('RULES_NOT_APPLICABLE', 'open positions: only loss thresholds, targets and minimum days can change');
-    if (data.applicable && b.action === 'NEXT_DAY') data.effectiveUs = (Math.floor(Date.now() / 86400000) + 1) * 86400000 * 1000;
-    return ok({ event: { eventId: state.id('ev'), tenantId: state.tenantId, accountId: a.accountId, sequence: 0, tsUs: Date.now() * 1000, type: 'RULES_PREVIEW', data } });
-  });
+  // POST /v1/accounts/{id}/rules and /rules/preview (versions, the scheduled change, pauses, market halts): rulecmd.js
+  rulecmd(route, state);
   route('GET', '/v1/accounts/{id}/positions', ALL, (c) => ok(positions(account(c))));
   route('GET', '/v1/accounts/{id}/fills', ALL, (c) => {
     const before = int(c.query, 'beforeSeq', Infinity);
@@ -152,6 +148,7 @@ module.exports = function rest(route, state) {
   });
   route('POST', '/v1/accounts/{id}/orders', TRADE, (c) => state.placeOrder(account(c), c.body));
   route('POST', '/v1/accounts/{id}/orders/oco', TRADE, (c) => state.placeOco(account(c), c.body));
+  route('POST', '/v1/accounts/{id}/leverage', TRADE, (c) => state.setLeverage(account(c), c.body));
   route('PATCH', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.replaceOrder(account(c), c.params.clientOrderId, c.body));
   route('DELETE', '/v1/accounts/{id}/orders/{clientOrderId}', TRADE, (c) => state.cancelOrder(account(c), c.params.clientOrderId));
 

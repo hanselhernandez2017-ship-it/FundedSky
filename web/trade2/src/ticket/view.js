@@ -49,23 +49,28 @@ function tpslRow(id, kind, name) {
 /* Take profit levels (our engine only, caps.tpLevels): up to 3 prices, each closing a share of the order; the last takes the rest.
    TP1 may move the stop loss to break-even and / or start a trailing stop when it fills. */
 export const LEVELS_TIP = 'Close the position in parts: each level takes profit on its share of this order, and the last level takes the rest. Levels do not grow if you add to the position later. They replace a take profit already set for the whole position, and a whole-position take profit set later replaces them.';
-function levelsRow(id) {
+function levelsRow(id, caps) {
   const row = (n) => '<div class="tk-lvl" data-lvl="' + n + '"' + (n === 3 ? ' hidden' : '') + '>' + field(id, 'lv' + n, 'TP' + n + ' Price', '')
     + '<div class="tk-in tk-lp" data-f="lp' + n + '"><label class="sr" for="' + id + 'lp' + n + '">TP' + n + ' size</label><input id="' + id + 'lp' + n + '" data-in="lp' + n + '" type="text" inputmode="decimal" autocomplete="off" placeholder="Size"><span class="tk-tag">%</span></div>'
     + '<button type="button" class="tk-lvx" data-act="rmlvl" data-n="' + n + '" aria-label="Remove TP' + n + '" title="Remove TP' + n + '">×</button></div>';
   return '<button type="button" class="tk-link tk-addlvl" data-act="addlvl" title="' + esc(LEVELS_TIP) + '">+ Add TP Level</button>'
     + '<div class="tk-lvls" hidden>' + row(1) + row(2) + row(3)
     + '<p class="tk-help no" data-help="lvls" hidden></p><p class="tk-help" data-k="lvlnote" hidden></p>'
-    + '<label class="tk-ck" title="When TP1 fills, your stop loss moves to your entry price if that is tighter than your current stop. It closes at market like any stop, so fees and slippage can still leave a small loss."><input type="checkbox" data-in="be1"><span>Stop Loss To Break-Even After TP1</span></label>'
+    + (caps.noAfterTp1 ? '<p class="tk-help" data-k="noafter">' + esc(NO_AFTER_TP1) + '</p></div>' : '<label class="tk-ck" title="When TP1 fills, your stop loss moves to your entry price if that is tighter than your current stop. It closes at market like any stop, so fees and slippage can still leave a small loss."><input type="checkbox" data-in="be1"><span>Stop Loss To Break-Even After TP1</span></label>'
     + '<label class="tk-ck" title="When TP1 fills, your stop loss becomes a trailing stop at this distance from the mark price, if that is tighter than your current stop."><input type="checkbox" data-in="tr1"><span>Start Trailing After TP1</span></label>'
     + '<div class="tk-pair tk-tr1" hidden>' + field(id, 'tr1d', 'Trail By', selectHtml('data-in="tr1u" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>')) + '</div>'
-    + '<p class="tk-help no" data-help="tr1" hidden></p></div>';
+    + '<p class="tk-help no" data-help="tr1" hidden></p></div>');
 }
 
-/* Trailing stop instead of a stop loss price (our engine only, caps.trailingStop): the distance in % or USD and an optional
-   activation price. The engine moves it; the line under it says where it starts. */
+/* Trailing stop instead of a stop loss price (caps.trailingStop): the distance in % or USD and an optional activation price. The
+   engine moves it; the line under it says where it starts. An account that only takes one on an open position (caps.noEntryTrail)
+   shows the box switched off, with why. */
+export const CHASE_HOLDS_TIP = 'A limit order that waits at the best bid (buy) or best ask (sell) and moves with it, so it fills as a maker. On this account it never moves past the max distance from where it started: it waits there until it fills or the time limit is up, then the unfilled part is cancelled.';
+export const NO_ENTRY_TRAIL = 'On this account, set a trailing stop on the position once it is open (the position\u2019s TP / SL).';
+export const NO_AFTER_TP1 = 'Break-even and trailing after TP1 are not available on this account. The take profit levels share your stop loss price.';
 export const TRAIL_TIP = 'A stop loss that follows the mark price as it moves your way and never moves back. When the mark price comes back by the distance you set, it closes the whole position at market, like any stop loss (the fill can be worse than the stop price).';
-function trailRow(id) {
+function trailRow(id, caps) {
+  if (caps.noEntryTrail) return '<label class="tk-ck" data-row="notrail"><input type="checkbox" disabled aria-describedby="' + id + 'notrail"><span>Trailing Stop</span></label><p class="tk-help" id="' + id + 'notrail">' + esc(NO_ENTRY_TRAIL) + '</p>';
   return '<label class="tk-ck" data-row="trailck" title="' + esc(TRAIL_TIP) + '"><input type="checkbox" data-in="trail"><span>Trailing Stop</span></label>'
     + '<div class="tk-trail" hidden><div class="tk-pair">' + field(id, 'trd', 'Trail By', selectHtml('data-in="trunit" aria-label="Trailing distance unit"', '<option value="pct">%</option><option value="px">USD</option>'))
     + field(id, 'tra', 'Activation', '<span class="tk-tag" title="The stop waits at its starting level until the mark price reaches this price, then follows it">Optional</span>') + '</div>'
@@ -80,10 +85,11 @@ export function ticketHtml(market, caps, phone) {
   const id = 'tk' + (++seq) + '-';
   const has = (t) => caps.orderTypes.includes(t);
   const stops = [['stop-market', 'Stop Market'], ['stop-limit', 'Stop Limit']].filter(([k]) => has(k));
+  const chaseTip = caps.chaseHolds ? CHASE_HOLDS_TIP : TIPS.chase;
   const types = '<div class="tk-types" role="tablist" aria-label="Order type">'
     + (has('market') ? '<button type="button" role="tab" data-type="market">Market</button>' : '')
     + (has('limit') ? '<button type="button" role="tab" data-type="limit">Limit</button>' : '')
-    + (caps.chase ? '<button type="button" role="tab" data-type="chase" title="' + esc(TIPS.chase) + '">Chase</button>' : '')
+    + (caps.chase ? '<button type="button" role="tab" data-type="chase" title="' + esc(chaseTip) + '">Chase</button>' : '')
     + (stops.length ? '<button type="button" role="tab" data-type="stop">Stop ' + ICON.chev + '</button>' : '') + '</div>'
     + '<div class="tk-sub" role="group" aria-label="Stop order kind" hidden>' + stops.map(([k, l]) => '<button type="button" data-stop="' + k + '">' + l + '</button>').join('') + '</div>';
   const side = '<div class="tk-side" role="group" aria-label="Side"><button type="button" data-side="buy">Buy / Long</button><button type="button" data-side="sell">Sell / Short</button></div>';
@@ -105,7 +111,7 @@ export function ticketHtml(market, caps, phone) {
     + '<div class="tk-opts">' + (caps.reduceOnly ? '<label class="tk-ck"><input type="checkbox" data-in="ro"><span>Reduce Only <i data-k="locked" hidden>(Locked)</i></span></label>' : '')
     + (caps.orderTpSl ? '<label class="tk-ck" data-row="tpslck" data-tour="tpsl" title="Take Profit / Stop Loss"><input type="checkbox" data-in="tpsl" aria-label="Take Profit / Stop Loss"><span>TP / SL</span></label>' : '')
     + selectHtml('class="tk-tif" data-in="tif" aria-label="Time in force"', tif, 'tk-tifw') + '</div>'
-    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + (caps.tpLevels ? levelsRow(id) : '') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id) : '') + '</div>' : '');
+    + (caps.orderTpSl ? '<p class="tk-help" data-help="tpslno" hidden></p><div class="tk-tpsl" hidden>' + tpslRow(id, 'tp', 'TP') + (caps.tpLevels ? levelsRow(id, caps) : '') + tpslRow(id, 'sl', 'SL') + (caps.trailingStop ? trailRow(id, caps) : '') + '</div>' : '');
   const go = COPY_WARN + '<div class="tk-err" role="alert" hidden></div><button type="button" class="tk-go" data-act="go" data-tour="submit"></button>';
   /* Slippage: "Est: x% | Max: y%"; Max opens a small field (market orders on our engine) */
   const slip = '<div data-row="slip"><button type="button" class="tk-tip" data-tip="slip" title="' + esc(TIPS.slip) + '">Slippage</button><span class="tk-slip"><b class="num" data-k="slip"></b>'

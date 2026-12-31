@@ -1,6 +1,7 @@
 /* Risk Settings: the trader's own stricter limits on the selected account (personal risk controls; server/trade/personal.js,
    docs/company/personal-risk.md). Opened from the account menu and the rule meter. Shown only when the engine has
-   getRiskSettings (the live engine; not the mock preview) and the account is on our engine (account.personal.available).
+   getRiskSettings (the live engine; not the mock preview) and account.personal.available. Accounts on our engine and on the
+   trading engine (server/pte/personal.js) use the same panel.
 
    Four controls: Personal Daily Loss Limit, Daily Profit Lock, Max Trades Per Day, Lock Me Out. Stricter values apply at once,
    looser values and removals at the next 00:00 UTC (shown, and cancellable). Reaching one locks new trades until 00:00 UTC and
@@ -18,9 +19,9 @@ const FIELD = {
 const ORDER = ['lossLimit', 'profitLock', 'maxTrades'];
 const DUR = [['1h', '1 Hour'], ['4h', '4 Hours'], ['day', 'Until 00:00 UTC']];
 
-/* the engine can do it, and this account is on our engine */
+/* the engine can do it, and this account has Risk Settings */
 export function hasRisk(ctx, a) {
-  return !!(ctx.engine && typeof ctx.engine.getRiskSettings === 'function' && a && (!a.personal || a.personal.available !== false) && a.engine !== 'pte');
+  return !!(ctx.engine && typeof ctx.engine.getRiskSettings === 'function' && a && (!a.personal || a.personal.available !== false));
 }
 export function openRiskSettings(ctx) {
   ctx.sheet({ title: 'Risk Settings', mount: (el, c, o) => mountRisk(el, ctx, o) });
@@ -219,7 +220,7 @@ function mountRisk(el, ctx, o) {
           try {
             const r = await ctx.engine.lockMeOut(a.id, { duration: dur, closePositions: alsoClose });
             if (r.ok === false) ctx.toast({ title: 'Could Not Lock', body: r.message, tone: 'no' });
-            else { took(r.personal); ctx.toast({ title: 'Locked Out Until ' + whenUtc(r.personal.out.until), body: 'You can still close positions and cancel orders.', tone: 'ok' }); paint(); }
+            else { took(r.personal); ctx.toast({ title: 'Locked Out Until ' + whenUtc(r.personal.out.until), body: r.closeFailed ? 'Some positions could not be closed. Close them yourself when prices allow.' : 'You can still close positions and cancel orders.', tone: r.closeFailed ? 'wa' : 'ok' }); paint(); }
           } catch (e) { ctx.toast({ title: 'Could Not Lock', body: e.message, tone: 'no' }); } finally { busy = false; }
         }
       })

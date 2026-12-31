@@ -407,8 +407,8 @@ export function createAccountData(stream, { signedIn, capabilities = {} }) {
       }
     }
     const body = { cid: cidOf(req, 'order'), market: req.market, side: req.side, type: req.type || 'market', sz: req.size, reduceOnly: req.reduceOnly === true };
-    if (body.type === 'limit') body.px = req.price;
-    if (body.type === 'stop-market') body.trigger = req.triggerPrice;
+    if (body.type === 'limit' || body.type === 'stop-limit') body.px = req.price;
+    if (body.type === 'stop-market' || body.type === 'stop-limit') body.trigger = req.triggerPrice;
     /* chase: its max distance (%) and time limit (s); the engine picks the price. A market order's own max slippage (%, our engine) */
     if (body.type === 'chase' && req.chase) body.chase = { maxPct: req.chase.maxPct, ttlSec: req.chase.ttlSec };
     if (body.type === 'market' && req.slip != null) body.slip = req.slip;

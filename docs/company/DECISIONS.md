@@ -74,7 +74,7 @@ The 10 standing rules in `CLAUDE.md` always apply.
 
 ## 2026-12-31: Roman's Platform API v1 (owner)
 - Adopt v1 (/home/claude/roman-api/, gap report gap-report.md). Our server sets every account's rules itself through the API from our catalog (targets, loss limits, static/trailing, phases, fees, leverage via EVALUATION_V1); Roman configures nothing per account.
-- Payouts stay ours: our payquote rules decide; the gross is taken off with a v1 balance adjustment (KEEP_LIMITS) and reversed if denied/cancelled. Roman's FUNDEDSKY_V1 payout profile is not used. Order: debit first, then pause trading for review.
+- Payouts stay ours: our payquote rules decide; the gross is taken off with a v1 balance adjustment and reversed if denied/cancelled. Mode COUNT_AS_PROFIT (not KEEP_LIMITS, which is a capital change that moves the starting balance and the funded floor down), so a payout never moves the max loss line down (owner rule, Dec 29); confirm with Roman before funded goes live. Roman's FUNDEDSKY_V1 payout profile is not used. Order: debit first, then pause trading for review.
 - Passing an evaluation opens a NEW engine account for funded (no reset/reuse of the evaluation account; keeps the evaluation record frozen). The trader sees it as the same account promoted: same card, a Funded badge, evaluation history one tap away.
 - Funded on Roman's engine is built behind a switch, off until the owner says (Dec 29: funded stays on our engine for now).
 - Pilot with Roman: test accounts only, 1-Step and 2-Step, through funded and a simulated payout.

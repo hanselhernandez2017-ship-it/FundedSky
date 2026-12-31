@@ -21,6 +21,7 @@ subject, the engine's defaults). `node tools/dev/pte-scale-sim.js` measures our 
 | `market.js` | book, ticker, trades, candles |
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
 | `reports.js` | `effectiveConfig`, `/stats`, `/daily`, `/rules/history`, `/_fake/rules` |
+| `rulecmd.js` | `POST /v1/accounts/{id}/rules` and `/rules/preview`: versions, the one scheduled change, pause / resume, market halts |
 | `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 
 Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading control and personal limit events, plus `DAY_ROLLED` only after
@@ -60,8 +61,16 @@ Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading c
 Do not treat these as facts about the real engine:
 
 - Daily loss line = higher of balance and equity at the last roll, minus `dailyLossRate * limitBase`. Touching it breaches.
-- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll, `CLOSED_BALANCE_TRAILING` the balance after a fill that
-  reduces a position (floor = min(initial, peak - limit)).
+- Balance adjustments (guide "Balance adjustments", "Closed balance drawdown"): `KEEP_LIMITS` and `SCALE_LIMITS` are capital changes:
+  `initialBalance`, the profit baseline, the peaks and the attained floor move with the amount (`SCALE_LIMITS` also `limitBase`; a
+  narrower limit can raise the floor, never lower it). `COUNT_AS_PROFIT` moves only the balance (profit), never `initialBalance`, the
+  peaks or the floor. Every mode moves the day's opening value (never daily P&L). A reversal (`reverses`) uses the original's amount and
+  mode, once. Debits are refused with `TRADING_HALTED` under a HALT control, `INSUFFICIENT_MARGIN` when equity after it would not cover
+  the margin in use, and on `CLOSED_BALANCE_TRAILING` with `INVALID_ADJUSTMENT` when a position's feed is not `LIVE` or equity after it
+  would not be strictly above the floor. A refused adjustment id is not kept (it can be sent again).
+- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll. `CLOSED_BALANCE_TRAILING`: floor = `min(initialBalance,
+  max(previous floor, peak - limit))`, the limit being `maxDrawdownAmount` or `maxDrawdownRate * limitBase`; the peak is the balance
+  after a fill that reduces a position. Breach rule `CLOSED_BALANCE_DRAWDOWN`.
 - `risk` (v1 snapshot) is on every account read and every event. `peakEquity` is the highest equity seen at a rule check;
   `historyComplete` is always true; `trailingLocked` is null on a static line.
 - An approved payout does not count towards the daily loss.
@@ -80,8 +89,21 @@ Do not treat these as facts about the real engine:
   `server/`): fee by fee group unless `feePolicy.markets` overrides it; cap = min(account, CSV instrument max, program group, and
   `thinMaxLeverage` on a market in either thin list). `GET /v1/accounts/{id}/trading-terms` reports both.
 - `effectiveConfig` is the active terms (`a.current`, kept apart from `config`, the original terms) with the guide's defaults
-  expanded; blocks not sent are null. `rulesVersion` is always 1. `POST /rules/preview` judges only the version, the config checks
-  above, and a leverage change with open positions (`RULES_NOT_APPLICABLE`). There is no `POST /rules`.
+  expanded; blocks not sent are null. `config` stays the terms at creation once a rule change has replaced them.
+- Rule changes (`rulecmd.js`; `/rules/preview` takes the same body and changes nothing): `rulesVersion` starts at 1 and each accepted
+  action, and the decision on a scheduled change, adds 1. `APPLY_NOW` / `NEXT_DAY` (one pending change, applied or rejected with
+  `automatic: true` just before `DAY_ROLLED`, so only on `/_fake/roll`), `CANCEL_CHANGE`, `PAUSE_TRADING` / `RESUME_TRADING` (orders
+  refused `TRADING_PAUSED`; open orders cancelled except a reduce-only stop on an open position). A market with
+  `orderPolicy.markets[].halted` refuses every order in it (`TRADING_HALTED`) and its orders are cancelled `account_market_halt`.
+  Refused: 409 `RULES_VERSION_CONFLICT`, `RULES_PENDING`, `RULES_NOT_FOUND`, `RULES_REQUEST_CONFLICT` (the id with another body);
+  422 `RULES_NOT_APPLICABLE` (not ACTIVE, an operator's change, open orders unless only halts change, open positions unless only loss
+  thresholds / targets / minimum days / daily loss action change, a static max loss or daily limit already reached). An ordinary
+  refusal is a sequence-0 `RULES_REJECTED` and leaves the version; an identical retry is a sequence-0 `RULES_REPLAYED` (a refused one
+  gets its error again). The real engine checks more (history, migrateTerms, fresh prices, payouts).
+- Advanced orders (`STOP_LIMIT`, `TRAILING_STOP`, `CHASE`, `takeProfits`, `POST /leverage`) need `advancedTrading`; a refusal is
+  `INVALID_ORDER`. `takeProfits` needs a `stopLossPrice`; its legs are `<group>:sl`, `<group>:tp1..3` with `ocoGroup` the group (the
+  guide does not name them). A chase follows the book on each mark move (`intervalMs` and `stepTicks` are not applied) and holds at
+  `priceLimit` until `durationMs` ends. With `orderPolicy`, open entries reserve a place for each protective leg.
 - `DAY_ROLLED.data.previousDay` (daily totals version 2) is summed from the journal since the last roll; `payoutDebits` uses
   `PAYOUT_APPROVED.amount`.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,

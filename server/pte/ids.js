@@ -8,6 +8,7 @@
 //   platform   fs-backend                (platform token subject)
 //   payout     fs-pay-<payouts.id>
 //   adjustment fs-adj-<audit id>, fs-card-<user_cards.id>
+//   rules      fs-rules-<pte_rule_edits.id>   (requestId of a staff rule change, POST /rules; the same on every retry)
 // Builders throw on bad input (a programming error, never trader input); parsers return null.
 
 const RE = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -28,12 +29,14 @@ function practice(uid, n) { const u = posInt(uid); const k = posInt(n); need(u &
 function payout(payoutsId) { const n = posInt(payoutsId); need(n, 'payout'); return 'fs-pay-' + n; }
 function adjustment(auditId) { const n = posInt(auditId); need(n, 'adjustment'); return 'fs-adj-' + n; }
 function card(userCardId) { const n = posInt(userCardId); need(n, 'card'); return 'fs-card-' + n; }
+function rules(editId) { const n = posInt(editId); need(n, 'rules'); return 'fs-rules-' + n; }
 
 // Parsers: engine id -> our id (null when it is not one of ours)
 const parseAccount = (s) => { const m = valid(s) && /^fs-([A-Za-z0-9._-]{1,61})$/.exec(s); return m ? m[1] : null; };
 const parseTrader = (s) => { const m = valid(s) && /^u([1-9][0-9]{0,15})$/.exec(s); return m ? Number(m[1]) : null; };
 const parseStaff = (s) => { const m = valid(s) && /^staff:([1-9][0-9]{0,15})$/.exec(s); return m ? Number(m[1]) : null; };
 const parsePayout = (s) => { const m = valid(s) && /^fs-pay-([1-9][0-9]{0,15})$/.exec(s); return m ? Number(m[1]) : null; };
+const parseRules = (s) => { const m = valid(s) && /^fs-rules-([1-9][0-9]{0,15})$/.exec(s); return m ? Number(m[1]) : null; };
 const parsePractice = (s) => { const m = valid(s) && /^px-u([1-9][0-9]{0,15})-([1-9][0-9]{0,15})$/.exec(s); return m ? { uid: Number(m[1]), n: Number(m[2]) } : null; };
 
 // Orders: the browser cid becomes the engine clientOrderId; the engine names bracket legs <cid>:sl and <cid>:tp
@@ -46,4 +49,4 @@ function orderLeg(s) {
   return m ? { base: m[1], leg: m[2] } : { base: s, leg: 'entry' };
 }
 
-module.exports = { RE, valid, PLATFORM, trader, staff, account, practice, payout, adjustment, card, parseAccount, parseTrader, parseStaff, parsePayout, parsePractice, order, isOrder, orderLeg };
+module.exports = { RE, valid, PLATFORM, trader, staff, account, practice, payout, adjustment, card, rules, parseRules, parseAccount, parseTrader, parseStaff, parsePayout, parsePractice, order, isOrder, orderLeg };

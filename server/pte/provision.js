@@ -21,7 +21,8 @@
 //       is sent from then on, so a retry stays a replay. 5xx/429/202/timeout -> retry (nothing created); 400/422 -> 'failed' + alert.
 //     - config.validate(final): the API has no preview for a create, so our copy of its rules is the last check; refused -> 'failed'
 //       + alert, never posted.
-//     - purchaseId o<order>.<account> (one account per purchase and phase on the engine; one order can open several accounts).
+//     - purchaseId o<order>.<account> (one account per purchase and phase on the engine; one order can open several accounts). A
+//       funded account with no order of its own uses its evaluation's order (core.rootOrderId); a funded account is never sent without.
 //   Every outcome is audited on the FundedSky account (pte.provision.*). Errors are kept as plain sentences with the engine's
 //   code; never a header, token or response body.
 // verify()   the read-back (gap G4), run by the worker after each pass: every row that is 'done' (opened by 201/200, a 409 match,
@@ -90,7 +91,13 @@ const purchaseIdOf = (a) => { if (!a || a.order_id == null || a.order_id === '' 
 async function requestFor(q, a, S) {
   const m = CFG.configFor(S, await cfgOpts(q));
   const body = { accountId: ids.account(a.id), traderId: ids.trader(a.user_id), initialBalance: m.initialBalance, config: m.config };
-  const pid = purchaseIdOf(a); if (pid) body.purchaseId = pid;
+  // an account with no order of its own (a funded account opened by the agreement or staff Fund) carries the order of the evaluation
+  // it came from (core.rootOrderId: parent, then Phase 1): o<that order>.<this account>, a key of its own on the engine
+  let pid = purchaseIdOf(a);
+  if (!pid && a && a.id && (a.order_id == null || a.order_id === '')) pid = purchaseIdOf({ id: a.id, order_id: await require('../core').rootOrderId(q, a) });
+  if (pid) body.purchaseId = pid;
+  // a funded account is never sent without one (owner Dec 31 2026): the caller (bridge.openFor) opens it on SkyX instead
+  else if (S && S.kind === 'funded') throw new Error('a funded account needs a purchaseId (no order found for it or its evaluation)');
   return { body, unsupported: m.unsupported, resolve: m.resolve };
 }
 
@@ -374,6 +381,7 @@ function ruleProblems(req) {
   const needs = r.action === 'APPLY_NOW' || r.action === 'NEXT_DAY';
   if (needs && !isObj(r.config)) out.push(r.action + ' needs the full config');
   if (!needs && r.config !== undefined) out.push(r.action + ' takes no config');
+  if (r.action === 'CANCEL_CHANGE' && !/^[A-Za-z0-9._:-]{1,64}$/.test(String(r.scheduledRequestId || ''))) out.push('CANCEL_CHANGE needs the scheduledRequestId of the pending change');
   if (isObj(r.config)) out.push(...CFG.validate(r.config, { final: true }));
   for (const k of Object.keys(r)) if (!['requestId', 'expectedVersion', 'action', 'reason', 'config', 'scheduledRequestId', 'migrateTerms', 'prospectiveThresholds'].includes(k)) out.push('unknown field ' + k);
   return out;
