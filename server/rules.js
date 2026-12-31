@@ -651,7 +651,8 @@ function perpsLines(S, dayStart) {
   S = objOr(S); const L = objOr(S.lines); const start = toNum(S.start); const dse = toNum(dayStart); const dll = toNum(S.dll);
   const max = L.max != null && Number.isFinite(toNum(L.max)) ? toNum(L.max) : Number.isFinite(start) && toNum(S.maxLoss) > 0 ? round2(start - toNum(S.maxLoss)) : null;
   const target = L.target != null && Number.isFinite(toNum(L.target)) ? toNum(L.target) : Number.isFinite(start) && toNum(S.target) > 0 && S.kind === 'eval' ? round2(start + toNum(S.target)) : null;
-  const daily = dll > 0 && Number.isFinite(dse) ? round2(dse - dll) : null;
+  // S.lines.daily: the engine's own daily line from its live risk snapshot (server/pte/live.js withEngineMax); never stored on a snapshot
+  const daily = dll > 0 && L.daily != null && Number.isFinite(toNum(L.daily)) ? toNum(L.daily) : dll > 0 && Number.isFinite(dse) ? round2(dse - dll) : null;
   return { max, daily, target };
 }
 // Judge a perps trade account: { lines, left: { daily, max, target }, breach: null | { rule, line, equity, msg }, pass }.

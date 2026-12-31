@@ -40,12 +40,11 @@ module.exports = function rest(route, state) {
     });
   };
   const accountView = (a) => ({
-    accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
+    accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, risk: { startOfDayEquity: dec(a.sodEquity ?? a.initialBalance) }, status: a.status, statusReason: a.statusReason,
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
     createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
-    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false,
-    risk: state.risk(a),
+    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false, risk: state.risk(a),
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -96,6 +95,8 @@ module.exports = function rest(route, state) {
       .slice(0, int(q, 'limit', 100, 500)).map(accountView));
   });
   route('GET', '/v1/accounts/{id}', ALL, (c) => ok(accountView(account(c))));
+  route('GET', '/v1/accounts/{id}/personal-limits', ALL, (c) => ok(state.personalSnapshot(account(c))));
+  route('POST', '/v1/accounts/{id}/personal-limits', TRADE, (c) => ok({ event: state.setPersonal(account(c), c.body, c.claims.subject) }));
   // per-market terms; /_fake/terms overrides one instrument ({instrumentId, maxLeverage, makerFeeRate, takerFeeRate, thinMarket,
   // omit}) or turns the route off ({off: true}, then 404 as an engine without it)
   route('GET', '/v1/accounts/{id}/trading-terms', ALL, (c) => {
@@ -238,6 +239,8 @@ module.exports = function rest(route, state) {
     if (b.sequence === 0) return { event: state.platformEvent(b.type, data, typeof b.accountId === 'string' ? b.accountId : '') };
     return { event: state.push(state.requireAccount(b.accountId), b.type, data, b.risk !== undefined ? { risk: b.risk } : null) };
   });
+  // { mode: 'null' }: risk null on account reads and no risk on new events (an older account); { mode: 'v1' } (default) puts it back
+  fake('risk', (b) => { state.riskMode = b.mode === 'null' ? 'null' : 'v1'; return { risk: state.riskMode }; });
   fake('service', (b) => { state.service = ['gateway', 'down'].includes(b.mode) ? b.mode : ''; return { service: state.service || 'json' }; });
   fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
   /* one-shot fault for the next matching request: { status, method, path, commit } */

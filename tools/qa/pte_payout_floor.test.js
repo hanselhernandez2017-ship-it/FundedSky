@@ -42,10 +42,19 @@ const risk = (S, a) => S.risk(a);
 const floorOf = (S, a) => Number(risk(S, a).maxLossLevel);
 const code = (fn) => { try { fn(); } catch (e) { return e.code; } return null; };
 
-// Our mirror: the engine journal through ingest's trackLine, as the ingester applies it (state only, no database)
+// Our mirror: the engine journal through ingest's trackLine, as the ingester applies it (state only, no database). Two copies: one
+// with the engine's v1 risk snapshot on each event (it decides the line), one with the snapshot removed (our own fallback line, as for
+// an engine that sends none). sync() checks they agree and returns the line.
 function mirror(a, cfg) {
-  const st = { set: {}, ta: { rules: { mode: 'perps', lines: {} }, ext_cfg: cfg, start_balance: a.journal[0].data.initialBalance, high_water: null }, seen: 0 };
-  st.sync = () => { for (const ev of a.journal.slice(st.seen)) ING._line.trackLine(st, ev, new Date()); st.seen = a.journal.length; return st.ta.rules.lines.max; };
+  const mk1 = () => ({ set: {}, ta: { rules: { mode: 'perps', lines: {} }, ext_cfg: cfg, start_balance: a.journal[0].data.initialBalance, high_water: null } });
+  const st = mk1(); const fb = mk1(); let seen = 0;
+  st.sync = () => {
+    for (const ev of a.journal.slice(seen)) { ING._line.trackLine(st, ev, new Date()); const bare = Object.assign({}, ev); delete bare.risk; ING._line.trackLine(fb, bare, new Date()); }
+    seen = a.journal.length;
+    assert.equal(fb.ta.rules.lines.max, st.ta.rules.lines.max, 'our fallback line = the engine snapshot line');
+    return st.ta.rules.lines.max;
+  };
+  st.fb = fb;
   return st;
 }
 

@@ -433,7 +433,7 @@ function mount(app, { h, limit }) {
   });
 
   // Risk Settings: the trader's own stricter limits (personal risk controls, server/trade/personalapi.js)
-  require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf });
+  require('./personalapi').mount(app, { h, limit: U, acctOf, ENG, isPte, bodyOf, PTE });
   // Copy Trading between the trader's own accounts (server/trade/copyapi.js, copygroups.js)
   require('./copyapi').mount(app, { h, limit: U, signedIn, bodyOf });
   // Positioning, position caps and the footer status (server/trade/marketextras.js)

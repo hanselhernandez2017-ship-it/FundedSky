@@ -444,6 +444,141 @@ test('static evaluation: the line is initialBalance - rate x limitBase (unchange
   I._lead(false);
 });
 
+// v1 (Roman's Platform API v1): every event carries the engine's risk snapshot at top level; its maxLossLevel is the line
+const RK = (seq, o = {}) => Object.assign({ startOfDayBalance: '25000', startOfDayEquity: '25000', dailyLossBase: '25000', dailyLossLevel: '24250', maxLossLevel: '23500', peakEquity: '25000', peakClosedBalance: '25000', targetAmount: '2000', targetProgress: '0', trailingLocked: null, tradingDays: 0, tradingState: 'OPEN', reasons: [], resumeAtUs: null, asOfUs: Date.now() * 1000, sequence: seq, trackingSinceUs: 1767000000000000, tradingDay: 20261231, historyComplete: true, rulesVersion: 1, startOfDayQuality: 'OBSERVED', targetBlockers: [] }, o);
+
+test('v1 risk on events: the snapshot\'s maxLossLevel is the line and is kept in rules.risk; older or missing snapshots never replace it; marks do not rewrite the row', async () => {
+  const V = await makeAccount(12, { noEngine: true });
+  I._lead(true);
+  await db.q('UPDATE trade_accounts SET ext_cfg=$2 WHERE id=$1', [V.taId, JSON.stringify(CFG)]);
+  const ev = (sequence, type, data, risk) => Object.assign({ eventId: TAG + '-v' + sequence, tenantId: 'fake-tenant', accountId: V.ext, sequence, tsUs: Date.now() * 1000, type, data }, risk === undefined ? {} : { risk });
+  // the engine's line differs from ours (23,500) on purpose: the engine's wins
+  await I.apply(V.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000', config: CFG }, RK(1, { maxLossLevel: '23510' }))]);
+  let ta = await row(V.taId);
+  assert.equal(ta.rules.lines.max, 23510); assert.equal(ta.rules.lines.target, 27000, 'other lines kept');
+  assert.deepEqual([ta.rules.risk.seq, ta.rules.risk.max, ta.rules.risk.daily, ta.rules.risk.base, ta.rules.risk.historyComplete], [1, 23510, 24250, 25000, true]);
+  let fs = await db.one('SELECT floor FROM accounts WHERE id=$1', [V.fsId]); assert.equal(Number(fs.floor), 23510, 'the dashboard and payouts read the engine line');
+  // marks: only peakEquity / asOfUs / sequence move -> the row is not rewritten
+  const before = JSON.stringify(ta.rules);
+  await I.apply(V.ext, [ev(2, 'MARK_APPLIED', {}, RK(2, { maxLossLevel: '23510', peakEquity: '25100' })), ev(3, 'MARK_APPLIED', {}, RK(3, { maxLossLevel: '23510', peakEquity: '25200' }))]);
+  assert.equal(JSON.stringify((await row(V.taId)).rules), before);
+  // RISK_UPDATED alone (no business event) moves the line
+  await I.apply(V.ext, [ev(4, 'RISK_UPDATED', {}, RK(4, { maxLossLevel: '23520', tradingState: 'CLOSE_ONLY', reasons: ['stale_price'] }))]);
+  ta = await row(V.taId); assert.equal(ta.rules.lines.max, 23520); assert.equal(ta.rules.risk.seq, 4); assert.equal(ta.rules.risk.state, 'CLOSE_ONLY');
+  // an event whose snapshot is older than the kept one is ignored (a lagging projection); one with none keeps the kept line, and our
+  // own line from the config (23,500) is not put back by a day roll
+  await I.apply(V.ext, [ev(5, 'ORDER_ACCEPTED', { orderId: 'o1', order: { clientOrderId: 'c1' } }, RK(3, { maxLossLevel: '23000' }))]);
+  assert.equal((await row(V.taId)).rules.lines.max, 23520, 'older snapshot ignored');
+  await I.apply(V.ext, [ev(6, 'DAY_ROLLED', { tradingDay: 2, startOfDayBalance: '25000', startOfDayEquity: '25000' })]);
+  ta = await row(V.taId); assert.equal(ta.rules.lines.max, 23520, 'no snapshot: the previous one stands'); assert.equal(ta.rules.risk.seq, 4);
+  // a disabled line (null) leaves ours; the breach limit still wins on its own event
+  await I.apply(V.ext, [ev(7, 'RULE_BREACHED', { rule: 'MAX_DRAWDOWN', value: '23519', limit: '23520.5', provisional: false }, RK(7, { maxLossLevel: '23520' }))]);
+  ta = await row(V.taId); assert.equal(ta.rules.lines.max, 23520.5);
+  // a snapshot that is not an object is not read
+  await I.apply(V.ext, [ev(8, 'ORDER_ACCEPTED', { orderId: 'o2', order: { clientOrderId: 'c2' } }, 'nope')]);
+  assert.equal((await row(V.taId)).rules.risk.seq, 7);
+  fs = await db.one('SELECT floor FROM accounts WHERE id=$1', [V.fsId]); assert.equal(Number(fs.floor), 23520.5);
+  I._lead(false);
+});
+
+test('v1 CLOSED_BALANCE_TRAILING funded: trail high = peakClosedBalance, locked from trailingLocked, high_water and accounts.floor follow; partial history never lowers our peak', async () => {
+  const W = await makeAccount(13, { noEngine: true });
+  I._lead(true);
+  const cfg = { phase: 'funded', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', maxDrawdownAmount: '4000', drawdownType: 'CLOSED_BALANCE_TRAILING', payoutsEnabled: true, profitShareRate: '1' };
+  const rules = Object.assign({}, sample.rules, { kind: 'funded', start: 100000, maxLoss: 4000, ddType: 'trailing_lock', target: null, lines: { max: 96000 }, trail: { high: 100000, lock: 100000, locked: null } });
+  await db.q("UPDATE trade_accounts SET kind='funded', start_balance=100000, balance=100000, high_water=100000, rules=$2, ext_cfg=$3 WHERE id=$1", [W.taId, JSON.stringify(rules), JSON.stringify(cfg)]);
+  await db.q("UPDATE accounts SET kind='funded', balance=100000, size=100000, start_bal=100000, floor=96000, peak_eod=100000 WHERE id=$1", [W.fsId]);
+  const ev = (sequence, type, data, risk) => Object.assign({ eventId: TAG + '-w' + sequence, tenantId: 'fake-tenant', accountId: W.ext, sequence, tsUs: Date.now() * 1000, type, data }, risk ? { risk } : {});
+  const R100 = (seq, o) => RK(seq, Object.assign({ startOfDayBalance: '100000', startOfDayEquity: '100000', dailyLossBase: '100000', dailyLossLevel: null, maxLossLevel: '96000', peakEquity: '100000', peakClosedBalance: '100000', trailingLocked: false, targetAmount: null }, o));
+  await I.apply(W.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '100000', config: cfg }, R100(1))]);
+  let ta = await row(W.taId); assert.deepEqual([ta.rules.lines.max, ta.rules.trail.high, ta.rules.trail.lock, ta.rules.trail.locked], [96000, 100000, 100000, null]);
+  // the guide's worked example: closing at 103,000 moves the floor to 99,000
+  await I.apply(W.ext, [ev(2, 'FILLED', { orderId: 'o1', instrumentId: 'BTCUSDT-PERP', side: 'SELL', qty: '1', avgPrice: '70000', fee: '0', realizedPnl: '3000', balanceAfter: '103000', positionQtyAfter: '0' }, R100(2, { maxLossLevel: '99000', peakClosedBalance: '103000' }))]);
+  ta = await row(W.taId); assert.deepEqual([ta.rules.lines.max, ta.rules.trail.high, Number(ta.high_water)], [99000, 103000, 103000]);
+  let fs = await db.one('SELECT floor, peak_eod FROM accounts WHERE id=$1', [W.fsId]); assert.deepEqual([Number(fs.floor), Number(fs.peak_eod)], [99000, 103000]);
+  // at a peak of 104,000 the floor locks at 100,000
+  await I.apply(W.ext, [ev(3, 'FILLED', { orderId: 'o2', instrumentId: 'BTCUSDT-PERP', side: 'SELL', qty: '1', avgPrice: '70000', fee: '0', realizedPnl: '1000', balanceAfter: '104000', positionQtyAfter: '0' }, R100(3, { maxLossLevel: '100000', peakClosedBalance: '104000', trailingLocked: true }))]);
+  ta = await row(W.taId); assert.equal(ta.rules.lines.max, 100000); assert.equal(ta.rules.trail.high, 104000); assert.ok(ta.rules.trail.locked, 'locked when the engine says so');
+  // a payout keeps both peak and floor
+  await I.apply(W.ext, [ev(4, 'PAYOUT_REQUESTED', { payoutId: 'fs-pay-999997', amount: '3000', profit: '3000' }, R100(4, { maxLossLevel: '100000', peakClosedBalance: '104000', trailingLocked: true, tradingState: 'PAYOUT_REVIEW' })),
+    ev(5, 'PAYOUT_APPROVED', { payoutId: 'fs-pay-999997', amount: '3000', balanceAfter: '101000' }, R100(5, { maxLossLevel: '100000', peakClosedBalance: '104000', trailingLocked: true, dailyLossBase: '97000' }))]);
+  ta = await row(W.taId); assert.deepEqual([Number(ta.balance), ta.rules.lines.max, ta.rules.trail.high], [101000, 100000, 104000]);
+  fs = await db.one('SELECT floor FROM accounts WHERE id=$1', [W.fsId]); assert.equal(Number(fs.floor), 100000, 'room is $1,000');
+  // a migrated account (historyComplete false) whose engine peak is below ours: ours stays
+  await I.apply(W.ext, [ev(6, 'RISK_UPDATED', {}, R100(6, { maxLossLevel: '100000', peakClosedBalance: '101000', trailingLocked: true, historyComplete: false }))]);
+  ta = await row(W.taId); assert.equal(ta.rules.trail.high, 104000); assert.equal(Number(ta.high_water), 104000); assert.equal(ta.rules.risk.historyComplete, false);
+  I._lead(false);
+});
+
+test('risk null (older engine account): our own line is the fallback, now with CLOSED_BALANCE_TRAILING and maxDrawdownAmount (peak only on a reduction)', async () => {
+  const N = await makeAccount(14, { noEngine: true });
+  I._lead(true);
+  const cfg = { phase: 'funded', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', maxDrawdownAmount: '4000', drawdownType: 'CLOSED_BALANCE_TRAILING' };
+  const rules = Object.assign({}, sample.rules, { kind: 'funded', start: 100000, maxLoss: 4000, ddType: 'trailing_lock', target: null, lines: { max: 96000 }, trail: { high: 100000, lock: 100000, locked: null } });
+  await db.q("UPDATE trade_accounts SET kind='funded', start_balance=100000, balance=100000, high_water=100000, rules=$2, ext_cfg=$3 WHERE id=$1", [N.taId, JSON.stringify(rules), JSON.stringify(cfg)]);
+  const ev = (sequence, type, data) => ({ eventId: TAG + '-n' + sequence, tenantId: 'fake-tenant', accountId: N.ext, sequence, tsUs: Date.now() * 1000, type, data, risk: null });
+  await I.apply(N.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '100000', config: cfg })]);
+  let ta = await row(N.taId); assert.equal(ta.rules.lines.max, 96000); assert.equal(ta.rules.risk, undefined, 'nothing kept from a null snapshot');
+  // funding lifts the balance; an opening fill after it is no reduction: the peak does not move
+  await I.apply(N.ext, [ev(2, 'FUNDING_APPLIED', { amount: '500' }), ev(3, 'FILLED', { orderId: 'o1', instrumentId: 'BTCUSDT-PERP', side: 'BUY', qty: '1', avgPrice: '70000', fee: '10', realizedPnl: '0', balanceAfter: '100490', positionQtyAfter: '1' })]);
+  assert.equal((await row(N.taId)).rules.lines.max, 96000, 'opening a position is not a reduction');
+  // closing it at a profit: peak = the balance after fees, line = peak - 4,000
+  await I.apply(N.ext, [ev(4, 'FILLED', { orderId: 'o2', instrumentId: 'BTCUSDT-PERP', side: 'SELL', qty: '1', avgPrice: '73000', fee: '10', realizedPnl: '3000', balanceAfter: '103480', positionQtyAfter: '0' })]);
+  ta = await row(N.taId); assert.deepEqual([ta.rules.lines.max, ta.rules.trail.high, Number(ta.high_water)], [99480, 103480, 103480]);
+  // a loss on the next close never moves the line down; past the lock it stays at the starting balance
+  await I.apply(N.ext, [ev(5, 'FILLED', { orderId: 'o3', instrumentId: 'BTCUSDT-PERP', side: 'BUY', qty: '1', avgPrice: '70000', fee: '0', realizedPnl: '0', balanceAfter: '103480', positionQtyAfter: '1' }),
+    ev(6, 'FILLED', { orderId: 'o4', instrumentId: 'BTCUSDT-PERP', side: 'SELL', qty: '1', avgPrice: '69000', fee: '0', realizedPnl: '-1000', balanceAfter: '102480', positionQtyAfter: '0' })]);
+  assert.equal((await row(N.taId)).rules.lines.max, 99480);
+  await I.apply(N.ext, [ev(7, 'FILLED', { orderId: 'o5', instrumentId: 'BTCUSDT-PERP', side: 'BUY', qty: '1', avgPrice: '70000', fee: '0', realizedPnl: '0', balanceAfter: '102480', positionQtyAfter: '1' }),
+    ev(8, 'FILLED', { orderId: 'o6', instrumentId: 'BTCUSDT-PERP', side: 'SELL', qty: '1', avgPrice: '75000', fee: '0', realizedPnl: '5000', balanceAfter: '107480', positionQtyAfter: '0' })]);
+  ta = await row(N.taId); assert.equal(ta.rules.lines.max, 100000, 'locked at the starting balance'); assert.ok(ta.rules.trail.locked); assert.equal(ta.rules.trail.lock, 100000);
+  I._lead(false);
+});
+
+test('RULES_APPLIED refreshes the fallback line from data.config (risk null); with a snapshot the snapshot still decides', async () => {
+  const G = await makeAccount(16, { noEngine: true });
+  I._lead(true);
+  // a rules snapshot copied from another account, with that account's kept engine snapshot (seq 99): dropped when this journal starts
+  const g0 = await row(G.taId);
+  await db.q('UPDATE trade_accounts SET ext_cfg=$2, rules=$3 WHERE id=$1', [G.taId, JSON.stringify(CFG), JSON.stringify(Object.assign({}, g0.rules, { risk: { seq: 99, max: 11111 } }))]);
+  const ev = (sequence, type, data, risk) => Object.assign({ eventId: TAG + '-g' + sequence, tenantId: 'fake-tenant', accountId: G.ext, sequence, tsUs: Date.now() * 1000, type, data }, risk ? { risk } : {});
+  await I.apply(G.ext, [ev(1, 'ACCOUNT_CREATED', { initialBalance: '25000', config: CFG })]);
+  assert.equal((await row(G.taId)).rules.lines.max, 23500); assert.equal((await row(G.taId)).rules.risk, undefined, 'another account\'s snapshot is not kept');
+  // staff tighten max loss to 5% live: our line follows the new terms
+  await I.apply(G.ext, [ev(2, 'RULES_APPLIED', { previousConfig: CFG, config: Object.assign({}, CFG, { maxDrawdownRate: '0.05' }), rulesVersion: 2 })]);
+  let ta = await row(G.taId); assert.equal(ta.rules.lines.max, 23750); assert.equal(ta.rules.pte.rate, 0.05);
+  // an amount wins over the rate
+  await I.apply(G.ext, [ev(3, 'RULES_APPLIED', { config: Object.assign({}, CFG, { maxDrawdownRate: undefined, maxDrawdownAmount: '1200' }) })]);
+  assert.equal((await row(G.taId)).rules.lines.max, 23800);
+  // no config on the event: nothing changes
+  await I.apply(G.ext, [ev(4, 'RULES_APPLIED', {})]);
+  assert.equal((await row(G.taId)).rules.lines.max, 23800);
+  // with a snapshot, its maxLossLevel is the line even if the config would say otherwise
+  await I.apply(G.ext, [ev(5, 'RULES_APPLIED', { config: Object.assign({}, CFG, { maxDrawdownRate: '0.04' }) }, RK(5, { maxLossLevel: '23900' }))]);
+  ta = await row(G.taId); assert.equal(ta.rules.lines.max, 23900); assert.equal(ta.rules.pte.rate, 0.04, 'the fallback still learns the new terms');
+  I._lead(false);
+});
+
+test('against the fake engine (v1 risk on every event): a CLOSED_BALANCE_TRAILING account\'s journal leaves the engine\'s floor and peak in our rules', async () => {
+  const F = await makeAccount(15, { noEngine: true });
+  const cfg = { phase: 'funded', maxLeverage: 10, makerFeeRate: '0.00015', takerFeeRate: '0.00045', maxDrawdownRate: '0.04', drawdownType: 'CLOSED_BALANCE_TRAILING', payoutsEnabled: true, profitShareRate: '1', payoutRules: { floorAfterPayout: 'KEEP_FLOOR' } };
+  const rules = Object.assign({}, sample.rules, { kind: 'funded', start: 25000, maxLoss: 1000, ddType: 'trailing_lock', target: null, lines: { max: 24000 }, trail: { high: 25000, lock: 25000, locked: null } });
+  await db.q("UPDATE trade_accounts SET kind='funded', high_water=25000, rules=$2, ext_cfg=$3 WHERE id=$1", [F.taId, JSON.stringify(rules), JSON.stringify(cfg)]);
+  fake.state.createAccount({ accountId: F.ext, traderId: 'u' + uid, initialBalance: '25000', config: cfg });
+  mark(65000); order(F, 'BUY', 0.1);
+  await until(() => acct(F.ext).positions.size === 1, 2000, 'position');
+  mark(70000); order(F, 'SELL', 0.1);
+  await until(() => acct(F.ext).positions.size === 0, 2000, 'closed');
+  I._lead(true);
+  await I.apply(F.ext, acct(F.ext).journal);
+  const ta = await row(F.taId); const a = acct(F.ext); const last = a.journal[a.journal.length - 1];
+  assert.ok(last.risk && last.risk.maxLossLevel, 'the fake sends risk on events');
+  assert.equal(ta.rules.lines.max, Number(last.risk.maxLossLevel)); assert.equal(ta.rules.trail.high, Number(last.risk.peakClosedBalance));
+  assert.ok(ta.rules.lines.max > 24000, 'the floor trailed up after a profitable close'); assert.equal(Number(ta.high_water), Number(last.risk.peakClosedBalance));
+  assert.equal(ta.rules.risk.seq, ta.rules.risk.seq | 0); assert.ok(ta.rules.risk.seq <= last.sequence);
+  I._lead(false);
+});
+
 test('stocks (owner, Dec 28 2026): the engine\'s AAPL-PERP fill is stored as XYZ-AAPL-PERP; a position opened under the old id AAPL-PERP keeps its entry', async () => {
   const S = await makeAccount(11, { noEngine: true });
   I._lead(true);

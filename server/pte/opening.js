@@ -23,6 +23,9 @@
 //                                                                  A Phase 2 opened on the engine (core.openPhase2 writes
 //                                                                  pte.phase2.deferred) gets "Your Phase 2 account <id> is ready"
 //                                                                  and the 'phase2' email here instead (core.phase2Note).
+//                                                                  A funded account opened on the engine (core.activateFunded
+//                                                                  writes pte.funded.deferred) gets "You're funded" and the
+//                                                                  'funded' email here instead (core.fundedNote).
 // start() / stop()           bells() every minute and shortly after an activation (provision 'active'); server/automations.js.
 
 const db = require('../db');
@@ -56,7 +59,7 @@ async function list(o = {}) {
       trade: Number(r.acct_id), account: r.fs_account, ext: r.ext_id, status: r.status, tries: r.tries,
       error: r.last_error ? String(r.last_error).slice(0, 400) : null, createdAt: r.created_at, updatedAt: r.updated_at,
       nextAt: ['queued', 'pending'].includes(r.status) ? r.next_at : null, ageSec: Math.max(0, Math.round((now - new Date(r.created_at).getTime()) / 1000)),
-      order: r.order_code || null, orderStatus: r.order_status || null, phase2: !!r.parent_id, plan: planName(r.plan || r.rplan), size: r.size != null ? Number(r.size) : r.start_balance != null ? Number(r.start_balance) : null, kind: r.kind || null,
+      order: r.order_code || null, orderStatus: r.order_status || null, phase2: !!r.parent_id && r.kind !== 'funded', plan: planName(r.plan || r.rplan), size: r.size != null ? Number(r.size) : r.start_balance != null ? Number(r.start_balance) : null, kind: r.kind || null,
       trader: r.user_id ? { id: r.user_id, tid: r.tid, name: `${r.first || ''} ${r.last || ''}`.trim() || r.tid } : null,
       requeuedAt: r.requeued_at || null, canRequeue: !why, why: why || null
     };
@@ -159,6 +162,18 @@ async function phase2Once(key, userId, fsId) {
   if (ok && send) { try { send(); } catch (e) { console.error('[pte opening] phase2 email', e.message); } }
   return ok;
 }
+// a funded account opened on the engine (core.activateFunded deferred it): "You're funded" bell, then the 'funded' email after commit
+async function fundedOnce(key, userId, fsId) {
+  let send = null;
+  const ok = await db.tx(async (t) => {
+    const got = await t.one('INSERT INTO auto_sent(key) VALUES($1) ON CONFLICT DO NOTHING RETURNING key', [key]);
+    if (!got) return false;
+    send = await require('../core').fundedNote(t, userId, fsId);
+    return true;
+  });
+  if (ok && send) { try { send(); } catch (e) { console.error('[pte opening] funded email', e.message); } }
+  return ok;
+}
 let busy = null;
 function bells() {
   if (busy) return busy;
@@ -171,14 +186,16 @@ function bells() {
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) ORDER BY p.id LIMIT 200`, [LATE_MIN]);
     for (const w of waits) if (await bellOnce('pte.open.wait.' + w.id, w.user_id, WAIT(w.fs_account), 'account?acct=' + w.fs_account)) out.wait++;
     const ready = await db.all(`SELECT p.id, t.fs_account, t.user_id, EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.ready.deferred' AND d.target=t.fs_account) AS deferred,
-        EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.phase2.deferred' AND d.target=t.fs_account) AS phase2
+        EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.phase2.deferred' AND d.target=t.fs_account) AS phase2,
+        EXISTS (SELECT 1 FROM audit d WHERE d.action='pte.funded.deferred' AND d.target=t.fs_account) AS funded
       FROM pte_provision p JOIN trade_accounts t ON t.id=p.acct_id
       WHERE p.status='done' AND p.updated_at > now() - make_interval(days => $1) AND t.status IN ('active','paused') AND t.fs_account IS NOT NULL
-        AND (EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) OR EXISTS (SELECT 1 FROM audit d WHERE d.action IN ('pte.ready.deferred','pte.phase2.deferred') AND d.target=t.fs_account))
+        AND (EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.wait.' || p.id) OR EXISTS (SELECT 1 FROM audit d WHERE d.action IN ('pte.ready.deferred','pte.phase2.deferred','pte.funded.deferred') AND d.target=t.fs_account))
         AND NOT EXISTS (SELECT 1 FROM auto_sent s WHERE s.key='pte.open.ready.' || p.id) ORDER BY p.id LIMIT 200`, [opts.readyDays]);
     // deferred at purchase: the purchase's own bell and 'ready' email (core.readyNote); otherwise (bought before the deferral, then late) the short ready bell
     // a Phase 2 deferred by core.openPhase2: "Your Phase 2 account is ready" and the 'phase2' email (core.phase2Note)
-    for (const w of ready) if (w.phase2 ? await phase2Once('pte.open.ready.' + w.id, w.user_id, w.fs_account) : w.deferred ? await readyOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
+    // a funded account deferred by core.activateFunded: "You're funded" and the 'funded' email (core.fundedNote)
+    for (const w of ready) if (w.funded ? await fundedOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : w.phase2 ? await phase2Once('pte.open.ready.' + w.id, w.user_id, w.fs_account) : w.deferred ? await readyOnce('pte.open.ready.' + w.id, w.user_id, w.fs_account) : await bellOnce('pte.open.ready.' + w.id, w.user_id, READY(w.fs_account), 'account?acct=' + w.fs_account)) out.ready++;
     return out;
   })().finally(() => { busy = null; });
   return busy;

@@ -61,9 +61,9 @@ function liveEquity(ta, P, L) {
 //   eff       the status to show (live.effective: the engine's read wins over a mirror that still says active, as in SkyX)
 //   dayStale  the day's base is not today's: the engine's DAY_ROLLED for this UTC day has not reached us (ingest sets day_start_at),
 //             so Daily Loss Left and loss used today are not shown rather than worked out from yesterday's base. The engine's own
-//             startOfDayEquity on the account, once it sends one, is used instead and is never stale.
-//   floorSrc  'engine' when the engine sent its max loss line on the account (maxDrawdownLevel), else 'calculated' (our line from its
-//             config, ingest.engineLine). Shown to staff only.
+//             day base on the account read (v1 risk.dailyLossBase) is used instead and is never stale.
+//   floorSrc  'engine' when the max loss line is the engine's (v1 risk.maxLossLevel, on the read or the snapshot ingest kept), else
+//             'calculated' (our line from its config, ingest.engineLine). Shown to staff only.
 function perpsLive(cat, a, ta, P, L) {
   const S0 = ta.rules && typeof ta.rules === 'object' && ta.rules.mode === 'perps' ? ta.rules : R.snapshotForTrade(cat, a); if (!S0) return null;
   const LV = require('./pte/live'); const pte = ta.engine === 'pte';
@@ -81,12 +81,14 @@ function perpsLive(cat, a, ta, P, L) {
   if (dayStale) ck.left = Object.assign({}, ck.left, { daily: null });
   const used = dayStale || state ? 0 : Math.max(0, round2(dse - eq)); const dll = S.dll > 0 ? Number(S.dll) : 0; const ml = Number(S.maxLoss) || 0;
   const tight = (ck.left.max != null && ml > 0 && ck.left.max < ml * 0.3) || (ck.left.daily != null && dll > 0 && ck.left.daily < dll * 0.3);
-  return { S, eq, live, open, unknown, dse, ck, used, dll, ml, tight, state, eff, dayStale, floorSrc };
+  // dayAt: when the day base was set; the engine's base (live.dayBase src 'engine') is this UTC day's, never our mirror's older time
+  const dayAt = db0.src === 'engine' ? R.utcMidnight(new Date()).toISOString() : ta.day_start_at || null;
+  return { S, eq, live, open, unknown, dse, ck, used, dll, ml, tight, state, eff, dayStale, floorSrc, dayAt };
 }
 function perpsOverlay(cat, a, x, r, q, ta, C) {
   const P = (C.tpos || {})[ta.id] || [];
   const v = perpsLive(cat, a, ta, P, C.plive); if (!v) return;
-  const { S, eq, live, unknown, dse, ck, used, dll, ml, state, eff, dayStale, floorSrc } = v; const tst = state ? 'provisioning' : eff.status;
+  const { S, eq, live, unknown, dse, ck, used, dll, ml, state, eff, dayStale, floorSrc, dayAt } = v; const tst = state ? 'provisioning' : eff.status;
   let reason = ''; try { reason = require('./trade/api').reasonOf(Object.assign({}, ta, { status: eff.status, closed_reason: eff.closed_reason })) || ''; } catch (e) { reason = ''; }
   if (x.breach && tst === 'breached' && ta.status === 'breached') reason = x.breach;
   // an engine account being opened: 'Opening', or 'Setup Problem' when opening it failed or is stuck (live.openingOf)
@@ -94,7 +96,7 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
   const nm = state ? require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].name : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active';
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
-  x.perps = { tid: 'T' + ta.id, tstatus: tst, tname: nm, state: state || null, reason: tst === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: ta.day_start_at || null, dayStale, floorSrc, lines: ck.lines, left: ck.left,
+  x.perps = { tid: 'T' + ta.id, tstatus: tst, tname: nm, state: state || null, reason: tst === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: dayAt, dayStale, floorSrc, lines: ck.lines, left: ck.left,
     dll, maxLoss: ml, target: S.target > 0 ? Number(S.target) : 0, lev: S.lev || {}, top10: S.top10 || [], oiPct: S.oiPct, kind: S.kind,
     payout: pay ? { split: pay.split, capFirstPct: pay.capFirstPct, capLaterPct: pay.capLaterPct, capFirstN: pay.capFirstN, firstDays: pay.firstDays, profDayPct: pay.profDayPct, winDayMin: pay.winDayMin, bestDayPct: bestPctOf(pay.bestDayPct), newDay: pay.newDay !== false, payoutMin: pay.payoutMin, feeBack: !!pay.feeBack } : null,
     quote: tq ? { requestable: Number(tq.requestable) || 0, trader, feeRefund: fee, total: round2(trader + fee), cap: Number(tq.cap) || 0, seq: tq.seq, profit: Number(tq.profit) || 0, profitableDays: tq.profitableDays, requiredDays: tq.requiredDays, bestShare: tq.bestDayShare, bestLimit: tq.bestDayLimit, windowStart: tq.windowStart, newDayRequired: !!tq.newDayRequired, newDays: tq.daysSinceLastPayout, gapNext: (tq.reasonsBlocked || []).some((y) => y.code === 'payout_gap') ? tq.nextPayoutDay : null, monthPaid: tq.monthPaid != null ? Number(tq.monthPaid) : null, monthLeft: tq.monthLeft != null ? Number(tq.monthLeft) : null, maxLine: tq.maxLine != null ? Number(tq.maxLine) : null, limitBy: tq.limitBy || null, blocked: (tq.reasonsBlocked || []).map((y) => ({ code: y.code, msg: y.message })) } : null };
@@ -223,6 +225,11 @@ function acctView(cat, a, C) {
   }
   // every two-step account, breached ones too (their plan name and phase still show; the dashboard hides the phase path itself)
   if (R.isTwoStep(cat, a)) x.two = twoView(cat, a, r, C);
+  // Funded on the engine (owner Dec 31 2026): the funded account is a new engine account, shown as the evaluation promoted.
+  // promo on the funded account: the evaluation it came from; promoTo on that evaluation (closed, frozen): its funded account.
+  // Only when both ran on the engine (kv pte.funded on), so accounts funded on our engine look as they always have.
+  if (a.kind === 'funded' && a.engine === 'pte' && a.parent_id) { const pa = (accts || []).find((y) => y.id === a.parent_id); if (pa && pa.engine === 'pte') { const ps = pa.passed_at || (pa.steps || {}).passed; x.promo = { from: pa.id, passed: ps ? dayOf(ps) : '' }; } }
+  if (a.kind === 'evaluation' && a.phase === 'closed' && a.engine === 'pte') { const ch = (accts || []).find((y) => y.parent_id === a.id && y.kind === 'funded' && y.engine === 'pte'); if (ch) x.promoTo = ch.id; }
   if (C.tas && C.tas[a.id] && R.isPerps(cat, a)) perpsOverlay(cat, a, x, r, q, C.tas[a.id], C);
   return x;
 }
@@ -294,7 +301,7 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
-  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); }
+  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); } try { Object.assign(plocks, await require('./pte/personal').lockRows(Object.values(tas).filter((t) => t.engine === 'pte').map((t) => t.id))); } catch (e) { console.error('trader engine locks', e.message); }
   // engine (PTE) accounts: live equity and open positions from the engine (short cache; unreadable -> not live, see liveEquity)
   const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads

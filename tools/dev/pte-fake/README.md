@@ -39,6 +39,7 @@ Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading c
 | `/_fake/halt` | `{mode?, reason?, instrumentId?}`: operator control; `mode: "OPEN"` lifts it |
 | `/_fake/rules` | `{accountId, type?, action?, reason?, actor?, config?, code?}`: add a rule change to the history (`RULES_APPLIED` with `config` also changes the terms) |
 | `/_fake/flag` | `{detector?, accounts?, score?}`: new risk flag |
+| `/_fake/risk` | `{mode}`: `"null"` sends `risk: null` on account reads and no `risk` on new events (an older account); `"v1"` (default) puts the snapshot back |
 | `/_fake/expire` | `{subject?}`: expire tokens. Open sockets are closed only when no subject is given |
 | `/_fake/next` | `{status, method?, path?, commit?, code?, retryAfter?}`: one fault for the next matching REST request (not market data or webhooks). `status` is 202, 429, 500 or `"drop"`. `commit:false` means the command never ran; the default runs it and then fails the reply |
 | `/_fake/service` | `{mode}`: `"gateway"` answers like production on Dec 28 (`/health` 404, `/ready` a plain-text 200), `"down"` both 503, anything else JSON 200 |
@@ -58,17 +59,17 @@ Do not treat these as facts about the real engine:
 
 - Daily loss line = higher of balance and equity at the last roll, minus `dailyLossRate * limitBase`. Touching it breaches.
 - Balance adjustments (guide "Balance adjustments", "Closed balance drawdown"): `KEEP_LIMITS` and `SCALE_LIMITS` are capital changes:
-  `initialBalance`, the profit baseline, the peak and the attained floor move with the amount (`SCALE_LIMITS` also `limitBase`; a
+  `initialBalance`, the profit baseline, the peaks and the attained floor move with the amount (`SCALE_LIMITS` also `limitBase`; a
   narrower limit can raise the floor, never lower it). `COUNT_AS_PROFIT` moves only the balance (profit), never `initialBalance`, the
-  peak or the floor. Every mode moves the day's opening value (never daily P&L). A reversal (`reverses`) uses the original's amount and
+  peaks or the floor. Every mode moves the day's opening value (never daily P&L). A reversal (`reverses`) uses the original's amount and
   mode, once. Debits are refused with `TRADING_HALTED` under a HALT control, `INSUFFICIENT_MARGIN` when equity after it would not cover
   the margin in use, and on `CLOSED_BALANCE_TRAILING` with `INVALID_ADJUSTMENT` when a position's feed is not `LIVE` or equity after it
-  would not be strictly above the floor. A refused adjustment id is not kept (it can be sent again). `BALANCE_ADJUSTED` carries a
-  top-level `risk`.
-- `CLOSED_BALANCE_TRAILING`: floor = `min(initialBalance, max(previous floor, peak - limit))`, the limit being `maxDrawdownAmount` or
-  `maxDrawdownRate * limitBase`; the peak is sampled after every fill that reduces a position. Breach rule `CLOSED_BALANCE_DRAWDOWN`.
-- `risk` on the account (REST): `maxLossLevel`, `dailyLossLevel`, `dailyLossBase`, `peakClosedBalance`, `trailingLocked`, `tradingState` only.
-- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll.
+  would not be strictly above the floor. A refused adjustment id is not kept (it can be sent again).
+- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll. `CLOSED_BALANCE_TRAILING`: floor = `min(initialBalance,
+  max(previous floor, peak - limit))`, the limit being `maxDrawdownAmount` or `maxDrawdownRate * limitBase`; the peak is the balance
+  after a fill that reduces a position. Breach rule `CLOSED_BALANCE_DRAWDOWN`.
+- `risk` (v1 snapshot) is on every account read and every event. `peakEquity` is the highest equity seen at a rule check;
+  `historyComplete` is always true; `trailingLocked` is null on a static line.
 - An approved payout does not count towards the daily loss.
 - Orders during `PAYOUT_REVIEW` are refused with `ACCOUNT_LOCKED`.
 - Prices: bid and ask are one tick either side of the mark; a resting limit fills when the mark passes through it.
