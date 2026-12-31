@@ -163,8 +163,10 @@ class State extends EventEmitter {
   }
 
   /* ---------- journal ---------- */
-  push(a, type, data = {}) {
+  push(a, type, data = {}, extra) {
     const ev = { eventId: this.id('ev'), tenantId: this.tenantId, accountId: a.accountId, sequence: a.journal.length + 1, tsUs: nowUs(), type, data };
+    /* extra top-level fields (POST /_fake/event: risk, inputTsUs) */
+    if (extra && typeof extra === 'object') for (const [k, v] of Object.entries(extra)) if (!(k in ev)) ev[k] = v;
     a.journal.push(ev);
     a.updatedTsUs = ev.tsUs;
     this.emit('event', ev);
@@ -689,8 +691,25 @@ class State extends EventEmitter {
     a.paused = false;
     a.dayStart = Math.max(a.balance, this.equity(a));
     if (a.config.drawdownType === 'EOD_TRAILING') a.peak = Math.max(a.peak, a.balance);
-    this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance) });
+    this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance), previousDay: this.dayTotals(a, a.tradingDay - 1) });
     this.checkRules(a);
+  }
+
+  /* DAY_ROLLED.data.previousDay (daily totals version 2): the journal since the last roll (or the start). Fake-only rounding. */
+  dayTotals(a, tradingDay) {
+    let i = a.journal.length - 1; while (i >= 0 && a.journal[i].type !== 'DAY_ROLLED') i--;
+    const t = { fills: 0, closedTrades: 0, realizedPnl: 0, fees: 0, grossProfit: 0, grossLoss: 0, funding: 0, balanceAdjustments: 0, payoutDebits: 0 };
+    for (const e of a.journal.slice(i + 1)) {
+      const d = e.data || {};
+      if (e.type === 'FILLED') { const r = Number(d.realizedPnl) || 0; t.fills++; t.realizedPnl += r; t.fees += Number(d.fee) || 0; if (r) t.closedTrades++; if (r > 0) t.grossProfit += r; if (r < 0) t.grossLoss += r; }
+      else if (e.type === 'FUNDING_APPLIED') t.funding += Number(d.amount) || 0;
+      else if (e.type === 'BALANCE_ADJUSTED') t.balanceAdjustments += Number(d.amount) || 0;
+      else if (e.type === 'PAYOUT_APPROVED') t.payoutDebits += Number(d.amount) || 0;
+    }
+    const netPnl = round(t.realizedPnl - t.fees), netPnlWithFunding = round(netPnl + t.funding);
+    return { tradingDay, fills: t.fills, closedTrades: t.closedTrades, realizedPnl: dec(round(t.realizedPnl)), fees: dec(round(t.fees)), grossProfit: dec(round(t.grossProfit)), grossLoss: dec(round(t.grossLoss)),
+      funding: dec(round(t.funding)), netPnl: dec(netPnl), netPnlWithFunding: dec(netPnlWithFunding), closingBalance: dec(a.balance), complete: true,
+      balanceAdjustments: dec(round(t.balanceAdjustments)), payoutDebits: dec(round(t.payoutDebits)), balanceChange: dec(round(netPnlWithFunding + t.balanceAdjustments - t.payoutDebits)) };
   }
 
   funding(a, instrumentId, rate) {

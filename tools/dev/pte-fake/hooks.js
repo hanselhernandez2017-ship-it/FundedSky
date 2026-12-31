@@ -8,17 +8,19 @@
 //
 // Use: const hooks = createHooks(state);
 //      if (hooks.handle(req, res, url)) return;
-//   /v1/webhook (GET, PUT), /rotate-secret, /test, /deliveries, /deliveries/redrive  (platform role)
+//   /v1/webhook (GET, PUT {url, dayRolled?}), /rotate-secret, /test, /deliveries, /deliveries/redrive  (platform role)
 //   POST /_fake/webhook {maxAttempts?, retryMs?}            shorten retries to reach 'dead' quickly
 //   POST /_fake/webhook/replay {id}                          send one delivery again (duplicate)
 //   POST /_fake/webhook/general {tenant?, accountId?, ...}   one general TRADING_MODE_SET, tenantId omitted by default
 const crypto = require('crypto');
 
-const TYPES = /^(ACCOUNT_|PHASE_|RULE_|PAYOUT_|TRADING_|BALANCE_|RISK_FLAG$|DAILY_REPORT$|PING$)/;
+// v1 guide section 6: lifecycle, rule (RULE_BREACHED, RULES_*), payout, balance, trading control and personal limit events;
+// DAY_ROLLED only after PUT /v1/webhook {dayRolled:true}. Fills, funding and orders come from the journal or the stream only.
+const TYPES = /^(ACCOUNT_|PHASE_|RULE_|RULES_|PAYOUT_|TRADING_|BALANCE_|PERSONAL_LIMITS_|RISK_FLAG$|DAILY_REPORT$|PING$)/;
 const RETRY_MS = [5e3, 15e3, 60e3, 300e3, 900e3, 3600e3];
 
 function createHooks(state, opts = {}) {
-  let url = null, secret = null, previous = null, lastDeliveredAtMs = null, nextId = 1, maxAttempts = opts.maxAttempts || 15, retryMs = opts.retryMs || RETRY_MS;
+  let url = null, dayRolled = false, secret = null, previous = null, lastDeliveredAtMs = null, nextId = 1, maxAttempts = opts.maxAttempts || 15, retryMs = opts.retryMs || RETRY_MS;
   const list = [];
   const newSecret = () => 'whsec_' + crypto.randomBytes(24).toString('hex');
   const previousValid = () => (previous && previous.until > Date.now() ? previous : null);
@@ -61,17 +63,21 @@ function createHooks(state, opts = {}) {
     d.timer = setTimeout(() => attempt(d), 0);
   }
 
-  state.on('event', (event) => { if (TYPES.test(event.type)) queue(event); });
+  state.on('event', (event) => { if (TYPES.test(event.type) || (dayRolled && event.type === 'DAY_ROLLED')) queue(event); });
 
   const count = (s) => list.filter((d) => d.status === s).length;
   const view = ({ body, timer, ...d }) => d;
 
   function route(method, path, q, b) {
     if (path === '/v1/webhook' && method === 'GET') {
-      return [200, { url, hasSecret: !!secret, previousSecretValidUntilMs: previousValid() ? previous.until : null, pending: count('PENDING'), dead: count('DEAD'), lastDeliveredAtMs }];
+      return [200, { url, hasSecret: !!secret, previousSecretValidUntilMs: previousValid() ? previous.until : null, pending: count('PENDING'), dead: count('DEAD'), lastDeliveredAtMs, dayRolled }];
     }
     if (path === '/v1/webhook' && method === 'PUT') {
       if (typeof b.url !== 'string' || (b.url && !/^https?:\/\/[^@\s]+$/.test(b.url))) return [400, 'url'];
+      // WebhookUrlBody: url, dayRolled (omit to keep the current setting); anything else is refused (additionalProperties false)
+      if (Object.keys(b).some((k) => k !== 'url' && k !== 'dayRolled')) return [400, 'unknown field'];
+      if (b.dayRolled !== undefined && typeof b.dayRolled !== 'boolean') return [400, 'dayRolled'];
+      if (typeof b.dayRolled === 'boolean') dayRolled = b.dayRolled;
       url = b.url || null;
       if (url && !secret) { secret = newSecret(); return [200, { url: b.url, secret }]; }
       return [200, { url: b.url }];

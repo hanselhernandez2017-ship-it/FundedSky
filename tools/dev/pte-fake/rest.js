@@ -226,6 +226,14 @@ module.exports = function rest(route, state) {
   fake('funding', (b) => targets(b).forEach((a) => state.funding(a, b.instrumentId, Number(b.rate))));
   fake('halt', (b) => state.setControl({ mode: b.mode || 'HALT', reason: b.reason || 'test', instrumentId: b.instrumentId }, 'OPERATOR'));
   fake('flag', (b) => state.addFlag(b));
+  // { accountId, type, data?, risk?, sequence?: 0 }: one event of any type, as given (v1 types the fake does not make itself, unknown
+  // types). Into the account's journal (stream, REST and webhook as usual), or with sequence 0 a platform item outside the journal.
+  fake('event', (b) => {
+    if (typeof b.type !== 'string' || !b.type) throw new Fail(400, 'BAD_REQUEST', 'type is required');
+    const data = b.data && typeof b.data === 'object' ? b.data : {};
+    if (b.sequence === 0) return { event: state.platformEvent(b.type, data, typeof b.accountId === 'string' ? b.accountId : '') };
+    return { event: state.push(state.requireAccount(b.accountId), b.type, data, b.risk !== undefined ? { risk: b.risk } : null) };
+  });
   fake('service', (b) => { state.service = ['gateway', 'down'].includes(b.mode) ? b.mode : ''; return { service: state.service || 'json' }; });
   fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
   /* one-shot fault for the next matching request: { status, method, path, commit } */

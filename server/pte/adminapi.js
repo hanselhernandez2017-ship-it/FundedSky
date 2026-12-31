@@ -21,6 +21,8 @@
 // integration with integrations.setServerSecret('pte', 'webhookSecret', v) and never returned, logged or audited (only
 // 'set' / 'replaced'). When the engine already has a secret we do not hold (or rotate: true), POST /v1/webhook/rotate-secret
 // with overlapHours 0 makes a new one. A lease keeps two registrations from racing (one would save the other's old secret).
+// The PUT also sends dayRolled: true (v1: per-account DAY_ROLLED by webhook, off until asked); the setting is read back from GET
+// /v1/webhook, audited (meta.dayRolled) and shown in Engine › Webhook as Daily Resets.
 //
 // The reason sent to the engine is neutral ("FundedSky staff action (staff:<id>)"): staff reasons can name traders and the vendor
 // only ever gets opaque ids. The full reason stays in our audit log.
@@ -306,7 +308,9 @@ module.exports = function mount(r, h, deps = {}) {
     const P = client(); const meta = { url, rotate: b.rotate === true };
     try {
       const had = (await saved()).secretSaved;
-      const put = await P.call('PUT', '/v1/webhook', { as: PLATFORM, body: { url }, read: true });
+      // dayRolled: true opts in to one DAY_ROLLED per account per day by webhook (v1; off until asked), so an idle account with
+      // no stream subscription still gets its new day. The engine keeps it on a later PUT that omits it; we always send it.
+      const put = await P.call('PUT', '/v1/webhook', { as: PLATFORM, body: { url, dayRolled: true }, read: true });
       let secret = put.data && typeof put.data.secret === 'string' ? put.data.secret : '';
       meta.newSecret = !!secret;
       if (!secret && (!had || b.rotate === true)) {
@@ -317,9 +321,11 @@ module.exports = function mount(r, h, deps = {}) {
       }
       if (secret) Object.assign(meta, await I.setServerSecret('pte', 'webhookSecret', secret));
       secret = '';
+      // read the settings back (no secret in this answer): did the engine take the daily resets opt-in? Best effort.
+      try { const g = await P.call('GET', '/v1/webhook', { as: PLATFORM }); meta.dayRolled = g.data && typeof g.data.dayRolled === 'boolean' ? g.data.dayRolled : null; } catch (e) { meta.dayRolled = null; }
       await core.audit(req.user.id, 'pte.webhook.register', 'pte', meta);
       const s = await saved();
-      return { ok: true, url, secretSaved: s.secretSaved, rotated: !!meta.rotated, kept: !meta.newSecret && !meta.rotated };
+      return { ok: true, url, secretSaved: s.secretSaved, rotated: !!meta.rotated, kept: !meta.newSecret && !meta.rotated, dayRolled: meta.dayRolled };
     } catch (e) {
       if (isEng(e)) { await core.audit(req.user.id, 'pte.webhook.register.failed', 'pte', Object.assign(meta, engineMeta(e))); return engineFail(res, e); }
       throw e;

@@ -20,6 +20,9 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
 | `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 
+Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading control and personal limit events, plus `DAY_ROLLED` only after
+`PUT /v1/webhook {"url": ..., "dayRolled": true}` (off at first; omitting it keeps the setting; other fields are refused).
+
 ## Test controls (POST, JSON, no auth)
 
 | Path | Body |
@@ -39,6 +42,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `/_fake/service` | `{mode}`: `"gateway"` answers like production on Dec 28 (`/health` 404, `/ready` a plain-text 200), `"down"` both 503, anything else JSON 200 |
 | `/_fake/webhook/general` | `{tenant?, accountId?, mode?, instrumentId?, sequence?}`: one general `TRADING_MODE_SET` delivery (webhook only). `tenant`: `"omit"` (default, as production sent them), `"null"`, `"other"`, `"same"` |
 | `/_fake/volume` | `{instrumentId, volumeUsd}`: 24h USD volume for `POST /v1/trading-profiles/resolve` (default 50,000,000); `volumeUsd: null` = no fresh candles (thin); omit `volumeUsd` to restore the default |
+| `/_fake/event` | `{accountId, type, data?, risk?, sequence?}`: one event of any type as given, into the account's journal (stream, REST, webhook as usual); `sequence: 0` sends a platform item outside the journal |
 | `/_fake/reset` | wipe accounts, tokens and prices; sockets are closed. Webhook settings stay |
 
 ## What `state.js` gives the other files
@@ -70,5 +74,7 @@ Do not treat these as facts about the real engine:
 - `effectiveConfig` is the active terms (`a.current`, kept apart from `config`, the original terms) with the guide's defaults
   expanded; blocks not sent are null. `rulesVersion` is always 1. `POST /rules/preview` judges only the version, the config checks
   above, and a leverage change with open positions (`RULES_NOT_APPLICABLE`). There is no `POST /rules`.
+- `DAY_ROLLED.data.previousDay` (daily totals version 2) is summed from the journal since the last roll; `payoutDebits` uses
+  `PAYOUT_APPROVED.amount`.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,
   `weekdaysOnly`, `maxDepthShare`, stats and daily reports.
