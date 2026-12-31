@@ -14,6 +14,10 @@
 //      and payoutFloor (a payout adjustment would lower the line). Any snapshot whose engine config has a rule marked block (config.js)
 //      stays on our engine too.
 //      Lifting this is the owner's call once the engine can trail the closed balance.
+//      The one exception (owner Dec 31 2026, built behind the switch): kv pte.funded is exactly { on: true }, the evaluation it comes
+//      from ran on the engine, and no engine-config rule blocks the funded snapshot (blockedBy with fundedOnEngine on; today
+//      config.js's payoutFloor still blocks, so this answers 'fs' until that one block is lifted). Then the funded account opens as a
+//      NEW engine account (its own accountId fs-<funded id> and purchaseId; the evaluation's engine account is never reset or reused).
 //   1. A Phase 2 account (parent_id) inherits the engine of the account it comes from, whatever the mode: one journey stays
 //      on one engine from purchase to the pass, and turning the mode off (rollback) never strands a PTE journey half way.
 //   2. Competition accounts stay on our engine (owner decision 4), and so does anything not opened from an order (packs, staff
@@ -43,15 +47,32 @@ async function parentEngine(q, parentId) {
 let warned = false;
 // the first engine-config rule that keeps this snapshot off the engine (config.js `block`), else null. A snapshot the config cannot
 // be built for is left to bridge.openFor (a fresh journey opens on our engine with an alert; a Phase 2 refuses and is retried)
-function blockedBy(S) {
-  try { const m = require('./config').configFor(S); const b = (m.unsupported || []).find((u) => u && u.block); return b ? b.rule : null; } catch (e) { return null; }
+// opts: config.configFor options (fundedOnEngine for a funded snapshot). Rules listed by setTestUnblock are skipped (tests only).
+function blockedBy(S, opts) {
+  try { const m = require('./config').configFor(S, opts); const b = (m.unsupported || []).find((u) => u && u.block && !testUnblock.has(u.rule)); return b ? b.rule : null; } catch (e) { return null; }
+}
+// Tests only: engine-config blocks to skip (e.g. ['payoutFloor'] to run the funded flow on the fake engine). Refused in production.
+let testUnblock = new Set();
+function setTestUnblock(rules) {
+  if (process.env.NODE_ENV === 'production') throw new Error('setTestUnblock is for tests only');
+  testUnblock = new Set(Array.isArray(rules) ? rules.map(String) : []);
+}
+// The funded switch: kv pte.funded exactly { on: true } (owner Dec 29 / Dec 31 2026: off by default; anything else, or unreadable, is off)
+async function fundedSwitchOn(q) {
+  const r = await q.one("SELECT v FROM kv WHERE k='pte.funded'").catch(() => null); const v = r && r.v;
+  return !!v && typeof v === 'object' && !Array.isArray(v) && v.on === true;
 }
 // c: the purchase transaction; a: the accounts row being written; S: rules.snapshotForTrade(cat, a). -> { engine, why }
 async function pick(c, a, S) {
   const q = c || db;
   if (S && S.kind === 'funded') {
-    // a funded account of a journey that was on the engine: audited, so staff can see why the funded account is on SkyX
-    if (a && a.parent_id && (await parentEngine(q, a.parent_id)) === 'pte') await q.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.funded_on_fs', String(a.id), JSON.stringify({ parent: String(a.parent_id), why: 'Funded accounts stay on SkyX until the engine trails the closed balance (owner decision 6)' })]);
+    const fromPte = !!(a && a.parent_id) && (await parentEngine(q, a.parent_id)) === 'pte';
+    if (!fromPte) return { engine: 'fs', why: 'funded' };
+    // the evaluation ran on the engine: a new engine account only with the switch on and nothing blocking the funded config
+    const on = await fundedSwitchOn(q); const b = on ? blockedBy(S, { fundedOnEngine: true }) : 'fundedOnEngine';
+    if (on && !b) return { engine: 'pte', why: 'funded' };
+    // audited, so staff can see why the funded account is on SkyX
+    await q.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3)', ['pte.funded_on_fs', String(a.id), JSON.stringify({ parent: String(a.parent_id), blocked: b, why: on ? `Funded accounts stay on SkyX while the engine config is blocked (${b})` : 'Funded accounts stay on SkyX until the owner turns funded on the engine on (owner decision 6)' })]);
     return { engine: 'fs', why: 'funded' };
   }
   if (a && a.parent_id) { const e = await parentEngine(q, a.parent_id); if (e === 'pte') { const b = blockedBy(S); return b ? { engine: 'fs', why: 'blocked:' + b } : { engine: 'pte', why: 'inherit' }; } if (e) return { engine: 'fs', why: 'inherit' }; }
@@ -71,4 +92,4 @@ async function pick(c, a, S) {
   return { engine: 'pte', why: mode };
 }
 
-module.exports = { pick, modeOf, setConfigured, blockedBy };
+module.exports = { pick, modeOf, setConfigured, blockedBy, fundedSwitchOn, setTestUnblock };
