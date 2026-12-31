@@ -7,7 +7,9 @@
 //
 // Shapes: the same as server/trade/engine.js gives today (state {acct, sum, orders, ...}, order rows {id, cid, market, side, type,
 // px, trig, sz, filled, ...}, history rows, equity points), so Trade 2 (web/trade2/src/engine/live/*) works unchanged. Extras:
-//   Market rows (markets, ticker) carry this account's leverage: min(the row's maxLev, its class cap) (levRow).
+//   Market rows (markets, ticker) carry this account's leverage and fees (levRow): the engine's per-market terms for the account
+//   (GET /v1/accounts/{id}/trading-terms, cached) with min(maxLev, class cap, our thin-market ceiling). Without terms (the read
+//   failed, or a market they omit) the row keeps the engine instrument's maximum, the class cap and the one account fee pair.
 //   acct.caps / list row caps = CAPS (what this account can do; Trade 2 lane 16 reads state.acct.caps first). Old-engine accounts
 //   send no caps. Order rows carry tif. Order ids are the engine clientOrderId (Trade 2 treats ids as opaque strings).
 //   Position TP/SL is an engine OCO whose clientOrderId starts with POS ('fspos-...'): its legs are rows with sz null, which
@@ -25,8 +27,10 @@
 //             engine fills them without asking us), so opposite limits stacked against a position cannot flip it past the caps.
 //             prop class cap as notional: |position after, with this market's waiting orders on the same side| x price <= equity x
 //             leverage cap for that market's class (rules.levCap: stocks and indices equity, commodities metals_energy, never
-//             above the engine instrument's maxLeverage or our thin-market ceiling); open-interest cap (policy.preOrder, oiOf): our
-//             Hyperliquid feed's open interest, else the engine's, else a fixed USD cap (kv trade.markets oiUsd, default $10,000)
+//             above the engine instrument's maxLeverage, the account's trading terms or our thin-market ceiling); open-interest
+//             cap (policy.preOrder, oiOf): our Hyperliquid feed's open interest, else the engine's while its status is LIVE, else a
+//             fixed USD cap (kv trade.markets oiUsd, default $10,000). A market our feed does not price is thin when the engine says
+//             so or its 24h volume there is under trade.cfg thinVolume ($10M): 3x, 0.25% of its open interest
 // Orders that only make a position smaller pass the size gates (a rule change must never trap a trader in a position).
 //
 // Uncertain answers (timeout, dropped connection, 5xx on a POST): the order is looked up by its clientOrderId and never sent
@@ -107,6 +111,7 @@ function defaults() {
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
     syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000, log: (m) => console.error(m),
+    termsTtlMs: 60000, termsRetryMs: 30000, termsWaitMs: 1500,
     settleMs: 800, pollMs: 120, sleep: (ms) => new Promise((r) => setTimeout(r, ms))
   };
 }
@@ -218,16 +223,50 @@ function create(deps) {
   const oursOf = (pteId) => { let m = null; try { m = M().ourId ? M().ourId(pteId) : null; } catch (e) { m = null; } return m || PI.fromPte(pteId) || String(pteId || ''); };
   // our Hyperliquid instrument for a market (class, thin ceiling, open interest), or null
   const feedIns = (id) => { try { return o.feed().instrument(id) || null; } catch (e) { return null; } };
-  // the leverage this account may use on a market: rules class cap, the engine instrument's maximum, our thin-market ceiling
+  // ---------- trading terms ----------
+  // The engine's per-market terms for one account (fees, final maxLeverage, thinMarket), by engine instrument id. Kept termsTtlMs;
+  // an older copy is used while a new one is read, and kept when the read fails (retried after termsRetryMs). Never throws.
+  const TERMS = new Map(); // ext_id -> { map, next, p }
+  const rate = (v) => (num(v) != null && num(v) >= 0 && num(v) < 1 ? num(v) : null);
+  function loadTerms(a) {
+    if (!a || a.status === 'provisioning' || !a.ext_id || !ids.valid(a.ext_id)) return Promise.resolve();
+    let e = TERMS.get(a.ext_id);
+    if (!e) { if (TERMS.size > 6000) TERMS.clear(); TERMS.set(a.ext_id, e = { map: null, next: 0, p: null }); }
+    if (!e.p && Date.now() >= e.next) {
+      e.p = get(a, '/trading-terms').then((r) => {
+        if (!r || !Array.isArray(r.terms)) { e.next = Date.now() + o.termsRetryMs; return; }
+        e.map = new Map(r.terms.filter((x) => x && x.instrumentId).map((x) => [String(x.instrumentId), { maxLev: Math.floor(num(x.maxLeverage) || 0), taker: rate(x.takerFeeRate), maker: rate(x.makerFeeRate), thin: x.thinMarket === true }]));
+        e.next = Date.now() + o.termsTtlMs;
+      }, (err) => { e.next = Date.now() + o.termsRetryMs; o.log('[pte] trading terms: ' + (err && (err.code || err.message))); }).finally(() => { e.p = null; });
+    }
+    if (e.map || !e.p) return Promise.resolve();
+    // the first read: wait a short while, then answer without them
+    return new Promise((res) => { const t = setTimeout(res, o.termsWaitMs); if (t.unref) t.unref(); e.p.then(() => { clearTimeout(t); res(); }); });
+  }
+  const termOf = (a, ins) => { const e = a && ins ? TERMS.get(a.ext_id) : null; return (e && e.map && e.map.get(ins.pteId)) || null; };
+  // trade.cfg as last read (capOf is not async)
+  let lastCfg = null;
+  // A market our feed does not price (no thinOf for it): thin when the engine's terms say so or its 24h volume there is under ours
+  function engineThin(a, ins, q0) {
+    const t = termOf(a, ins); if (t && t.thin) return true;
+    let q = q0; if (!q) { try { q = M().quote(ins.id); } catch (e) { q = null; } }
+    const min = lastCfg && lastCfg.thinVolume != null ? +lastCfg.thinVolume : 10e6;
+    return !!q && q.dayUsd != null && q.dayUsd < min;
+  }
+  const thinLev = () => Math.max(1, Math.floor(lastCfg && lastCfg.thinMaxLev != null ? lastCfg.thinMaxLev : 3) || 1);
+  // the leverage this account may use on a market: rules class cap, the engine instrument's maximum, the account's trading terms,
+  // our thin-market ceiling
   function capOf(a, ins) {
     const S = a.rules && typeof a.rules === 'object' ? a.rules : null; if (!S || S.mode !== 'perps') return 0;
     const fi = feedIns(ins.id); let cap;
     // without our feed's instrument: the class from the engine instrument's own category (ins.cat: stocks -> equity, crypto ->
     // btc_eth / top10 / crypto), never above its maxLeverage
     if (fi) { cap = R.levCap(S, fi); try { cap = Math.min(cap, E().marketMaxLev(fi)); } catch (e) { /* engine not started */ } } else cap = R.levCap(S, { sym: ins.sym, cat: ins.cat, dex: ins.dex, maxLev: ins.maxLev });
+    if (!fi && engineThin(a, ins)) cap = Math.min(cap, thinLev());
+    const t = termOf(a, ins); if (t && t.maxLev > 0) cap = Math.min(cap, t.maxLev);
     return Math.max(0, Math.min(cap, ins.maxLev || cap));
   }
-  async function cfg() { const e = E(); await e.controls(); return e.config(); }
+  async function cfg() { const e = E(); await e.controls(); return (lastCfg = await e.config()); }
   // Where a market's open-interest cap comes from (Dec 28 2026), in this order:
   //   feed    our Hyperliquid feed prices the same market and has its open interest: the plan's share of it (policy.oiFrac)
   //   engine  the engine's ticker carries open interest (market.js quote.oi; the spec has none today): the same share of that
@@ -238,12 +277,15 @@ function create(deps) {
     let q = eq; if (!q && !(fq && +fq.oi > 0)) { try { q = M().quote(ins.id); } catch (err) { q = null; } }
     return POL.oiSource(ins.id, fq, q, markets);
   }
-  const thinOi = (fi, c) => { try { return fi && E().thinOf(fi) && c.thinOiPct > 0 ? Math.min(1, c.thinOiPct / 100) : null; } catch (e) { return null; } };
+  function thinOi(a, ins, fi, q, c) {
+    let thin = false; try { thin = fi ? !!E().thinOf(fi) || !!(termOf(a, ins) || {}).thin : engineThin(a, ins, q); } catch (e) { thin = false; }
+    return thin && c.thinOiPct > 0 ? Math.min(1, c.thinOiPct / 100) : null;
+  }
 
   // ---------- account ----------
   async function live(a) {
     await notOpenYet(a);
-    const [acc, open] = await Promise.all([get(a, ''), get(a, '/orders', { status: 'OPEN', limit: 200 })]);
+    const [acc, open] = await Promise.all([get(a, ''), get(a, '/orders', { status: 'OPEN', limit: 200 }), loadTerms(a)]);
     return { acc: acc || {}, open: (Array.isArray(open) ? open : []).filter((x) => x && x.status === 'OPEN') };
   }
   // Our row as the gates see it, by the one rule the dashboard uses too (server/pte/live.js effective): our own state wins when it is
@@ -470,7 +512,7 @@ function create(deps) {
     const equity = num(acc.equity) || 0; const maxNtl = Math.max(0, equity * cap); const after = Math.abs(p0 + dirn * sz);
     if (after * refPx > maxNtl + 1e-6) bad(`A position in ${label} can be at most ${usd(maxNtl)} of value on this account (${cap}x its equity).`);
     const fi = feedIns(ins.id); const markets = (await E().controls()).markets; const src = oiOf(ins, fi, q, markets);
-    POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: p0, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(fi, c) });
+    POL.forAccount(a).preOrder(a, { market: ins.id, ins: fi || ins }, { ins: fi || ins, quote: src.quote, capUsd: src.capUsd, posSz: p0, sz, dirn, reduceOnly: false, markets, thinOi: thinOi(a, ins, fi, q, c) });
   }
   const priceIn = (v, name) => { if (v == null || v === '') return null; const n = typeof v === 'number' || (typeof v === 'string' && v.trim() !== '') ? +v : NaN; if (!(n > 0) || !Number.isFinite(n)) bad(`Enter a valid ${name}.`); return n; };
   function tpslSides(isLong, ref, tp, sl) {
@@ -629,18 +671,22 @@ function create(deps) {
   // the leverage that applies, so a client that still sends it is never stuck
   async function setLeverage(a, b0) {
     const b = b0 && typeof b0 === 'object' ? b0 : {}; const ins = await insOf(typeof b.market === 'string' ? b.market : '');
+    await cfg(); await loadTerms(a);
     const cap = capOf(a, ins); if (!(cap > 0)) bad(`${ins.label} cannot be traded on this account.`, 403);
     return { market: ins.id, lev: cap, fixed: true };
   }
 
   // GET /api/trade/limits for this account (engine.limits shape)
   async function limits(a, market) {
-    const ins = await insOf(String(market || '')); const c = await cfg(); const fi = feedIns(ins.id); const th = fi ? E().thinOf(fi) : null;
+    const ins = await insOf(String(market || '')); const c = await cfg(); const fi = feedIns(ins.id); await loadTerms(a);
+    // a market we do not price: its volume and open interest come from the engine's ticker, read now if ours is old
+    if (!fi) await M().ticker(ins.id, 'account').catch(() => null);
+    const th = fi ? E().thinOf(fi) || ((termOf(a, ins) || {}).thin ? 'volume' : null) : engineThin(a, ins) ? 'volume' : null;
     const out = { market: ins.id, maxLev: capOf(a, ins), marketMaxLev: ins.maxLev, thin: th || null, thinMaxLev: th ? Math.max(1, Math.floor(c.thinMaxLev) || 1) : null, thinOiPct: th ? c.thinOiPct : null,
       execDelayMs: null, depthWindowMs: null, oiPct: null, oiCap: null, oiCapUsd: null, engine: 'pte' };
     const markets = (await E().controls()).markets; const src = oiOf(ins, fi, null, markets); out.oiSource = src.src;
     if (src.src === 'fixed') { out.oiCapUsd = Math.round(src.capUsd); return out; }
-    const frac = POL.oiFrac(a.rules, ins.id, markets, thinOi(fi, c));
+    const frac = POL.oiFrac(a.rules, ins.id, markets, thinOi(a, ins, fi, null, c));
     if (frac) {
       out.oiPct = r6(frac * 100); const q = src.quote;
       out.oiCap = r6(frac * +q.oi); const px = +q.mark || +q.mid; if (px > 0) out.oiCapUsd = Math.round(out.oiCap * px);
@@ -1029,15 +1075,22 @@ function create(deps) {
   }
 
   // ---------- market data for a PTE account (server/pte/market.js) ----------
-  // The leverage an engine account can use on each market (QA Dec 28 2026): the market row's maxLev (the engine instrument's maximum,
-  // our thin-market ceiling) capped at this account's class cap (capOf: BTC 10x, stocks 4x...), so the picker, the header's "Up To"
-  // and the ticket show what the account really gets. A market the account cannot trade (cap 0) keeps the row's figure (orders say why).
+  // What an engine account gets on each market (QA Dec 28 2026): the market row's maxLev (the engine instrument's maximum, our
+  // thin-market ceiling) capped at this account's maximum (capOf: class cap and trading terms), so the picker, the header's "Up To"
+  // and the ticket show it, and the account's own fees for that market. A market the account cannot trade (cap 0) keeps the row's
+  // leverage (orders say why).
   function levRow(a, row) {
     if (!a || !row) return row; let ins = null; try { ins = M().instrument(row.id); } catch (e) { ins = null; }
-    const cap = ins ? capOf(a, ins) : 0; return cap > 0 && cap < row.maxLev ? Object.assign({}, row, { maxLev: cap }) : row;
+    if (!ins) return row;
+    const cap = capOf(a, ins); const t = termOf(a, ins); const out = {};
+    if (cap > 0 && cap < row.maxLev) out.maxLev = cap;
+    if (t && t.taker != null) out.takerFee = t.taker;
+    if (t && t.maker != null) out.makerFee = t.maker;
+    if (!row.thin && !feedIns(ins.id) && engineThin(a, ins)) out.thin = true;
+    return Object.keys(out).length ? Object.assign({}, row, out) : row;
   }
-  const markets = guard(async (a) => { const L = await M().markets(); return a ? Object.assign({}, L, { markets: L.markets.map((r) => levRow(a, r)) }) : L; });
-  const ticker = guard(async (id, a) => { await insOf(id); const T = await M().ticker(id); return a ? Object.assign({}, T, { market: levRow(a, T.market) }) : T; });
+  const markets = guard(async (a) => { const [L] = await Promise.all([M().markets(), a ? loadTerms(a) : null, a ? cfg() : null]); return a ? Object.assign({}, L, { markets: L.markets.map((r) => levRow(a, r)) }) : L; });
+  const ticker = guard(async (id, a) => { await insOf(id); const [T] = await Promise.all([M().ticker(id), a ? loadTerms(a) : null, a ? cfg() : null]); return a ? Object.assign({}, T, { market: levRow(a, T.market) }) : T; });
   const book = guard(async (id) => { await insOf(id); return M().book(id); });
   const trades = guard(async (id) => { await insOf(id); return M().trades(id); });
   // a chart read never answers "trading on this account is not available": an engine failure (also the instrument list, in
