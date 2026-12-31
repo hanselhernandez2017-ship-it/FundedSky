@@ -160,15 +160,20 @@ async function engineView(fsId, q) {
   const personalLog = ta.engine === 'pte' ? [] : (await (q || db).all("SELECT l.created_at at, l.action, l.meta, s.first, s.last, s.role FROM audit l LEFT JOIN users s ON s.id=l.actor_id WHERE l.target=$1 AND l.action LIKE 'trade.personal.%' ORDER BY l.id DESC LIMIT 30", ['T' + ta.id]).catch(() => []))
     .map((l) => ({ at: l.at, action: l.action.replace('trade.personal.', ''), meta: l.meta || {}, by: l.first ? `${l.first} ${l.last || ''}`.trim() : null, role: l.role || null }));
   // Day Start Equity on an engine account: the dashboard's and SkyX's rule (server/pte/live.js dayBase). dayStale: the engine's day roll
-  // for today's UTC day has not reached us (shown, with when the base was last set); the engine's own startOfDayEquity is never stale.
-  // The max loss line is the engine's when it sends one (floorSrc 'engine'), else ours from its config.
-  let dse = ta.day_start_equity == null ? null : +ta.day_start_equity; let dayStale = false; let dayStartSrc = null; let S = ta.rules || {}; let floorSrc = null;
+  // for today's UTC day has not reached us (shown, with when the base was last set); the engine's own day base (risk.dailyLossBase on
+  // the account read) is never stale. The max loss and daily lines are the engine's when its risk snapshot has them (floorSrc 'engine',
+  // from this read or the snapshot ingest kept in rules.risk), else ours from its config.
+  // engineRisk: what the engine's snapshot says beyond the lines, for staff (null without one): tradingState, reasons, peaks, whether
+  // the trailing line is locked, historyComplete / trackingSince (false: a migrated account, peaks only from then), startOfDayQuality.
+  let dse = ta.day_start_equity == null ? null : +ta.day_start_equity; let dayStale = false; let dayStartSrc = null; let S = ta.rules || {}; let floorSrc = null; let engineRisk = null;
   if (ta.engine === 'pte') {
     const L = require('./pte/live'); const d = L.dayBase(ta, rd, equity); dayStale = d.stale; dayStartSrc = d.src; if (d.src === 'engine') dse = d.dse;
     const em = L.withEngineMax(S, rd); S = em.S; floorSrc = em.src;
+    const k = rd && rd.risk ? rd.risk : (ta.rules && ta.rules.risk) || null;
+    engineRisk = k ? { live: !!(rd && rd.risk), state: k.state || null, reasons: k.reasons || [], maxLossLevel: k.max != null ? k.max : null, dailyLossLevel: k.daily != null ? k.daily : null, dailyLossBase: k.base != null ? k.base : null, peakClosedBalance: k.peakClosed != null ? k.peakClosed : null, peakEquity: k.peakEq != null ? k.peakEq : null, trailingLocked: k.locked != null ? k.locked : null, historyComplete: k.historyComplete != null ? k.historyComplete : null, trackingSince: k.trackingSinceUs ? new Date(Math.floor(k.trackingSinceUs / 1000)).toISOString() : null, quality: k.quality || null, seq: k.seq != null ? k.seq : null } : null;
   }
   return { id: ta.id, tid: 'T' + ta.id, engine: ta.engine === 'pte' ? 'pte' : 'fs', kind: ta.kind, status: ta.status, closed_reason: ta.closed_reason || null, payLock: ta.pay_lock || null, balance: +ta.balance, equity, stale, positions, dayStartEquity: dse,
-    dayStartAt: ta.day_start_at || null, dayStale, dayStartSrc, floorSrc,
+    dayStartAt: ta.day_start_at || null, dayStale, dayStartSrc, floorSrc, engineRisk,
     // lev: the leverage caps by market class from the rules snapshot (btc_eth, top10, ...; 0 = off); levChosen: the trader's own choice per market
     lev: Object.assign({}, (ta.rules || {}).lev || {}), levChosen: ta.lev || {}, lines: R.perpsLines(S, dayStale ? null : dse), updatedAt: ta.updated_at, personal, personalLog };
 }

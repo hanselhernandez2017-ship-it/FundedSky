@@ -44,7 +44,7 @@ module.exports = function rest(route, state) {
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
     createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
-    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false,
+    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false, risk: state.risk(a),
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -237,6 +237,8 @@ module.exports = function rest(route, state) {
     if (b.sequence === 0) return { event: state.platformEvent(b.type, data, typeof b.accountId === 'string' ? b.accountId : '') };
     return { event: state.push(state.requireAccount(b.accountId), b.type, data, b.risk !== undefined ? { risk: b.risk } : null) };
   });
+  // { mode: 'null' }: risk null on account reads and no risk on new events (an older account); { mode: 'v1' } (default) puts it back
+  fake('risk', (b) => { state.riskMode = b.mode === 'null' ? 'null' : 'v1'; return { risk: state.riskMode }; });
   fake('service', (b) => { state.service = ['gateway', 'down'].includes(b.mode) ? b.mode : ''; return { service: state.service || 'json' }; });
   fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
   /* one-shot fault for the next matching request: { status, method, path, commit } */

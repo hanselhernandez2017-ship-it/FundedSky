@@ -104,6 +104,8 @@ class State extends EventEmitter {
     this.faults = [];
     this.iconReads = [];
     this.oi = {}; this.terms = { by: {} }; this.termReads = 0;
+    /* 'v1': risk snapshot on account reads and every event; 'null': risk null on reads and no risk on events (an older account) */
+    this.riskMode = 'v1';
     this.apiRequests = 0;
     this.n = 0;
     this.seed = Number(this.opts.seed) >>> 0;
@@ -167,6 +169,7 @@ class State extends EventEmitter {
     const ev = { eventId: this.id('ev'), tenantId: this.tenantId, accountId: a.accountId, sequence: a.journal.length + 1, tsUs: nowUs(), type, data };
     /* extra top-level fields (POST /_fake/event: risk, inputTsUs) */
     if (extra && typeof extra === 'object') for (const [k, v] of Object.entries(extra)) if (!(k in ev)) ev[k] = v;
+    if (!('risk' in ev)) { const risk = this.risk(a, ev.sequence); if (risk) ev.risk = risk; }
     a.journal.push(ev);
     a.updatedTsUs = ev.tsUs;
     this.emit('event', ev);
@@ -278,6 +281,7 @@ class State extends EventEmitter {
       initialBalance: initial, limitBase: initial, baseline: initial, balance: initial, createdTsUs: nowUs(), updatedTsUs: nowUs(),
       journal: [], positions: new Map(), orders: new Map(), fills: [], payouts: [], adjustments: new Map(), equityPoints: [],
       mode: 'OPEN', dayStart: initial, peak: initial, tradingDay: 1, days: new Set(), paused: false,
+      sodBalance: initial, sodEquity: initial, peakClosed: initial, peakEq: initial,
     };
     a.purchaseId = body.purchaseId;
     // the active terms (v1 currentConfig / effectiveConfig), apart from config (the original terms), as on the engine
@@ -512,6 +516,8 @@ class State extends EventEmitter {
     else a.positions.delete(o.instrumentId);
     const fr = this.feeRates(a, o.instrumentId); const fee = round(qty * price * (liquidity === 'MAKER' ? fr.maker : fr.taker));
     a.balance = round(a.balance + realized - fee);
+    /* v1: the closed-balance peak is sampled after fees at every position reduction (partial closes and reversals too) */
+    if (before && Math.sign(before) !== sign) a.peakClosed = Math.max(a.peakClosed, a.balance);
     a.days.add(a.tradingDay);
     o.filledQty = round(o.filledQty + qty);
     o.updatedTsUs = nowUs();
@@ -620,11 +626,30 @@ class State extends EventEmitter {
   }
 
   /* ---------- rules ---------- */
+  /* the v1 risk snapshot (openapi RiskSnapshot), null in riskMode 'null' */
+  risk(a, sequence) {
+    if (this.riskMode === 'null') return null;
+    const c = a.config, floor = this.floor(a), lock = c.trailingLockProfit === undefined ? null : a.initialBalance + Number(c.trailingLockProfit);
+    const daily = c.dailyLossRate ? round(a.dayStart - Number(c.dailyLossRate) * a.limitBase) : null;
+    const trailing = c.drawdownType && c.drawdownType !== 'STATIC';
+    const locked = !trailing || floor === null ? null : c.drawdownType === 'CLOSED_BALANCE_TRAILING' ? floor >= a.initialBalance : lock !== null ? floor >= lock : false;
+    const target = c.profitTargetRate ? round(Number(c.profitTargetRate) * a.limitBase) : null;
+    const state = a.status === 'ACTIVE' ? (a.paused ? 'PAUSED' : a.mode) : a.status;
+    return {
+      startOfDayBalance: dec(a.sodBalance), startOfDayEquity: dec(a.sodEquity), dailyLossBase: dec(a.dayStart), dailyLossLevel: dec(daily),
+      maxLossLevel: dec(floor), peakEquity: dec(a.peakEq), peakClosedBalance: dec(a.peakClosed), targetAmount: dec(target),
+      targetProgress: target === null ? null : dec(a.balance - a.baseline), trailingLocked: locked, tradingDays: a.days.size, tradingState: state,
+      reasons: a.paused ? ['daily_loss'] : [], resumeAtUs: null, asOfUs: nowUs(), sequence: sequence || a.journal.length, trackingSinceUs: a.createdTsUs,
+      tradingDay: a.tradingDay, historyComplete: true, rulesVersion: 1, startOfDayQuality: 'OBSERVED', targetBlockers: [],
+    };
+  }
+
   floor(a) {
     const c = a.config;
     if (!c.maxDrawdownRate) return null;
     const room = Number(c.maxDrawdownRate) * a.limitBase;
     if (!c.drawdownType || c.drawdownType === 'STATIC') return round(a.initialBalance - room);
+    if (c.drawdownType === 'CLOSED_BALANCE_TRAILING') return round(Math.min(a.initialBalance, a.peakClosed - room));
     const f = a.peak - room;
     return round(c.trailingLockProfit === undefined ? f : Math.min(f, a.initialBalance + Number(c.trailingLockProfit)));
   }
@@ -633,6 +658,7 @@ class State extends EventEmitter {
     if (a.status !== 'ACTIVE') return;
     const c = a.config, equity = this.equity(a);
     if (c.drawdownType === 'TRAILING') a.peak = Math.max(a.peak, equity);
+    a.peakEq = Math.max(a.peakEq, equity);
     const floor = this.floor(a);
     if (floor !== null && equity <= floor) {
       return this.breach(a, c.drawdownType && c.drawdownType !== 'STATIC' ? 'TRAILING_DRAWDOWN' : 'MAX_DRAWDOWN', equity, floor);
@@ -690,6 +716,7 @@ class State extends EventEmitter {
     a.tradingDay += 1;
     a.paused = false;
     a.dayStart = Math.max(a.balance, this.equity(a));
+    a.sodBalance = a.balance; a.sodEquity = this.equity(a);
     if (a.config.drawdownType === 'EOD_TRAILING') a.peak = Math.max(a.peak, a.balance);
     this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance), previousDay: this.dayTotals(a, a.tradingDay - 1) });
     this.checkRules(a);
@@ -785,6 +812,8 @@ class State extends EventEmitter {
     a.balance = round(a.balance + amount);
     a.dayStart = round(a.dayStart + amount);
     a.peak = round(a.peak + amount);
+    a.peakClosed = round(a.peakClosed + amount);
+    a.peakEq = round(a.peakEq + amount);
     if (mode !== 'COUNT_AS_PROFIT') a.baseline = round(a.baseline + amount);
     if (mode === 'SCALE_LIMITS') a.limitBase = round(a.limitBase + amount);
     a.adjustments.set(id, { amount, mode, reverses: body.reverses });

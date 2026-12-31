@@ -372,13 +372,14 @@ function create(deps) {
   }
   // Trade 2's rules shape (engine.js rulesView) from the snapshot, by the dashboard's rules (server/trader.js perpsLive), so SkyX and the
   // dashboard show the same figures:
-  //   max loss line  the engine's own (maxDrawdownLevel) when it sends one, else ours from its config (live.withEngineMax)
-  //   daily base     the engine's startOfDayEquity, else our mirrored day start (ingest DAY_ROLLED). Not from today's UTC day (stale,
+  //   max loss line  the engine's own (risk.maxLossLevel, v1) when its snapshot has one, else ours from its config (live.withEngineMax)
+  //   daily line     the engine's risk.dailyLossLevel when sent, else day base - daily limit
+  //   daily base     the engine's risk.dailyLossBase, else our mirrored day start (ingest DAY_ROLLED). Not from today's UTC day (stale,
   //                  live.dayBase): Daily Loss Left, its level and loss used are null and dailyLoss.stale is true, so SkyX shows
   //                  Updating and the Breach Price uses the max loss line only, never yesterday's base
   //   profit target  on the closed balance, the basis the engine passes on (target reached and no open position): left and progress
   //                  from the balance (left.target too); equityLeft is what is left at today's prices, shown as secondary
-  // v: { sod, floor } from the engine's account (live.parse), or null. -> { view, k, dse, stale, dseSrc, floorSrc }
+  // v: { sod, floor, daily, risk } from the engine's account (live.parse), or null. -> { view, k, dse, stale, dseSrc, floorSrc }
   function rulesOut(a, s, v) {
     const S0 = a.rules && typeof a.rules === 'object' ? a.rules : null; if (!S0 || S0.mode !== 'perps') return { view: null, k: { lines: {}, left: {} }, dse: null, stale: false, dseSrc: null, floorSrc: null };
     const em = LV().withEngineMax(S0, v); const S = em.S;
@@ -397,7 +398,7 @@ function create(deps) {
     return { view, k, dse, stale, dseSrc: day.src, floorSrc: em.src };
   }
   // the engine's own lines a state() was built with (acct.dayStartSrc / floorSrc), so remark() moves the figures on the same lines
-  const engLinesOf = (A) => ({ sod: A && A.dayStartSrc === 'engine' ? num(A.dayStartEquity) : null, floor: A && A.floorSrc === 'engine' && A.lines ? num(A.lines.max) : null });
+  const engLinesOf = (A) => ({ sod: A && A.dayStartSrc === 'engine' ? num(A.dayStartEquity) : null, floor: A && A.floorSrc === 'engine' && A.lines ? num(A.lines.max) : null, daily: A && A.dayStartSrc === 'engine' && A.lines ? num(A.lines.daily) : null });
 
   // The last state() with each position's mark, P&L and the account and rule figures moved to the current engine mark (the stream
   // sends it every second between full reads, so Daily Loss Left / Max Loss Left follow the price). null when no mark moved.
@@ -433,7 +434,7 @@ function create(deps) {
     const d = await DB().one('SELECT count(*)::int AS n FROM trade_days WHERE acct_id=$1 AND trades > 0', [row.id]).catch(() => null);
     const canTrade = !down && eff.status === 'active' && !eff.pay_lock;
     const acct = { id: row.id, kind: row.kind, status: eff.status, start: +row.start_balance, epoch: row.epoch || 1, resets: 0, liquidatedAt: null, lev, checksWait: !!hm, haltedMarket: hm, payLock: eff.pay_lock || null,
-      fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
+      fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: R2.dseSrc === 'engine' ? R.utcMidnight(new Date()).toISOString() : row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
       lines: R2.k.lines, left: R2.k.left, rules: R2.view, tradingDays: d ? d.n : 0, minDays: R2.view && +(row.rules || {}).minDays > 0 ? +row.rules.minDays : null,
       engine: 'pte', caps: CAPS, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
     const fee = (v, d0) => (num(v) != null ? r6(num(v) * 1e4) : d0);

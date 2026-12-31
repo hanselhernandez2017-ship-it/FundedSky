@@ -26,9 +26,12 @@ const canHold = (ta) => isPte(ta) && (ta.status === 'active' || ta.status === 'p
 // the engine's account object -> our numbers (null when it is not an account we can trust). Besides the money:
 //   status, reason  the engine's own account status (ACTIVE, FAILED, PASSED, CLOSED, PAYOUT_REVIEW) and its reason code
 //   mode            tradingMode { operator, platform } (OPEN, CLOSE_ONLY, HALT)
-//   sod, floor      the engine's start-of-day equity and max loss line, null until the engine sends them on the account (engine
-//                   question Q-E2 asks for startOfDayEquity and maxDrawdownLevel); while null we use the mirrored day start and our
-//                   own line (server/pte/ingest.js engineLine)
+//   risk            the engine's v1 risk snapshot (acc.risk, server/pte/risk.js of), null when the engine sends none (risk is null on
+//                   an older account until activation); then the fields below are null and callers use our mirror: the day start
+//                   ingest keeps (DAY_ROLLED) and the line in the rules snapshot (server/pte/ingest.js trackLine / engineLine)
+//   sod             the engine's day base for Daily Loss: risk.dailyLossBase (the higher of the adjusted day-opening balance and
+//                   equity, our rule), else the higher of risk.startOfDayBalance and risk.startOfDayEquity
+//   floor, daily    risk.maxLossLevel and risk.dailyLossLevel: the lines the engine enforces (null: disabled or not sent)
 function parse(acc, now) {
   if (!acc || typeof acc !== 'object' || !Array.isArray(acc.positions)) return null;
   const open = acc.positions.filter((p) => p && num(p.qty));
@@ -38,7 +41,8 @@ function parse(acc, now) {
   const equity = num(acc.equity) != null ? num(acc.equity) : balance + upnl;
   const m = acc.tradingMode && typeof acc.tradingMode === 'object' ? acc.tradingMode : {};
   const str = (v) => (typeof v === 'string' ? v : null);
-  return { equity, balance, upnl, positions: open.length, at: now, status: str(acc.status), reason: str(acc.statusReason) || '', mode: { operator: str(m.operator), platform: str(m.platform) }, sod: num(acc.startOfDayEquity), floor: num(acc.maxDrawdownLevel) };
+  const rk = require('./risk').of(acc.risk);
+  return { equity, balance, upnl, positions: open.length, at: now, status: str(acc.status), reason: str(acc.statusReason) || '', mode: { operator: str(m.operator), platform: str(m.platform) }, sod: rk ? rk.base : null, floor: rk ? rk.max : null, daily: rk ? rk.daily : null, risk: rk };
 }
 
 async function fetchOne(ta) {
@@ -113,7 +117,7 @@ function effective(ta, v) {
 // The day's base for Daily Loss, one rule for the dashboard (server/trader.js perpsLive), SkyX (server/pte/tradeapi.js rulesOut) and
 // the Back Office account card (server/perpsw.js engineView). v: read()'s answer or null; eq: the equity to fall back on when we have
 // no day start at all. -> { dse, stale, src }
-//   src 'engine'  the engine sent startOfDayEquity on the account (engine question Q-E2): used as it is, never stale
+//   src 'engine'  the engine's risk snapshot on the account read gave the day base (risk.dailyLossBase): used as it is, never stale
 //   src 'ours'    our mirrored day start (ingest sets day_start_equity / day_start_at on DAY_ROLLED); stale when it is not from today's
 //                 UTC day on an engine account that can trade, so Daily Loss Left and its level are not shown from yesterday's base
 function dayBase(ta, v, eq, now) {
@@ -123,11 +127,32 @@ function dayBase(ta, v, eq, now) {
   const stale = canHold(ta) && !(ta.day_start_at && new Date(ta.day_start_at) >= R.utcMidnight(now || new Date()));
   return { dse, stale, src: 'ours' };
 }
-// The rule snapshot with the engine's own max loss line when it sends one (maxDrawdownLevel, Q-E2), else as it is (our line from the
-// engine's config, server/pte/ingest.js engineLine). -> { S, src: 'engine' | 'calculated' }
+// The rule snapshot with the engine's own lines from the account read (v: read()'s answer, its risk snapshot), else as stored.
+//   lines.max    risk.maxLossLevel
+//   lines.daily  risk.dailyLossLevel while the plan has a daily loss limit (rules.perpsLines uses it in place of base - dll)
+//   trail        on a trailing line: high = the engine's peak for its drawdown type (CLOSED_BALANCE_TRAILING: peakClosedBalance,
+//                TRAILING: peakEquity; EOD_TRAILING keeps our day-roll peak, the engine has no field for it), never below ours when
+//                the engine's history is partial (historyComplete false); locked from risk.trailingLocked when it says
+// -> { S, src }  src 'engine': the max loss line is the engine's, from this read or from the last snapshot ingest stored (rules.risk,
+//                server/pte/ingest.js trackLine); 'calculated': our line from the engine's config (ingest engineLine)
 function withEngineMax(S, v) {
-  if (!(v && v.floor != null)) return { S, src: 'calculated' };
-  return { S: Object.assign({}, S, { lines: Object.assign({}, (S && S.lines) || {}, { max: v.floor }) }), src: 'engine' };
+  const sr = S && S.risk && typeof S.risk === 'object' ? S.risk : null;
+  const storedSrc = sr && sr.max != null && S.lines && Number(S.lines.max) === Number(sr.max) ? 'engine' : 'calculated';
+  if (!(v && (v.floor != null || v.daily != null || v.risk))) return { S, src: storedSrc };
+  const L = Object.assign({}, (S && S.lines) || {});
+  if (v.floor != null) L.max = v.floor;
+  if (v.daily != null && Number(S && S.dll) > 0) L.daily = v.daily;
+  const out = Object.assign({}, S, { lines: L });
+  const rk = v.risk; const R = require('../rules');
+  if (rk && S && R.isTrail(S)) {
+    const T = Object.assign({}, S.trail && typeof S.trail === 'object' ? S.trail : {}); const type = (S.pte && S.pte.type) || null;
+    const hi = type === 'CLOSED_BALANCE_TRAILING' ? rk.peakClosed : type === 'TRAILING' ? rk.peakEq : null;
+    if (hi != null) T.high = rk.historyComplete === false && Number(T.high) > hi ? Number(T.high) : hi;
+    if (rk.locked === true) T.locked = T.locked || (rk.asOfUs ? new Date(Math.floor(rk.asOfUs / 1000)).toISOString() : new Date(opts.now()).toISOString());
+    else if (rk.locked === false) T.locked = null;
+    out.trail = T;
+  }
+  return { S: out, src: v.floor != null ? 'engine' : storedSrc };
 }
 
 // What the dashboard shows for a trade account. P: our engine's positions (trade_positions) for an 'fs' account.
