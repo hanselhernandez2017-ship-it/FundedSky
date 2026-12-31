@@ -527,13 +527,35 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
   // Discord (server/discord.js): the Just Funded post and the Funded Trader role, a few seconds after this commits
   { const DC = require('./discord'); DC.fundedSoon(id); DC.syncSoon(userId); }
+  // A funded account opened on the engine (server/pte/switch.js rule 0, kv pte.funded on) is queued, not open yet: the trader hears
+  // now that it is being opened; "You're funded" (the bell and the 'funded' email, fundedNote) goes once the engine has opened it
+  // (server/pte/opening.js bells, marked by the audit row pte.funded.deferred), as openPhase2 does with pte.phase2.deferred.
+  const b = await c.one('SELECT engine FROM accounts WHERE id=$1', [id]);
+  if (b && b.engine === 'pte') {
+    await notify(c, userId, `Your funded account ${id} is being opened`, `You passed ${a.id}. Your ${kLabel(a.size)} funded account ${id} is being opened on SkyX. We will tell you here as soon as it is ready. You do not need to do anything.`, 'account?acct=' + id);
+    // pte.funded.deferred on the funded account (opening.js reads it); pte.funded.promoted on the evaluation, whose History then says
+    // which engine account its funded account is (the evaluation's own engine account is left as it is: frozen, never reused)
+    const pm = JSON.stringify({ evaluation: a.id, funded: id });
+    await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES(NULL,$1,$2,$3),(NULL,$4,$5,$3)', ['pte.funded.deferred', id, pm, 'pte.funded.promoted', a.id]);
+    return id;
+  }
+  const send = await fundedNote(c, userId, id, { a });
+  if (send) send();
+  return id;
+}
+// "You're funded": the bell (in c) and the 'funded' email (the returned function; activateFunded calls it at once, server/pte/opening.js
+// after its commit). The funded account's rules are read from the evaluation it came from (its snapshot), as activateFunded always did.
+// opt.a: that evaluation row when the caller already has it. -> the email function, or null when the account is not found.
+async function fundedNote(c, userId, id, opt = {}) {
+  const f = await c.one('SELECT id, parent_id FROM accounts WHERE id=$1 AND user_id=$2', [id, userId]); if (!f) return null;
+  const a = opt.a || (f.parent_id ? await c.one('SELECT * FROM accounts WHERE id=$1', [f.parent_id]) : null); if (!a) return null;
   const lv = await require('./fills').loginVars(a.platform, id, c);
   // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
   const fr = R.fundedOf(await catalog(), a);
   const frSplit = R.splitText(fr); const fwd = fr.daily ? 1 : (fr.winDays || 5);
-  M('funded', userId, Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv));
+  const vars = Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv);
   await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} winning ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live && !lv.trade_acct ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
-  return id;
+  return () => M('funded', userId, vars);
 }
 
 // ---------- Two-step evaluations (docs/plans/two-step-plan.md section 3) ----------
@@ -1225,4 +1247,4 @@ async function riseResolve(actorId, code, outcome, ref, note, approvedBy) {
   return { ok: true, outcome, was };
 }
 
-module.exports = { readyNote, phase2Note, engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
+module.exports = { readyNote, phase2Note, fundedNote, rootOrderId, engineRefused, RISE_HELD, riseHeld, riseResolve, planCovers, isPhase1, PHASE1, openPhase2, PERPS_NO_RESET, wDown, wUp, wholeTake, actNotes, addonOnSale, addonPct, addonAmt, feesOf, feesNow, agreementReady, fundState, staffFund, referralSettings, priceOf, normPromo, catalog, saveCatalog, planDef, sizeDef, kLabel, priceCart, promoFor, ordCode, createAccount, fulfilOrder, resetAccount, activateFunded, signAgreement, requestPayout, cancelPayout, reviewPayout, canSend, selfCheck, SELF_PAY, OPEN_PAY, closeTrader, changeOf, payoutMethodBlock, methodHoldHours, accountsForOrder, notify, points, audit, monthPay, monthStop, PAY_LOCK };
