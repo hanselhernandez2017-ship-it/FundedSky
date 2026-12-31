@@ -71,7 +71,7 @@ function thinIdsOf(v) {
   return [...out].sort();
 }
 // The funded switch (kv pte.funded = { on: true }): OFF unless written exactly so (owner Dec 29 / Dec 31 2026: funded stays on SkyX)
-const fundedOn = (v) => v === true || (!!v && typeof v === 'object' && v.on === true);
+const fundedOn = (v) => !!v && typeof v === 'object' && !Array.isArray(v) && v.on === true;
 // What the engine is told, from our engine's settings (kv trade.cfg), so both engines run the same numbers: fees (both pairs),
 // position cap, open orders, slippage bound, thin screen; and the funded switch
 async function cfgOpts(q) {
