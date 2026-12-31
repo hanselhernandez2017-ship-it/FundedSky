@@ -90,7 +90,9 @@ const DOWN = 'Trading on this account is not available right now. Try again in a
 // engine error codes refusal() answers with DOWN (503)
 const M2DOWN = new Set(['NOT_CONFIGURED', 'TIMEOUT', 'NETWORK', 'BAD_RESPONSE', 'AUTH_FAILED', 'UNAUTHORIZED', 'INTERNAL']);
 const SETUP = 'This account is still being set up. Try again in a minute.';
-const HALT_MSG = 'Trading on this account is halted by the trading engine. You can cancel waiting orders, but no orders can be placed, changed, closed or filled until it reopens.';
+// the account takes no orders but cancels: an account HALT, or a full pause (server/pte/live.js STOP_TEXT, effective halt / pause)
+const STOP = () => require('./live').STOP_TEXT;
+const stopText = (eff) => (eff.pause ? STOP().pause : STOP().halt);
 // [nothing filled, part filled] for an IOC / post-only limit the engine cancelled straight away
 const NOT_FILLED = {
   ioc: ['Not filled. Your IOC order found no matching price and was cancelled.', 'Partly filled. The rest of your IOC order found no matching price and was cancelled.'],
@@ -214,7 +216,8 @@ function create(deps) {
       PERSONAL_PAUSED: ['New trades are locked by your risk settings. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
       PERSONAL_TRADE_LIMIT: ['New trades are locked by your Max Trades Per Day until 00:00 UTC. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
       CLOSE_ONLY_MODE: ['This account is paused (close-only mode). You can close positions and cancel orders, but not open new ones.', 409],
-      TRADING_PAUSED: ['This account is paused. You can close positions and cancel orders, but not open new ones.', 409],
+      // a staff full pause (PAUSE_TRADING, closes refused too) or the engine's daily pause: no promise about closing either way
+      TRADING_PAUSED: ['Trading on this account is paused right now, so this order cannot be placed. You can cancel waiting orders.', 409],
       ACCOUNT_LOCKED: ['This account cannot trade right now.', 409],
       ACCOUNT_CLOSED: ['This account is closed.', 409],
       REDUCE_ONLY_REJECTED: ['A reduce-only order can only make an open position smaller.', 409],
@@ -236,8 +239,8 @@ function create(deps) {
     let x = null; try { x = RS().info(pteId); } catch (e) { x = null; }
     const st = x ? RS().statusOfMode(x.mode) : 'open'; if (st === 'open') return null;
     const all = x.scope === 'all'; const who = all ? 'Every market' : label;
-    if (st === 'halted') return { halted: true, text: `${who} is halted by the trading engine right now. You can cancel orders, but no orders can be placed, closed or filled until ${all ? 'trading' : 'it'} reopens.` };
-    return { halted: false, text: `${who} is close-only right now (set by the trading engine). You can close or reduce ${all ? 'positions' : 'your position'} and cancel orders, but not open or add to ${all ? 'them' : 'one'}.` };
+    if (st === 'halted') return { halted: true, text: `${who} is halted right now. You can cancel orders, but no orders can be placed, closed or filled until ${all ? 'trading' : 'it'} reopens.` };
+    return { halted: false, text: `${who} is close-only right now. You can close or reduce ${all ? 'positions' : 'your position'} and cancel orders, but not open or add to ${all ? 'them' : 'one'}.` };
   }
   // the order gate for a market: our control board (POL.marketGate), then the engine's own restriction on it; ctx { posSz, sz, dirn }
   function mkGate(ins, status, ctx) {
@@ -364,14 +367,14 @@ function create(deps) {
   // Our row as the gates see it, by the one rule the dashboard uses too (server/pte/live.js effective): our own state wins when it is
   // not active (risk pause, a mirrored breach, closed); otherwise the engine's (a breach or pass the mirror has not applied yet, a
   // payout under review, a close-only mode; a payout of ours keeps the payout message unless the engine halts).
-  // halt: the engine refuses every order on the account (closes too; cancels still work), so it gets its own sentence (HALT_MSG),
+  // halt: the engine refuses every order on the account (closes too; cancels still work), so it gets its own sentence (stopText: halt or full pause),
   // also when our row is already 'paused' by the mirror of that halt. acc: the engine's account object (null: not read, ours stands).
   function effective(row, acc) {
     const x = Object.assign({}, row);
     if (!acc) return x;
-    const e = LV().effective(Object.assign({}, row, { engine: 'pte' }), { status: acc.status, reason: acc.statusReason, mode: acc.tradingMode || {} });
+    const e = LV().effective(Object.assign({}, row, { engine: 'pte' }), { status: acc.status, reason: acc.statusReason, mode: acc.tradingMode || {}, paused: acc.platformPaused === true ? 'platform' : acc.operatorPaused === true ? 'operator' : null });
     Object.assign(x, { status: e.status, closed_reason: e.closed_reason });
-    if (e.halt) x.halt = true;
+    if (e.halt) { x.halt = true; x.pause = !!e.pause; }
     return x;
   }
   function posOut(a, p, ctrlStatus) {
@@ -538,7 +541,9 @@ function create(deps) {
     const acct = { id: row.id, kind: row.kind, status: eff.status, start: +row.start_balance, epoch: row.epoch || 1, resets: 0, liquidatedAt: null, lev, checksWait: !!hm, haltedMarket: hm, payLock: eff.pay_lock || null,
       fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: R2.dseSrc === 'engine' ? R.utcMidnight(new Date()).toISOString() : row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
       lines: R2.k.lines, left: R2.k.left, rules: R2.view, tradingDays: d ? d.n : 0, minDays: R2.view && +(row.rules || {}).minDays > 0 ? +row.rules.minDays : null,
-      engine: 'pte', caps, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
+      engine: 'pte', caps, canTrade, reason: canTrade ? null : down || reasonOf(eff),
+      // stop: no orders but cancels ('halt' or 'pause'), so SkyX shows Trading Halted / Paused with closing off, not Close Only
+      stop: !down && eff.halt ? (eff.pause ? 'pause' : 'halt') : null };
     // Risk Settings as the engine confirms them; today's figures only from the engine's own day start equity
     const sod = L && acc.risk && typeof acc.risk === 'object' ? num(acc.risk.startOfDayEquity) : null;
     acct.personal = await o.personal().view(row, { kind: row.kind, sod, equity: s.equity, balance: s.balance, positions: s.positions.length, dll: (row.rules || {}).dll, maxLine: R2.k.lines.max, dayStartEquity: R2.dse })
@@ -566,7 +571,7 @@ function create(deps) {
       const st = await state(row); const A0 = st.acct; const s = st.sum; out.caps = A0.caps;
       const rules = A0.rules ? { lines: A0.lines, left: A0.left, target: num((row.rules || {}).target), dll: num((row.rules || {}).dll), maxLoss: num((row.rules || {}).maxLoss) } : A0.opening ? null : base.rules;
       return Object.assign(out, { status: A0.status, opening: A0.opening || null, canTrade: A0.canTrade, reason: A0.reason, payLock: A0.payLock, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: s.positions.length,
-        orders: st.orders.filter((x) => x.status === 'open').length, rules, markets: s.positions.filter((p) => p.status !== 'open').map((p) => ({ id: p.market, status: p.status })), checksWait: A0.checksWait });
+        orders: st.orders.filter((x) => x.status === 'open').length, rules, markets: s.positions.filter((p) => p.status !== 'open').map((p) => ({ id: p.market, status: p.status })), checksWait: A0.checksWait, stop: A0.stop || null });
     } catch (e) {
       if (e instanceof HttpError) return Object.assign(out, { canTrade: false, reason: e.message });
       throw e;
@@ -630,8 +635,8 @@ function create(deps) {
     const rows = await get(a, '/orders', { limit: 200 }); const x = (Array.isArray(rows) ? rows : []).find((r) => r && r.clientOrderId === cid); return x || null;
   }
   // api.js gate() / reasonOf(), with the engine halt's own sentence (closes are refused too, cancels are not)
-  const reasonOf = (eff) => (eff.halt ? HALT_MSG : A().reasonOf(eff));
-  function gate(eff, op) { if (eff.halt && op !== 'cancel') bad(HALT_MSG, 409); A().gate(eff, op); }
+  const reasonOf = (eff) => (eff.halt ? stopText(eff) : A().reasonOf(eff));
+  function gate(eff, op) { if (eff.halt && op !== 'cancel') bad(stopText(eff), 409); A().gate(eff, op); }
   // after a market, IOC or post-only order: its final state and fills, waiting at most settleMs (the engine fills or cancels it
   // after a short delay); other orders are read once
   async function settle(a, cid, market) {

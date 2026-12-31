@@ -525,8 +525,9 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   const steps = { ...(a.steps || {}), funded: new Date().toISOString(), ...(orderId ? { activation: new Date().toISOString() } : {}) };
   await c.q("UPDATE accounts SET phase='closed', closed_at=now(), steps=$2 WHERE id=$1", [a.id, steps]);
   await c.q('UPDATE accounts SET steps=$2 WHERE id=$1', [id, steps]);
-  // Discord (server/discord.js): the Just Funded post and the Funded Trader role, a few seconds after this commits
-  { const DC = require('./discord'); DC.fundedSoon(id); DC.syncSoon(userId); }
+  // Discord (server/discord.js): the Funded Trader role, and the Just Funded post, a few seconds after this commits. An engine
+  // account is not open yet here: its post goes from fundedNote, once the engine has opened it (LEG engine-v1 review item 2)
+  { const DC = require('./discord'); const e = await c.one('SELECT engine FROM accounts WHERE id=$1', [id]); if (!e || e.engine !== 'pte') DC.fundedSoon(id); DC.syncSoon(userId); }
   // A funded account opened on the engine (server/pte/switch.js rule 0, kv pte.funded on) is queued, not open yet: the trader hears
   // now that it is being opened; "You're funded" (the bell and the 'funded' email, fundedNote) goes once the engine has opened it
   // (server/pte/opening.js bells, marked by the audit row pte.funded.deferred), as openPhase2 does with pte.phase2.deferred.
@@ -547,7 +548,9 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
 // after its commit). The funded account's rules are read from the evaluation it came from (its snapshot), as activateFunded always did.
 // opt.a: that evaluation row when the caller already has it. -> the email function, or null when the account is not found.
 async function fundedNote(c, userId, id, opt = {}) {
-  const f = await c.one('SELECT id, parent_id FROM accounts WHERE id=$1 AND user_id=$2', [id, userId]); if (!f) return null;
+  const f = await c.one('SELECT id, parent_id, engine FROM accounts WHERE id=$1 AND user_id=$2', [id, userId]); if (!f) return null;
+  // the engine account is open now (server/pte/opening.js): the Just Funded post that activateFunded held back (after this commits)
+  if (f.engine === 'pte') require('./discord').fundedSoon(id);
   const a = opt.a || (f.parent_id ? await c.one('SELECT * FROM accounts WHERE id=$1', [f.parent_id]) : null); if (!a) return null;
   const lv = await require('./fills').loginVars(a.platform, id, c);
   // the new funded account's own rules (its plan's funded rule set, kept from the evaluation's snapshot)
@@ -679,7 +682,8 @@ async function phase2Blocked(c, a, ord, stop, opt) {
   return { id: null, created: false, blocked: stop.why, closed: stop.final };
 }
 
-// "Your funded agreement is ready": once the evaluation is passed and identity is verified.
+// "Your funded agreement is ready": once the evaluation is passed. No identity check here or at signing: verified KYC is needed
+// before the first payout (requestPayout, and again at approval in reviewPayout).
 // It quotes the funded account this evaluation will open, from its purchase snapshot (rules.fundedOf), not today's catalog.
 async function agreementReady(c, a) {
   const cat = await catalog();
@@ -1071,7 +1075,7 @@ async function engineRefused(code, engineCode) {
     await releaseHold(c, p, ta, null);
     await require('./packs_launch').onPayoutClosed(c, p);
     await c.q("UPDATE kv SET v = v - $1::text, updated_at=now() WHERE k IN ('store.risk.payhold', 'payout.firstok')", [p.code]);
-    await notify(c, p.user_id, `Payout ${p.code} could not be requested`, `Your ${money(p.amount)} request on ${a.id} was cancelled because ${why}. Nothing was taken from your balance.`, 'payouts');
+    await notify(c, p.user_id, `Payout ${p.code} was cancelled`, `Your ${money(p.amount)} request on ${a.id} was cancelled because ${why}. Nothing was taken from your balance.`, 'payouts');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [null, 'payout.engine_refused', p.code, { by: 'engine', account: a.id, engineCode: engineCode || null, gross: Number(p.gross), amount: Number(p.amount) }]);
     return p;
   }, { actor: null });
@@ -1100,7 +1104,9 @@ async function cancelPayout(userId, code) {
     await c.q("UPDATE payouts SET status='cancelled', cancelled_at=now(), note='Cancelled by the trader' WHERE id=$1", [p.id]);
     await releaseHold(c, p, ta, userId);
     await require('./packs_launch').onPayoutClosed(c, p);
-    await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${money2(p.gross)} is back in the balance of ${a.id}.`, 'payouts');
+    // an engine account gets the amount back from the payout worker after this (server/pte/payouts.js giveBack, retried until it
+    // lands), so it is not back yet; "Trading resumed on ..." (payouts.js) confirms it. Our own engine: back at once.
+    await notify(c, userId, `Payout ${p.code} cancelled`, `Your ${money(p.amount)} request is cancelled. ${ta && ta.engine === 'pte' ? `${money2(p.gross)} is going back to the balance of ${a.id}. Trading opens again once it is back; we will tell you.` : `${money2(p.gross)} is back in the balance of ${a.id}.`}`, 'payouts');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [userId, 'payout.cancel', p.code, { by: 'trader', account: a.id, gross: Number(p.gross), amount: Number(p.amount) }]);
     return p;
   }, { actor: userId });
@@ -1212,7 +1218,8 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       // opt.closing: a refund, chargeback or ban is closing this account, so the held profit does not go back to a balance the trader can use
       const back = !opt.closing && a.phase !== 'closed';
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: back ? money2(p.gross) : '', account: a.id, reason: note || 'Support will contact you with details.', url });
-      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'}${back ? ` ${money2(p.gross)} is back in your balance.` : ''}`, 'payouts');
+      // engine accounts: the reversal is sent after this by the payout worker (as on cancel), so it is on its way, not back yet
+      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'}${back ? (ta && ta.engine === 'pte' ? ` ${money2(p.gross)} is going back to the balance of ${a.id}. Trading opens again once it is back; we will tell you.` : ` ${money2(p.gross)} is back in your balance.`) : ''}`, 'payouts');
     } else bad('Unknown action');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, Object.assign({ note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }, action === 'pay' && opt.override ? opt.override : {})]);
     return { ok: true, override: action === 'pay' && opt.override ? opt.override.overrides : undefined };

@@ -74,7 +74,7 @@ function parse(acc, now) {
   const m = acc.tradingMode && typeof acc.tradingMode === 'object' ? acc.tradingMode : {};
   const str = (v) => (typeof v === 'string' ? v : null);
   const rk = require('./risk').of(acc.risk);
-  return { equity, balance, upnl, positions: open.length, at: now, status: str(acc.status), reason: str(acc.statusReason) || '', mode: { operator: str(m.operator), platform: str(m.platform) }, sod: rk ? rk.base : null, floor: rk ? rk.max : null, daily: rk ? rk.daily : null, risk: rk };
+  return { equity, balance, upnl, positions: open.length, at: now, status: str(acc.status), reason: str(acc.statusReason) || '', mode: { operator: str(m.operator), platform: str(m.platform) }, paused: acc.platformPaused === true ? 'platform' : acc.operatorPaused === true ? 'operator' : null, sod: rk ? rk.base : null, floor: rk ? rk.max : null, daily: rk ? rk.daily : null, risk: rk };
 }
 
 // the stream brought an event (ingest.js onStreamEvent, every well-formed one, before it is applied)
@@ -253,18 +253,28 @@ async function openingOf(tas) {
 // The status the trader sees, by the same rule as SkyX (server/pte/tradeapi.js effective): our mirrored status wins when it is not
 // active (a risk pause, a breach already mirrored, closed); while it is active the engine's own read wins (a breach, pass or close the
 // journal has not brought yet, a payout under review, a halt or close-only mode). v: read()'s answer (null: not read, ours stands).
-// -> { status, closed_reason, halt, engine } (engine: true when the engine's status replaced ours)
+// -> { status, closed_reason, halt, pause, engine } (engine: true when the engine's status replaced ours)
+//   halt   the engine refuses every order on the account but cancels (an account HALT mode, or a full pause: PAUSE_TRADING by us,
+//          platformPaused, or the operator's, operatorPaused; guide: a staff pause takes precedence over close-only exits)
+//   pause  true when that is a full pause, not a halt (the trader's words differ: STOP_TEXT)
 const HALT = 'HALT';
+// what the trader reads while the account takes no orders but cancels (dashboard, SkyX banner and refusals; SUP review rows 1, 3, 5)
+const STOP_TEXT = Object.freeze({
+  halt: 'Trading on this account is halted right now. You can cancel waiting orders, but no orders can be placed, changed, closed or filled until it reopens.',
+  pause: 'Trading on this account is paused right now. You can cancel waiting orders, but no orders can be placed, changed or closed until it reopens.'
+});
 function effective(ta, v) {
-  const x = { status: ta.status, closed_reason: ta.closed_reason || null, halt: false, engine: false };
+  const x = { status: ta.status, closed_reason: ta.closed_reason || null, halt: false, pause: false, engine: false };
   if (!isPte(ta) || !v || typeof v !== 'object' || !('status' in v)) return x;
-  const m = v.mode || {}; const halt = [m.operator, m.platform].includes(HALT);
-  if (x.status !== 'active') { if (x.status === 'paused' && halt) x.halt = true; return x; }
+  const m = v.mode || {}; const halt = [m.operator, m.platform].includes(HALT); const full = !halt && !!v.paused;
+  if (x.status !== 'active') { if (x.status === 'paused' && (halt || full)) Object.assign(x, { halt: true, pause: full }); return x; }
   const st = String(v.status || ''); const why = String(v.reason || '');
   if (st === 'FAILED') return Object.assign(x, { status: 'breached', engine: true, closed_reason: x.closed_reason || (/DAILY/.test(why) ? 'Daily loss limit' : /DRAWDOWN/.test(why) ? 'Max loss' : /MAINTENANCE/.test(why) ? 'Maintenance margin' : 'a trading rule') });
   if (st === 'PASSED') return Object.assign(x, { status: 'passed', engine: true });
   if (st === 'CLOSED') return Object.assign(x, { status: 'closed', engine: true });
   if (st === 'PAYOUT_REVIEW' && !ta.pay_lock) return Object.assign(x, { status: 'paused', engine: true, closed_reason: 'a payout is being reviewed' });
+  // a full pause blocks closes too, so it wins over a payout's Close Only as a halt does
+  if (full) return Object.assign(x, { status: 'paused', engine: true, closed_reason: v.paused === 'platform' ? 'Paused by FundedSky' : 'trading is paused', halt: true, pause: true });
   const mode = halt ? HALT : [m.operator, m.platform].find((y) => y && y !== 'OPEN');
   if (ta.pay_lock && mode !== HALT) return x;
   if (mode) return Object.assign(x, { status: 'paused', engine: true, closed_reason: mode === HALT ? 'trading is halted' : 'close-only mode', halt: mode === HALT });
@@ -327,4 +337,4 @@ function view(ta, L) {
 function reset() { CACHE.clear(); FLIGHT.clear(); SEEN.clear(); for (const w of WANT.values()) for (const f of w.done) f(null); WANT.clear(); if (flushT) clearTimeout(flushT); flushT = null; for (const x of PACE.q) x.res(false); PACE.q = []; PACE.tokens = null; if (PACE.timer) clearTimeout(PACE.timer); PACE.timer = null; lastSweep = -Infinity; lastPages = 2; for (const k of Object.keys(STATS)) STATS[k] = 0; }
 const stats = () => Object.assign({}, STATS, { cached: CACHE.size, seen: SEEN.size, epoch: EPOCH });
 
-module.exports = { read, many, view, parse, canHold, effective, openingOf, dayBase, withEngineMax, onStream, stats, OPENING_TEXT, reset, _opts: opts, _cache: CACHE };
+module.exports = { read, many, view, parse, canHold, effective, openingOf, dayBase, withEngineMax, onStream, stats, OPENING_TEXT, STOP_TEXT, reset, _opts: opts, _cache: CACHE };

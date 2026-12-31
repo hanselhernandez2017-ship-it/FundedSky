@@ -22,7 +22,7 @@ export function landState(ctx, tick, pos) {
   if (a.status === 'breached') return { tone: 'no', text: 'Account Breached \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
   if (a.status === 'passed') return { tone: 'sk', text: 'Account Passed \u00b7 Read Only', why: a.statusReason || 'This account is read only.', block: 'all' };
   if (a.status === 'halted' && a.opening) return { tone: a.opening === 'setup' ? 'no' : 'wa', text: openingName(a), why: a.statusReason || '', block: 'all' };
-  if (a.status === 'halted') return { tone: 'wa', text: 'Trading Paused', why: a.statusReason || 'Trading on this account is paused.', block: 'all' };
+  if (a.status === 'halted') return { tone: 'wa', text: a.stop === 'halt' ? 'Trading Halted' : 'Trading Paused', why: a.statusReason || 'Trading on this account is paused.', block: 'all' };
   const t = tick || {};
   if (t.status === 'halted') return { tone: 'wa', text: 'Market Paused', why: t.statusReason || 'Orders, fills and triggers wait until it reopens.', block: 'all' };
   const c = s.conn;

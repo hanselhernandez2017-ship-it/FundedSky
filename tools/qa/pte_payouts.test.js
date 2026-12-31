@@ -267,7 +267,7 @@ T2('engine refuses the debit (INVALID_ADJUSTMENT: equity would not stay above it
   const x = await ppOf(r.code); assert.equal(x.status, 'failed'); assert.match(x.last_error, /^INVALID_ADJUSTMENT/);
   await tick(); assert.ok(ALERTS.some((a) => a.kind === 'payout' && /refused to take .* \(INVALID_ADJUSTMENT.*cancelled and the trader was told/.test(a.text)), JSON.stringify(ALERTS));
   const p = await payOf(r.code); assert.equal(p.status, 'cancelled'); assert.match(p.note, /Refused by the trading engine \(INVALID_ADJUSTMENT\)/);
-  const n = await notes(A.uid, `Payout ${r.code} could not be requested`); assert.equal(n.length, 1); assert.match(n[0].body, /at or below the max loss line\. Nothing was taken from your balance\./);
+  const n = await notes(A.uid, `Payout ${r.code} was cancelled`); assert.equal(n.length, 1); assert.match(n[0].body, /at or below the max loss line\. Nothing was taken from your balance\./);
   assert.equal((await taRow(A.tid)).pay_lock, null);
   assert.equal((await engineLines(A.ext)).floor, L0.floor);
   await refused(core.reviewPayout(staff, r.code, 'approve', ''), /Only requested payouts can be approved/);
@@ -277,7 +277,7 @@ T2('engine refuses the debit (INVALID_ADJUSTMENT: equity would not stay above it
   await fake('halt', { mode: 'HALT', reason: 'QA' });
   try { assert.equal((await drive(r2.code)).step, 'refused'); } finally { await fake('halt', { mode: 'OPEN' }); }
   assert.equal((await payOf(r2.code)).status, 'cancelled');
-  assert.match((await notes(C.uid, `Payout ${r2.code} could not be requested`))[0].body, /trading was halted on the platform at that moment\. Request it again once trading is open\. Nothing was taken/);
+  assert.match((await notes(C.uid, `Payout ${r2.code} was cancelled`))[0].body, /trading was halted on the platform at that moment\. Request it again once trading is open\. Nothing was taken/);
   assert.equal((await engineLines(C.ext)).balance, 50900);
   // a refused payout still in requested (the cancel did not run): approval refused with the engine's reason, sending too
   const D = await fundedPte(); const q2 = await core.requestPayout(D.uid, D.id, 100, D.method);

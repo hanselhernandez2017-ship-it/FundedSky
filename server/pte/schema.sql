@@ -213,3 +213,10 @@ CREATE TABLE IF NOT EXISTS pte_rule_edits (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS pte_rule_edits_acct ON pte_rule_edits(acct_id, id DESC);
+-- the reason category staff picked (server/pte/rulesedit.js GROUNDS: legal, error, abuse; null for cancel, resume, reopen); the
+-- trader's notice names it. reason stays the staff note (audit only)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'pte_rule_edits' AND column_name = 'category') THEN
+    ALTER TABLE pte_rule_edits ADD COLUMN category TEXT CHECK (category IN ('legal', 'error', 'abuse'));
+  END IF;
+END $$;

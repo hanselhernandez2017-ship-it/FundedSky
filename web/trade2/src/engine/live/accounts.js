@@ -57,8 +57,10 @@ export function toTrail(t) {
 }
 
 /* Account status (section 1 of the plan): payout lock -> payout-review; paused or waiting rule checks -> close-only;
-   closed and a liquidated Practice -> halted (staff or a reset brings it back). */
+   closed and a liquidated Practice -> halted (staff or a reset brings it back). An engine account the engine halts or fully pauses
+   (stop 'halt' | 'pause': no orders, closes included; cancels only) is halted too, never close-only. */
 export function statusOf(a) {
+  if (a.stop && a.status !== 'breached' && a.status !== 'passed') return 'halted';
   if (a.status === 'active' && a.payLock) return 'payout-review';
   if (a.status === 'active' && a.checksWait) return 'close-only';
   if (a.status === 'active') return 'active';
@@ -121,13 +123,14 @@ export function toAccount(row, st) {
   const status = A ? A.status : base.status;
   const payLock = A ? A.payLock : base.payLock;
   const checksWait = A ? A.checksWait : base.checksWait;
+  const stop = (A ? A.stop : base.stop) || null;
   const start = n(A ? A.start : base.start) || 0;
   const balance = n(S ? S.balance : base.balance);
   const equity = n(S ? S.equity : base.equity);
   /* the trader's own lock (Risk Settings: personal loss limit, profit lock, max trades, Lock Me Out): close only, never a breach */
   const personal = A && A.personal ? A.personal : null;
   const plock = !!(personal && personal.locked && personal.lock);
-  const st0 = statusOf({ status, payLock, checksWait });
+  const st0 = statusOf({ status, payLock, checksWait, stop });
   const st2 = st0 === 'active' && plock ? 'close-only' : st0;
   const reason = (A && A.reason) || base.reason || (checksWait && A && A.haltedMarket ? 'Rule checks wait while ' + pairName(A.haltedMarket) + ' is halted, so you can only close or reduce positions.' : null) || (plock && st0 === 'active' ? personal.lock.msg : null);
   const dse = A && n(A.dayStartEquity) != null ? n(A.dayStartEquity) : A && A.rules && A.rules.dailyLoss ? n(A.rules.dailyLoss.base) : null;
@@ -155,7 +158,9 @@ export function toAccount(row, st) {
     status: st2,
     statusReason: st2 === 'active' ? '' : reason || '',
     canOpen: status === 'active' && !payLock && !checksWait && !plock,
-    canClose: status === 'active' || status === 'paused',
+    canClose: (status === 'active' || status === 'paused') && !stop,
+    /* 'halt' | 'pause' while an engine account takes no orders but cancels (server/pte/tradeapi.js state stop), else null */
+    stop,
     positionsCount: positions,
     ordersCount: orders,
     leverageCap: A && n(A.leverageCap) != null ? n(A.leverageCap) : null,

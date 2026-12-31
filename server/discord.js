@@ -571,6 +571,9 @@ async function postPayout(code) {
 async function postFunded(fundedId) {
   const a = await db.one(`SELECT a.id, a.parent_id, a.size, a.plan, a.kind, a.funded_at, u.discord_id, u.discord_share_wins, u.status ustatus FROM accounts a JOIN users u ON u.id=a.user_id WHERE ${REAL_USER} AND a.id=$1 AND a.kind='funded' AND a.parent_id IS NOT NULL AND a.comp IS NULL`, [fundedId]);
   if (!a || a.ustatus === 'banned' || !a.funded_at || new Date(a.funded_at) < (await since())) return 'skip';
+  // an engine funded account not open yet (core.activateFunded queues it): posted once it opens (core.fundedNote), never before,
+  // also not by the catch-up in tick()
+  { const e = await db.one("SELECT t.status FROM accounts x LEFT JOIN trade_accounts t ON t.fs_account=x.id WHERE x.id=$1 AND x.engine='pte' ORDER BY t.id DESC LIMIT 1", [a.id]); if (e && (!e.status || e.status === 'provisioning')) return 'skip'; }
   const c = await bot(); const ch = chan(c, 'payouts'); if (!ch) return 'skip';
   return postOnce('dc:funded:' + a.id, 'Just Funded post', async () => {
     const m = fundedMessage(a, a, await require('./core').catalog()); const f = await certFile('passed', a.parent_id, m.named);

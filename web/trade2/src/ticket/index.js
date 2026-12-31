@@ -461,7 +461,8 @@ function mountTicket(el, ctx, opts) {
     if (a.status === 'breached') return { ...out, label: 'Trading Stopped', dim: true, banner: banner('no', 'Account Breached', a.statusReason || 'This account is read only.') };
     if (a.status === 'passed') return { ...out, label: 'Evaluation Passed', dim: true, banner: banner('sk', 'Account Passed', a.statusReason || 'This account is read only.') };
     if (a.status === 'halted' && a.opening) return { ...out, label: openingName(a), dim: true, banner: banner(a.opening === 'setup' ? 'no' : 'wa', openingName(a), a.statusReason || '') };
-    if (a.status === 'halted') return { ...out, label: 'Trading Paused', dim: true, banner: banner('wa', 'Trading Paused', a.statusReason || 'Trading on this account is paused.') };
+    /* an engine halt (stop 'halt') says so; a full pause, a closed account or a liquidated Practice reads Trading Paused */
+    if (a.status === 'halted') { const w = a.stop === 'halt' ? 'Trading Halted' : 'Trading Paused'; return { ...out, label: w, dim: true, banner: banner('wa', w, a.statusReason || 'Trading on this account is paused.') }; }
     const t = tick || {};
     if (d.closeOnly) out.banner = banner('mu', 'Close Only', a.status === 'payout-review' ? 'Payout under review. You can cancel orders and reduce or close positions.' : (t.status === 'close-only' ? t.statusReason : a.statusReason) || 'You can reduce or close positions.');
     if (t.status === 'halted') return { ...out, label: 'Market Paused', dim: true, banner: banner('wa', 'Market Paused', t.statusReason || 'Orders, fills and triggers wait until it reopens.') };
@@ -643,7 +644,9 @@ function mountTicket(el, ctx, opts) {
       setText(h, r.help.chase || '');
       h.hidden = !r.help.chase;
       const note = !r.help.chase && d.chasePx && !d.ch.bad
-        ? 'Rests at the best ' + (d.long ? 'bid' : 'ask') + ' (now ' + fmtPrice(d.chasePx, m) + ') and moves ' + (d.long ? 'up' : 'down') + ' with it, never taking. ' + (caps.chaseHolds ? 'Never moves past ' : 'Stops past ') + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + ' or after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min.'
+        ? 'Rests at the best ' + (d.long ? 'bid' : 'ask') + ' (now ' + fmtPrice(d.chasePx, m) + ') and moves ' + (d.long ? 'up' : 'down') + ' with it, never taking. ' + (caps.chaseHolds
+          ? 'Cancelled after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min; never moves past ' + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + '.'
+          : 'Stops past ' + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + ' or after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min.')
         : '';
       put('chasenote', note);
       q('[data-k="chasenote"]').hidden = !note;
