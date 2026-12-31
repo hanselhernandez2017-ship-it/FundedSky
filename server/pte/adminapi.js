@@ -54,6 +54,12 @@ const OPEN = () => require('./opening');
 const runCheck = (by) => RECON().runNow({ by });
 const RUN_LEASE = 'pte.reconcile.request';
 const RUN_STALE_SEC = 120;
+// a check is going: asked for here (RUN_LEASE, taken before the run starts) or running under the run's own lease (the nightly too)
+async function checkRunning() {
+  const R = RECON();
+  const rows = await db.all("SELECT k, v->>'at' AS at FROM kv WHERE k = ANY($1)", [[RUN_LEASE, R.RUN_KEY]]);
+  return rows.some((x) => x.at && Date.now() - Date.parse(x.at) < (x.k === RUN_LEASE ? RUN_STALE_SEC : R.opts.runStaleSec) * 1000);
+}
 // How much a nightly difference matters, for the Reconciliation table. A severity the report already carries wins (lane B may add it).
 // high: money, status or an account that exists on one side only; medium: counts and records that should follow; low: the rest.
 const SEV_HIGH = /^(status|account phase|balance|payout|pending payout|approved payouts|missing on the engine|on the engine but not|provisioning failed|our cursor is ahead|closed here with engine events)/;
@@ -297,8 +303,7 @@ module.exports = function mount(r, h, deps = {}) {
   // GET /pte/reconcile: the last report (kv pte.reconcile.report) with a severity on each difference, and whether a check is running
   r.get('/pte/reconcile', h(async (req) => {
     needRead(req.user);
-    const [rep, run] = await Promise.all([RECON().report(), db.one("SELECT v->>'at' AS at FROM kv WHERE k=$1", [RUN_LEASE])]);
-    const running = !!(run && run.at && Date.now() - Date.parse(run.at) < RUN_STALE_SEC * 1000);
+    const [rep, running] = await Promise.all([RECON().report(), checkRunning()]);
     return { report: rep ? Object.assign({}, rep, { diffs: (Array.isArray(rep.diffs) ? rep.diffs : []).map((d) => Object.assign({}, d, { severity: severityOf(d) })) }) : null, running };
   }));
 
@@ -306,7 +311,7 @@ module.exports = function mount(r, h, deps = {}) {
   // time across instances (lease). Reads only: it changes no account. Audited pte.reconcile.run; the check writes pte.reconcile.
   r.post('/pte/reconcile/run', h(async (req, res) => {
     need(req.user, 'risk'); confirmed(req.body);
-    const L = await require('../lease').acquire(RUN_LEASE, { staleSec: RUN_STALE_SEC, maxSec: 900 });
+    const L = (await checkRunning()) ? null : await require('../lease').acquire(RUN_LEASE, { staleSec: RUN_STALE_SEC, maxSec: 900 });
     if (!L) bad('A check is already running. Its report shows here when it finishes.', 409);
     await core.audit(req.user.id, 'pte.reconcile.run', 'pte', { by: req.user.id });
     const go = async () => { const out = await runCheck(req.user.id); if (out && out.busy) await core.audit(req.user.id, 'pte.reconcile.run.busy', 'pte', {}).catch(() => {}); };

@@ -100,6 +100,17 @@ function feeOverrides(o) {
   return { groups, markets };
 }
 
+// The { maker, taker } pair an engine account with this AccountConfig pays in each fee group: with the profile, the group's
+// feePolicy override if it has one, else the profile's preset; without a profile, the account pair on every market
+function feesByClass(cfg) {
+  const c = isObj(cfg) ? cfg : {};
+  const flat = { maker: c.makerFeeRate, taker: c.takerFeeRate };
+  if (!isObj(c.tradingProfile) || c.tradingProfile.version !== P.VERSION) return { CRYPTO: flat, NON_CRYPTO: flat };
+  const rows = isObj(c.feePolicy) && Array.isArray(c.feePolicy.markets) ? c.feePolicy.markets : [];
+  const of = (g) => { const r = rows.find((x) => x && P.ofId(x.key) && P.ofId(x.key).fee === g); return r ? { maker: r.makerFeeRate, taker: r.takerFeeRate } : P.FEES[g]; };
+  return { CRYPTO: of('CRYPTO'), NON_CRYPTO: of('NON_CRYPTO') };
+}
+
 // config.tradingProfile and, when the volume screen still has to run, the resolve request
 function profileFor(o) {
   if (isObj(o.tradingProfile)) return { profile: JSON.parse(JSON.stringify(o.tradingProfile)), resolve: null };
@@ -276,4 +287,4 @@ function validate(c, vo = {}) {
   return out;
 }
 
-module.exports = { configFor, validate, ratio, dec, fromBps, levDiffs, feeOverrides, FUNDED_DRAWDOWN, CONFIG_KEYS, DEF };
+module.exports = { configFor, feesByClass, validate, ratio, dec, fromBps, levDiffs, feeOverrides, FUNDED_DRAWDOWN, CONFIG_KEYS, DEF };

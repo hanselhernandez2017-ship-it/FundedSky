@@ -1,20 +1,11 @@
 'use strict';
-/* v1 read endpoints of the fake engine: effectiveConfig, /stats, /daily and /rules/history, all worked out from the account's own
+/* v1 read endpoints of the fake engine: /stats, /daily and /rules/history, all worked out from the account's own
    fills and journal. POST /_fake/rules adds a rule change to the journal. Test tool only. */
 const { dec } = require('./state');
 
 const ALL = ['platform', 'reviewer', 'trader'];
 const sum = (list, f) => list.reduce((s, x) => s + Number(f(x) || 0), 0);
 const dayOf = (tsUs) => new Date(Math.floor(tsUs / 1000)).toISOString().slice(0, 10);
-
-/* the config with the documented defaults written out (integration guide, "Default rules") */
-function effective(a) {
-  const c = a.config || {};
-  return Object.assign({ drawdownType: 'STATIC', dailyLossAction: 'FAIL_ACCOUNT', payoutsEnabled: false, minTradingDays: 0, inactivityDays: 0,
-    newsBlackoutSeconds: 0, stalePriceGuard: false, advancedTrading: false, fundingMode: 'VENUE', breachExecution: 'BOOK', payoutRules: null,
-    dailyLossRate: null, maxDrawdownRate: null, profitTargetRate: null, fundedPayout: null, orderPolicy: null }, c,
-  { schedule: Object.assign({ timezone: 'UTC', dayStartMinute: 0, flatByMinute: null, weekdaysOnly: false }, c.schedule), rulesVersion: a.rulesVersion || 1 });
-}
 
 /* one row per UTC day with anything on it; dates of fills, funding, adjustments, payout approvals and day resets */
 function days(a) {
@@ -75,11 +66,11 @@ function mount(route, state) {
     if (b.code) data.code = b.code;
     if (b.detail) data.detail = b.detail;
     if (b.config) { data.config = b.config; data.previousConfig = a.config; }
-    if (type === 'RULES_APPLIED' && b.config) { a.config = b.config; a.rulesVersion = (a.rulesVersion || 1) + 1; }
+    if (type === 'RULES_APPLIED' && b.config) { a.config = b.config; a.current = JSON.parse(JSON.stringify(b.config)); a.rulesVersion = (a.rulesVersion || 1) + 1; }
     data.rulesVersion = a.rulesVersion || 1;
     state.push(a, type, data);
     return { status: 200, body: { ok: true } };
   });
 }
 
-module.exports = { mount, effective, stats, days };
+module.exports = { mount, stats, days };

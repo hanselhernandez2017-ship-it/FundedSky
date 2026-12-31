@@ -20,7 +20,7 @@ subject, the engine's defaults). `node tools/dev/pte-scale-sim.js` measures our 
 | `rest.js` | the v1 REST paths and the `/_fake/*` controls below |
 | `market.js` | book, ticker, trades, candles |
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
-| `reports.js` | `effectiveConfig`, `/stats`, `/daily`, `/rules/history`, `/_fake/rules` |
+| `reports.js` | `/stats`, `/daily`, `/rules/history`, `/_fake/rules` |
 | `rulecmd.js` | `POST /v1/accounts/{id}/rules` and `/rules/preview`: versions, the one scheduled change, pause / resume, market halts |
 | `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 

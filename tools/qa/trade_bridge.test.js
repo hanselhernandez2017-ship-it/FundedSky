@@ -221,6 +221,17 @@ T2('payouts: request holds through the engine (balance_after, quote.day, fee_ref
   assert.equal(keys.length, 4, keys.join(', '));
 });
 
+T2('bell: an adjustment that is a payout hold or return (data.payout) says nothing; another adjustment does', async () => {
+  const A = await buy();
+  const send = async (key, data) => {
+    const r = await db.one("INSERT INTO trade_events(acct_id,fs_account,kind,key,data) VALUES($1,$2,'adjusted',$3,$4) RETURNING id", [A.ta.id, A.id, 'adjusted:qa:' + A.id + ':' + key, JSON.stringify(data)]);
+    await B.deliverOne(r.id); await B.drain();
+    return (await db.one('SELECT count(*)::int n FROM notifications WHERE user_id=$1 AND title=$2', [A.uid, `Balance adjusted on ${A.id}`])).n;
+  };
+  assert.equal(await send('hold', { amount: -100, reason: 'Payout', key: 'fs-pay-1', payout: '1' }), 0);
+  assert.equal(await send('fix', { amount: 5, reason: 'Correction', key: 'adj-1' }), 1);
+});
+
 T2('reset: refused on a perps account (every path goes through core.resetAccount)', async () => {
   const A = await buy();
   await assert.rejects(db.tx((c) => core.resetAccount(c, A.id, A.uid, 0)), /cannot be reset/);

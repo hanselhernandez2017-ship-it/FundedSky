@@ -289,6 +289,9 @@ test('webhook inbox: journal row past a gap applied via REST and marked done; re
   assert.ok((await db.one('SELECT done_at FROM pte_inbox WHERE event_id=$1', [TAG + '-last'])).done_at, 'done once the cursor covers it');
   assert.equal(Number((await row(E.taId)).ext_seq), lastEv.sequence);
   assert.equal((await row(E.taId)).status, 'active');
+  // the sweep below must be a new one: a sweep already going (the runner of test 1 sweeps once its follow-all ends) would be
+  // returned as is, having read the table before these rows
+  await I.sweepInbox();
   await ins(TAG + '-old', j[0]);
   const f = fake.state.addFlag({ accounts: [E.ext], detector: 'copy_trading' });
   await ins(TAG + '-flag', { eventId: TAG + '-flag', tenantId: 'fake-tenant', accountId: E.ext, sequence: 0, type: 'RISK_FLAG', data: { id: f.id, detector: 'copy_trading', accounts: [E.ext] } });
@@ -297,7 +300,7 @@ test('webhook inbox: journal row past a gap applied via REST and marked done; re
   await I.sweepInbox();
   const rows = Object.fromEntries((await db.all('SELECT event_id, done_at, tries, error FROM pte_inbox WHERE event_id LIKE $1', [TAG + '%'])).map((r) => [r.event_id.slice(TAG.length + 1), r]));
   assert.ok(rows.old.done_at && !rows.old.error, 'already covered by the cursor');
-  assert.ok(rows.flag.done_at && rows.ping.done_at);
+  assert.ok(rows.flag.done_at && rows.ping.done_at, JSON.stringify(rows));
   assert.equal(rows.nobody.done_at, null); assert.equal(rows.nobody.tries, 1); assert.equal(rows.nobody.error, 'unknown account');
   const flag = await db.one('SELECT * FROM pte_flags WHERE flag_id=$1', [String(f.id)]);
   assert.ok(flag, 'flag_id is the engine id as text');

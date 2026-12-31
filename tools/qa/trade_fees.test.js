@@ -24,6 +24,7 @@ const db = require('../../server/db');
 const { HttpError } = require('../../server/util');
 const A = require('../../server/trade/adminapi');
 const ENG = require('../../server/trade/engine');
+const PC = require('../../server/pte/config');
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
 // ---------- pure ----------
@@ -141,6 +142,7 @@ test('a change is saved, audited (old -> new, who, reason), reaches the next fil
   assert.deepEqual(au[0].meta.from, { takerBps: 4.5, makerBps: 1.5, tradfiTakerBps: 2, tradfiMakerBps: 0.5 }); assert.deepEqual(au[0].meta.to, { takerBps: 4, makerBps: 1, tradfiTakerBps: 2, tradfiMakerBps: 0.5 });
   const g = await call('GET', '/fees', 'risk'); assert.equal(g.json.history[0].reason, 'match the market'); assert.equal(g.json.history[0].byId, U.admin.id);
   assert.equal(g.json.engine.next.takerFeeRate, '0.0004', 'new external-engine accounts would get the crypto pair');
+  assert.deepEqual([g.json.engine.next.tradfiTakerFeeRate, g.json.engine.next.tradfiMakerFeeRate], [PC.fromBps(g.json.tradfiTakerBps), PC.fromBps(g.json.tradfiMakerBps)], 'and the other pair');
   // 3. the very next fills (well inside the 30-second cache) pay the new rates, by class
   prices(); const f2 = (await E.placeOrder(acct, mkt({ market: 'BTC-PERP', side: 'sell', sz: 10 }))).fills[0];
   near(+f2.fee, +f2.sz * +f2.px * 4 / 1e4);

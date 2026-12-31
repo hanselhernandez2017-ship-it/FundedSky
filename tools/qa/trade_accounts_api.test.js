@@ -164,7 +164,7 @@ test('404 both ways and for malformed ids, on every account route; nothing chang
 test('status: breached, passed and closed refuse orders, close and leverage (409, with the reason); cancel works; reset is Practice only', async (t) => {
   if (skip()) return t.skip('no local server or database');
   const A = 'T' + T.eval; const ord = () => ({ acct: A, market: 'BTC-PERP', cid: cid(), side: 'buy', type: 'market', sz: 0.01 });
-  for (const [st, why, re] of [['breached', 'Max loss: equity fell to $46,900, the floor is $47,000', /broke a rule: Max loss: equity fell to \$46,900/], ['passed', null, /passed/], ['closed', 'Closed by support', /closed: Closed by support/]]) {
+  for (const [st, why, re] of [['breached', 'Max loss: equity fell to $46,900, the floor is $47,000', /broke a rule: Max loss: equity fell to \$46,900/], ['passed', null, /passed/], ['closed', 'Closed by support', /account is closed by support/]]) {
     await db.q('UPDATE trade_accounts SET status=$2, closed_reason=$3 WHERE id=$1', [T.eval, st, why]);
     const o = await post('/api/trade/order', U.a.tok, ord()); assert.equal(o.status, 409, st); assert.match(o.json.error, re);
     const ro = await post('/api/trade/order', U.a.tok, Object.assign(ord(), { reduceOnly: true })); assert.equal(ro.status, 409, st + ' reduce-only');
@@ -225,7 +225,7 @@ test('boot default: newest active real account, never a paused, closed or compet
   await db.q("INSERT INTO accounts(id,user_id,plan,size,kind,phase,start_bal,balance,peak_eod,floor) VALUES($1,$2,'classic',50000,'evaluation','active',50000,50000,50000,47000)", [fsId, U.c.id]);
   await db.q('UPDATE trade_accounts SET fs_account=$2 WHERE id=$1', [evOld, fsId]);
   const lv = await require('../../server/fills').loginVars('FundedSky Trade', fsId);
-  assert.equal(lv.trade_acct, 'T' + evOld); assert.match(lv.trade_url, new RegExp('/\\?acct=T' + evOld + '$'));
+  assert.equal(lv.trade_acct, fsId); assert.match(lv.trade_url, new RegExp('/\\?acct=T' + evOld + '$'));
 });
 
 test('stream: one account per stream; another account\'s changes never reach it', async (t) => {

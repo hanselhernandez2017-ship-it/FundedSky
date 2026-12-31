@@ -112,6 +112,8 @@ test.after(async () => {
 
 let A; let B;
 test('without PTE accounts the tick does nothing (no lease, no engine call)', async () => {
+  // a server that ran against this database leaves its tick lease behind (release keeps the row)
+  await db.q('DELETE FROM kv WHERE k=$1', [RC.LEASE_KEY]);
   const r = await RC.tick();
   assert.deepEqual(r, { skipped: 'no engine accounts' });
   assert.equal(await db.one('SELECT 1 FROM kv WHERE k=$1', [RC.LEASE_KEY]), null);
@@ -362,10 +364,10 @@ test('parity: every difference kind is reported with field, ours, engine and sev
   const dFill = await db.one(`INSERT INTO trade_fills(acct_id,epoch,market,side,px,sz,fee,liquidity,kind,realized,balance_after,ext_seq,created_at)
     SELECT acct_id,epoch,market,side,px,sz,1,liquidity,kind,2,balance_after,999999,created_at FROM trade_fills WHERE acct_id=$1 ORDER BY id LIMIT 1 RETURNING id`, [D.taId]);
   const dDay = await db.one('SELECT day, funding, trades FROM trade_days WHERE acct_id=$1 AND trades > 0 ORDER BY day LIMIT 1', [D.taId]);
-  const ecfg = acct(E.ext).config;
+  const ecfg = acct(E.ext).current;
   try {
     await db.q('UPDATE trade_accounts SET ext_cfg = ext_cfg || $2::jsonb, rules = jsonb_set(rules, \'{pte,limitBase}\', \'26000\'), day_start_equity = day_start_equity + 5 WHERE id=$1', [D.taId, JSON.stringify({ takerFeeRate: '0.0005' })]);
-    acct(E.ext).config = Object.assign({}, ecfg, { inactivityDays: 30 });
+    acct(E.ext).current = Object.assign({}, ecfg, { inactivityDays: 30 });
     await db.q('UPDATE trade_days SET funding = funding + 1, trades = 0 WHERE acct_id=$1 AND day=$2', [D.taId, dDay.day]);
     await db.q(`UPDATE trade_accounts SET rules = jsonb_set(jsonb_set(rules, '{lines,target}', '27100'), '{lines,max}', '22400'), day_start_at = now() - interval '1 day' WHERE id=$1`, [E.taId]);
     await db.q('UPDATE accounts SET balance = balance + 3, days_traded = days_traded + 1 WHERE id=$1', [E.fsId]);
@@ -389,7 +391,7 @@ test('parity: every difference kind is reported with field, ours, engine and sev
     assert.deepEqual(rep.severity, { money: 6, rule: 7, info: 3 });
     assert.equal(alerts.length, 1); assert.match(alerts[0], /nightly check: 13 differences/); assert.match(alerts[0], /\[money\]/); assert.doesNotMatch(alerts[0], /trading days/);
   } finally {
-    acct(E.ext).config = ecfg;
+    acct(E.ext).current = ecfg;
     await db.q('UPDATE trade_accounts SET ext_cfg=$2, rules=$3, day_start_equity=$4, day_start_at=$5 WHERE id=$1', [D.taId, JSON.stringify(keep.d.ext_cfg), JSON.stringify(keep.d.rules), keep.d.day_start_equity, keep.d.day_start_at]);
     await db.q('UPDATE trade_accounts SET rules=$2, day_start_at=$3 WHERE id=$1', [E.taId, JSON.stringify(keep.e.rules), keep.e.day_start_at]);
     await db.q('DELETE FROM trade_fills WHERE id=$1', [dFill.id]);

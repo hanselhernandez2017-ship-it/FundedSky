@@ -37,9 +37,9 @@
 // points per side, at most 2 decimals, maker never above taker in a pair. Not set = engine.js DEF (crypto 4.5 / 1.5, stocks, indices and commodities 2 / 0.5).
 // Each fill stores the fee it paid (trade_fills.fee), so a change never touches existing fills; events.emit('cfg') after the commit
 // makes the engine in this process drop its 30-second trade.cfg cache, so the next fill uses the new rates.
-// The external engine (server/pte/provision.js cfgOpts) reads the crypto pair (takerBps / makerBps) when it provisions a NEW engine
-// account and sends it as that account's one fee rate for every market (AccountConfig is immutable, and has no per-market fee), so
-// existing engine accounts keep the rates they were created with and the stocks pair does not reach the engine.
+// The external engine (server/pte/provision.js cfgOpts, config.js) is told both pairs when it provisions a NEW engine account: its
+// EVALUATION_V1 profile charges 0.045% / 0.015% on crypto and 0.020% / 0.005% on other markets, and feePolicy.markets overrides a
+// class whose pair here differs. AccountConfig is immutable, so existing engine accounts keep the rates they were created with.
 'use strict';
 
 const express = require('express');
@@ -339,13 +339,20 @@ function mount(app, deps = {}) {
     // The external engine, read only: what a NEW engine account is sent (provision.js cfgOpts over config.js DEF, as configFor does),
     // the rollout mode, and the rates existing engine accounts were created with (AccountConfig cannot change after creation)
     const PC = require('../pte/config'); let next = null; let mode = 'off';
-    try { const o = Object.assign({}, PC.DEF, await require('../pte/provision').cfgOpts(db())); next = { takerBps: o.takerBps, makerBps: o.makerBps, takerFeeRate: PC.fromBps(o.takerBps), makerFeeRate: PC.fromBps(o.makerBps) }; } catch (e) { next = null; }
+    try { const o = Object.assign({}, PC.DEF, await require('../pte/provision').cfgOpts(db())); next = {}; for (const k of FEE_KEYS) { next[k] = o[k]; next[k.replace('Bps', 'FeeRate')] = PC.fromBps(o[k]); } } catch (e) { next = null; }
     try { mode = (await require('../pte/adminapi').readMode(db())).mode; } catch (e) { mode = 'off'; }
-    const accts = await db().all(`SELECT ext_cfg->>'takerFeeRate' AS t, ext_cfg->>'makerFeeRate' AS m, count(*)::int AS n FROM trade_accounts
-      WHERE engine='pte' AND status NOT IN ('closed','breached') GROUP BY 1, 2 ORDER BY n DESC LIMIT 10`).catch(() => []);
+    const held = await db().all(`SELECT ext_cfg->>'takerFeeRate' AS t, ext_cfg->>'makerFeeRate' AS m, ext_cfg->'tradingProfile'->>'version' AS p,
+      ext_cfg->'feePolicy' AS f, count(*)::int AS n FROM trade_accounts WHERE engine='pte' AND status NOT IN ('closed','breached') GROUP BY 1, 2, 3, 4`).catch(() => []);
+    const bps = (v) => (v != null && v !== '' ? r4(+v * 1e4) : null); const byPair = new Map();
+    for (const x of held) {
+      const c = PC.feesByClass({ takerFeeRate: x.t, makerFeeRate: x.m, tradingProfile: x.p ? { version: x.p } : null, feePolicy: x.f });
+      const row = { takerBps: bps(c.CRYPTO.taker), makerBps: bps(c.CRYPTO.maker), tradfiTakerBps: bps(c.NON_CRYPTO.taker), tradfiMakerBps: bps(c.NON_CRYPTO.maker) };
+      const key = JSON.stringify(row); byPair.set(key, Object.assign(row, { n: x.n + (byPair.has(key) ? byPair.get(key).n : 0) }));
+    }
+    const accts = [...byPair.values()].sort((a, b) => b.n - a.n).slice(0, 10);
     return Object.assign({}, cur, { defaults: Object.fromEntries(FEE_KEYS.map((k) => [k, D[k]])), maxBps: FEE_MAX_BPS,
       history: hist.map((r) => ({ id: r.id, at: r.created_at, by: `${r.first || ''} ${r.last || ''}`.trim(), byId: r.actor_id, from: obj(r.meta).from || null, to: obj(r.meta).to || null, reason: obj(r.meta).reason || '' })),
-      engine: { mode, next, accounts: accts.map((a) => ({ takerBps: a.t != null && a.t !== '' ? r4(+a.t * 1e4) : null, makerBps: a.m != null && a.m !== '' ? r4(+a.m * 1e4) : null, n: a.n })) },
+      engine: { mode, next, accounts: accts },
       can: { write: !!u && u.role === 'admin' } });
   };
   R.get('/fees', h(async (req) => { needRead(req.user); return feesOut(req.user); }));
@@ -360,7 +367,7 @@ function mount(app, deps = {}) {
       const v = await lockKv(t, KEY_CFG); const from = feesOf(v);
       if (FEE_KEYS.every((k) => from[k] === to[k])) return { changed: false };
       Object.assign(v, to); await saveKv(t, KEY_CFG, v);
-      await auditIn(t, req.user.id, 'trade.fees', KEY_CFG, { from, to, reason, applies: 'new fills on SkyX; new external-engine accounts get the crypto pair; existing fills and engine accounts unchanged' });
+      await auditIn(t, req.user.id, 'trade.fees', KEY_CFG, { from, to, reason, applies: 'new fills on SkyX; new external-engine accounts get both pairs; existing fills and engine accounts unchanged' });
       return { changed: true, from };
     });
     if (out.changed) events.emit('cfg');

@@ -56,7 +56,7 @@ test('trade screen: list reads are throttled with a trailing read; the account c
 
 test('trade order: size, price, TP and SL must be numbers or number text', () => {
   const E = read('server', 'trade', 'engine.js');
-  assert.match(E, /const num = \(v\) => \(typeof v === 'number' \|\| \(typeof v === 'string' && v\.trim\(\) !== ''\) \? \+v : NaN\);/);
+  assert.match(E, /const num = \(v\) => \(typeof v === 'number' \|\| \(typeof v === 'string' && NUMTXT\.test\(v\)\) \? \+v : NaN\);/);
   assert.match(E, /const sz0 = num\(b\.sz\);/); assert.match(E, /const p = num\(b\.px\);/);
 });
 

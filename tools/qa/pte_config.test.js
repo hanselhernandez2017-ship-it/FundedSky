@@ -101,6 +101,15 @@ test('the catalog has exactly the plans the Plans table lists, and none has a mi
   }
 });
 
+test('feesByClass: the pair an engine account pays per fee group (profile preset, feePolicy override, or the flat pair without a profile)', () => {
+  const { feesByClass } = require('../../server/pte/config'); const flat = { makerFeeRate: '0.00015', takerFeeRate: '0.00045' };
+  assert.deepEqual(feesByClass(flat), { CRYPTO: { maker: '0.00015', taker: '0.00045' }, NON_CRYPTO: { maker: '0.00015', taker: '0.00045' } });
+  const p = Object.assign({ tradingProfile: { version: 'EVALUATION_V1' } }, flat);
+  assert.deepEqual([feesByClass(p).CRYPTO.taker, feesByClass(p).NON_CRYPTO.taker, feesByClass(p).NON_CRYPTO.maker], ['0.00045', '0.0002', '0.00005']);
+  const o = feesByClass(Object.assign({ feePolicy: { markets: [{ key: 'AAPLUSDT-PERP', makerFeeRate: '0.0001', takerFeeRate: '0.0003' }] } }, p));
+  assert.deepEqual([o.CRYPTO.taker, o.NON_CRYPTO.taker], ['0.00045', '0.0003']);
+});
+
 test('1-Step evaluation, every plan and size: exact config snapshot from DECISIONS.md', () => {
   for (const plan of Object.keys(DECISIONS)) for (const size of SIZES) {
     const D = DECISIONS[plan].one; const out = configFor(snap(plan, size, 'evaluation'));

@@ -54,7 +54,7 @@ async function account(engine) {
   const id = await db.tx((c) => core.createAccount(c, { userId: u.id, plan: 'classic', size: 25000, orderId: od.id, platform: 'FundedSky Trade', addons: [] })); FSIDS.push(id);
   let ta = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
   if (engine === 'pte') {
-    const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); const rq = await PV.requestFor(db, a, ta.rules); await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
+    const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); const rq = await PV.requestFor(db, a, ta.rules); rq.body = (await PV.resolveBody(rq.body)).body; await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
     await db.q("UPDATE trade_accounts SET engine='pte', ext_id=$2, status='active' WHERE id=$1", [ta.id, rq.body.accountId]); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [id]);
   } else await db.q("UPDATE trade_accounts SET engine='fs', ext_id=NULL, status='active' WHERE id=$1", [ta.id]);
   ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]);
