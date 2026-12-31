@@ -2,6 +2,7 @@
 /* REST routes of the fake engine: the v1 paths from the OpenAPI file, plus /_fake/* test controls (no auth).
    Book, ticker, trades and candles are in market.js; /v1/webhook* is in hooks.js; /v1/ws is in ws.js. */
 const { Fail, dec, fakeLogoSvg, colourOf } = require('./state');
+const reports = require('./reports');
 
 const ALL = ['platform', 'reviewer', 'trader'];
 const PLATFORM = ['platform'];
@@ -30,7 +31,7 @@ module.exports = function rest(route, state) {
     accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
-    createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
+    createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a), effectiveConfig: reports.effective(a),
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -68,6 +69,8 @@ module.exports = function rest(route, state) {
     minQty: i.minQty, maxLeverage: i.maxLeverage, maintenanceMarginTiers: [{ upTo: null, rate: '0.005' }], status: i.listStatus || i.status, markPrice: dec(i.price),
     ...Object.fromEntries(LOGO_FIELDS.filter((k) => i[k] != null).map((k) => [k, i[k]])),
   }))));
+
+  reports.mount(route, state);
 
   route('POST', '/v1/accounts', PLATFORM, (c) => state.createAccount(c.body));
   route('GET', '/v1/accounts', ALL, (c) => {

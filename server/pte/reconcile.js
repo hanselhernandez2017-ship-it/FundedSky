@@ -21,12 +21,16 @@
 //                  rules.lines.max, trade_days with trades): database only, every account
 //                - status (trade_accounts.status, ext_status, accounts.phase), balance, and for an account that no longer trades here
 //                  no open engine positions and engine equity = the closed balance shown
-//                - the config the engine holds (Account.config, defaults omitted) against ext_cfg as sent, field by field
+//                - the rules the engine runs (Account.effectiveConfig: defaults expanded) against ext_cfg as sent plus the documented
+//                  defaults, field by field; without effectiveConfig, Account.config (defaults omitted) against ext_cfg
 //                - initialBalance / limitBase against rules.pte, and the lines from them: target = initialBalance +
 //                  profitTargetRate x limitBase, static max loss = initialBalance - maxDrawdownRate x limitBase (opts.lineTol)
 //                - day_start_equity against the engine's newest DAY_ROLLED (events read back, moved by later adjustments and
 //                  payouts as ingest does), and day_start_at today (UTC) on an active or paused account
-//                - trading days, fees, funding and realized P&L (grossProfit - grossLoss) against GET /v1/accounts/{id}/stats
+//                - trading days (UTC days with fills), fees, funding and realized P&L (stats.realizedPnl) against
+//                  GET /v1/accounts/{id}/stats and /daily?includeInactive=true
+//                - the engine's own sums: balanceChange = netPnlWithFunding + balanceAdjustments - payoutDebits (lifetime and each
+//                  day), the days adding up to the lifetime figure, and initialBalance + balanceChange = balance
 //                - fills count (engine fills up to our cursor vs trade_fills) and payouts (per payoutId: status and amount)
 //                Tenant wide: the engine's pending payouts and liabilities totals against ours; engine accounts we do not know;
 //                dead webhook deliveries; provisioning rows that are late or failed.
@@ -48,7 +52,7 @@
 //     deadDeliveries, errors: [text], notes: [text] }
 //   field: provisioning, account, extId, lastSequence, cursor, status, extStatus, phase, balance, equity, positions, config,
 //   config.<AccountConfig key>, initialBalance, limitBase, lines.target, lines.max, dayStartEquity, dayStartAt, tradingDays, fees,
-//   funding, realized, fills, payout, payout.status, payout.amount, payouts.approved, payouts.review, webhooks.dead,
+//   funding, realized, stats.balanceChange, balanceChange, daily.balanceChange, daily.total, fills, payout, payout.status, payout.amount, payouts.approved, payouts.review, webhooks.dead,
 //   dashboard.balance, dashboard.floor, dashboard.tradingDays.
 //
 // The tick is off (nothing read, nothing written) while there is no engine 'pte' trade account; runNow() then reads nothing from the
@@ -68,7 +72,7 @@ const LEASE_KEY = 'pte.reconcile';
 const RUN_KEY = 'pte.reconcile.run';
 const opts = {
   everyMs: 5 * 60 * 1000, firstMs: 60 * 1000, leaseStaleSec: 280, lagGraceMs: 120 * 1000, payStuckMin: 15, provStuckMin: 10,
-  repairMax: 20, repairEveryMs: 4 * 60 * 1000, nightlyHourUtc: 3, closedGraceMin: 10, pageLimit: 500, maxPages: 200, fillPage: 1000, fillPages: 50, payQuietMin: 15, keepDiffs: 200,
+  repairMax: 20, repairEveryMs: 4 * 60 * 1000, nightlyHourUtc: 3, closedGraceMin: 10, pageLimit: 500, maxPages: 200, fillPage: 1000, fillPages: 50, dailyLimit: 3660, payQuietMin: 15, keepDiffs: 200,
   ingestStaleSec: 120, tol: 0.005, lineTol: 0.01, nightlyRps: 5, eventPage: 1000, eventPages: 10, runStaleSec: 120, now: () => Date.now()
 };
 const deps = {
@@ -214,7 +218,7 @@ const PAY_STATUS = { review: ['REQUESTED'], approved: ['APPROVED'], rejected: ['
 const SEV_ORDER = { money: 0, rule: 1, info: 2 };
 // Config fields by severity (the rest are 'rule'). The engine records a config with default values omitted (AccountConfigRecord):
 // a field that is absent on one side and false, 0, empty or the documented default on the other is the same.
-const CFG_MONEY = ['makerFeeRate', 'takerFeeRate', 'feePerContract', 'microFeePerContract', 'payoutsEnabled', 'profitShareRate', 'payoutRules'];
+const CFG_MONEY = ['makerFeeRate', 'takerFeeRate', 'feePerContract', 'microFeePerContract', 'payoutsEnabled', 'profitShareRate', 'payoutRules', 'fundedPayout', 'feePolicy', 'fundingMode'];
 const CFG_INFO = ['phase'];
 const CFG_DEFAULTS = { drawdownType: 'STATIC', dailyLossAction: 'FAIL_ACCOUNT' };
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -229,6 +233,43 @@ function sameCfg(a, b, dflt) {
   if (numLike(a) && numLike(b)) { const x = Number(a); const y = Number(b); return Math.abs(x - y) <= 1e-12 * Math.max(1, Math.abs(x)); }
   if (isObj(a) || isObj(b)) { const A = isObj(a) ? a : {}; const B = isObj(b) ? b : {}; return [...new Set([...Object.keys(A), ...Object.keys(B)])].every((k) => sameCfg(A[k], B[k])); }
   return JSON.stringify(a) === JSON.stringify(b);
+}
+// Account.effectiveConfig is the rules the engine runs, with every default written out (integration guide, "Default rules"). Expected:
+// what we sent, and for a field we did not send, the documented default. EFF_RULES: fields that switch a rule or a charge on, so a value
+// there that we never sent is a difference. Fields outside both lists that we did not send (schedule, maxOpenOrders, rulesVersion,
+// defaultPolicies, usesOrderPolicy, microContractWeight ...) are the engine's own settings and are not judged.
+const EFF_DEFAULTS = { drawdownType: 'STATIC', dailyLossAction: 'FAIL_ACCOUNT', fundingMode: 'VENUE', breachExecution: 'BOOK', marginMode: 'CROSS' };
+const EFF_RULES = ['payoutsEnabled', 'profitShareRate', 'payoutRules', 'fundedPayout', 'feePerContract', 'microFeePerContract', 'feePolicy',
+  'dailyLossRate', 'dailyLossAmount', 'maxDrawdownRate', 'maxDrawdownAmount', 'profitTargetRate', 'profitTargetAmount', 'trailingLockProfit', 'uncappedTrailing',
+  'minTradingDays', 'inactivityDays', 'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'maxContracts', 'maxContractsBeforePayout', 'maxDepthShare',
+  'maxPositionNotional', 'stalePriceGuard', 'advancedTrading', 'tradingProfile', 'orderPolicy', 'programPolicy', 'entryPolicy', 'behaviorPolicy', 'competitionWindow'];
+// Blocks where a value added inside them is judged too; in the others only what we sent is compared (the engine fills in the rest)
+const EFF_WHOLE = ['schedule', 'payoutRules'];
+// sent is held: every field we sent, at any depth. Lists of ids compare in any order, lists of markets by instrumentId.
+function covers(sent, held, dflt) {
+  if (unset(sent, dflt) && unset(held, dflt)) return true;
+  if (Array.isArray(sent)) {
+    if (!Array.isArray(held) || held.length !== sent.length) return false;
+    if (sent.every((x) => !isObj(x))) return JSON.stringify(sent.map(String).sort()) === JSON.stringify(held.map(String).sort());
+    return sent.every((x, i) => covers(x, x && x.instrumentId ? held.find((h) => h && h.instrumentId === x.instrumentId) : held[i]));
+  }
+  if (isObj(sent)) return isObj(held) && Object.keys(sent).every((k) => covers(sent[k], held[k]));
+  return sameCfg(sent, held, dflt);
+}
+// -> [{ key, sent, held }] where the rules the engine runs differ from what we expect
+function effectiveDiffs(sent, eff) {
+  const out = [];
+  for (const k of [...new Set([...Object.keys(sent), ...EFF_RULES, ...Object.keys(EFF_DEFAULTS)])].sort()) {
+    const dflt = EFF_DEFAULTS[k];
+    const same = sent[k] === undefined ? unset(eff[k], dflt) : EFF_WHOLE.includes(k) ? sameCfg(sent[k], eff[k], dflt) : covers(sent[k], eff[k], dflt);
+    if (!same) out.push({ key: k, sent: sent[k], held: eff[k] });
+  }
+  return out;
+}
+// lifetime (stats) or one day (daily): what the balance moved by, from its parts; null when the engine does not send them all
+function balanceParts(x) {
+  const [n, a, p, c] = ['netPnlWithFunding', 'balanceAdjustments', 'payoutDebits', 'balanceChange'].map((k) => num(x && x[k]));
+  return [n, a, p, c].includes(null) ? null : { want: r8(n + a - p), got: c };
 }
 const show = (v) => (v === undefined || v === null ? null : isObj(v) || Array.isArray(v) ? JSON.stringify(v).slice(0, 200) : v);
 const r2 = (v) => Math.round(Number(v) * 100) / 100;
@@ -312,6 +353,7 @@ async function compare(L, meta) {
       (SELECT COALESCE(sum(f.realized),0) FROM trade_fills f WHERE f.acct_id=t.id AND f.ext_seq IS NOT NULL) AS realized,
       (SELECT COALESCE(sum(d.funding),0) FROM trade_days d WHERE d.acct_id=t.id) AS funding,
       (SELECT count(*)::int FROM trade_days d WHERE d.acct_id=t.id AND d.trades > 0) AS days,
+      (SELECT array_agg(DISTINCT to_char(f.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')) FROM trade_fills f WHERE f.acct_id=t.id AND f.ext_seq IS NOT NULL) AS fill_dates,
       EXISTS (SELECT 1 FROM accounts k WHERE k.parent_id=a.id) AS kid
     FROM trade_accounts t LEFT JOIN accounts a ON a.id=t.fs_account WHERE t.engine='pte' ORDER BY t.id`);
   const pays = await db.all(`SELECT x.id, x.acct_id, x.ext_acct, x.ext_payout_id, x.status, x.amount, x.created_at, x.updated_at, p.code, p.status AS pstatus
@@ -366,8 +408,9 @@ async function compare(L, meta) {
       continue;
     }
     // per-account figures read now (stats, events) are compared only when the account did not move during the check
-    let stats = null; let roll = null;
+    let stats = null; let daily = null; let roll = null;
     try { stats = await nget('/v1/accounts/' + r.ext_id + '/stats'); if (!isObj(stats)) { stats = null; rep.errors.push(`Stats on ${r.ext_id}: not an object.`); } } catch (err) { rep.errors.push(`Stats on ${r.ext_id}: ${errText(err)}`); }
+    try { daily = await nget('/v1/accounts/' + r.ext_id + '/daily', { includeInactive: true, limit: opts.dailyLimit }); if (!Array.isArray(daily)) { daily = null; rep.errors.push(`Daily results on ${r.ext_id}: not a list.`); } } catch (err) { rep.errors.push(`Daily results on ${r.ext_id}: ${errText(err)}`); }
     try { roll = await sinceRoll(r.ext_id, last); } catch (err) { rep.errors.push(`Events on ${r.ext_id}: ${errText(err)}`); }
     if (roll && roll.moved) { rep.behind.push({ ext: r.ext_id, fs: r.fs_account, cursor, engine: last, moved: true }); continue; }
     rep.compared++;
@@ -385,15 +428,16 @@ async function compare(L, meta) {
       else if (num(e.equity) !== null && differ(r.balance, e.equity)) diff(base, 'equity', 'money', `engine equity differs from the closed balance shown (account ${r.status} here)`, num(r.balance), num(e.equity));
     }
 
-    // config held by the engine against the config we sent (ext_cfg)
-    const held = isObj(e.config) ? e.config : null; const sent = isObj(r.ext_cfg) ? r.ext_cfg : null;
-    if (!sent) diff(base, 'config', 'info', 'no engine config recorded here (ext_cfg)', null, held ? 'held' : null);
+    // the rules the engine runs against the config we sent (ext_cfg): effectiveConfig when the engine gives it, else the stored config
+    const eff = isObj(e.effectiveConfig) ? e.effectiveConfig : null;
+    const held = eff || (isObj(e.config) ? e.config : null); const sent = isObj(r.ext_cfg) ? r.ext_cfg : null;
+    if (e.effectiveConfig === null) diff(base, 'config', 'rule', 'engine cannot read this account\'s rules (effectiveConfig is empty)', sent ? 'sent' : null, null);
+    else if (!sent) diff(base, 'config', 'info', 'no engine config recorded here (ext_cfg)', null, held ? 'held' : null);
     else if (!held) diff(base, 'config', 'rule', 'engine sent no config', 'sent', null);
     else {
-      for (const k of [...new Set([...Object.keys(sent), ...Object.keys(held)])].sort()) {
-        if (sameCfg(sent[k], held[k], CFG_DEFAULTS[k])) continue;
-        diff(base, 'config.' + k, CFG_MONEY.includes(k) ? 'money' : CFG_INFO.includes(k) ? 'info' : 'rule', `engine config ${k}${sent[k] === undefined ? ' (not sent by FundedSky)' : ''}`, show(sent[k]), show(held[k]));
-      }
+      const found = eff ? effectiveDiffs(sent, eff) : [...new Set([...Object.keys(sent), ...Object.keys(held)])].sort()
+        .filter((k) => !sameCfg(sent[k], held[k], CFG_DEFAULTS[k])).map((k) => ({ key: k, sent: sent[k], held: held[k] }));
+      for (const x of found) diff(base, 'config.' + x.key, CFG_MONEY.includes(x.key) ? 'money' : CFG_INFO.includes(x.key) ? 'info' : 'rule', `engine config ${x.key}${x.sent === undefined ? ' (not sent by FundedSky)' : ''}`, show(x.sent), show(x.held));
     }
     // the bases our lines are worked out from (ingest rules.pte) and the lines themselves, from the config the engine holds
     const S = isObj(r.rules) ? r.rules : {}; const P = isObj(S.pte) ? S.pte : {};
@@ -417,15 +461,37 @@ async function compare(L, meta) {
       if (want && differ(r.day_start_equity, want.value)) diff(base, 'dayStartEquity', 'rule', 'day start equity (daily loss base)', num(r.day_start_equity), want.value);
       if (trading && (!r.day_start_at || new Date(r.day_start_at).getTime() < today0)) diff(base, 'dayStartAt', 'rule', 'day start not moved today (Daily Loss Left uses an old base)', iso(r.day_start_at), want && want.at ? iso(want.at) : null);
     }
-    // trading days, fees, funding and realized P&L against the engine's statistics
+    // trading days, fees, funding and realized P&L against the engine's statistics and daily results. A trading day is a UTC day
+    // with a fill; funding, adjustment and payout days without one do not count. The daily results are compared date by date with
+    // the UTC dates of our fills, the statistics' count with the days the rules count here (trade_days).
+    const filled = daily ? daily.filter((d) => d && num(d.fills) > 0).map((d) => String(d.date)) : null;
+    const ourDates = r.fill_dates || [];
+    const dates = filled === null ? [] : filled.filter((d) => !ourDates.includes(d)).concat(ourDates.filter((d) => !filled.includes(d))).sort();
+    const byStats = stats ? num(stats.tradingDays) : null; const offStats = byStats !== null && byStats !== Number(r.days);
+    if (dates.length || offStats) {
+      diff(base, 'tradingDays', minDays(r) ? 'rule' : 'info', `trading days${dates.length ? ` (differ on ${dates.slice(0, 5).join(', ')}${dates.length > 5 ? ' and more' : ''})` : ''}`,
+        offStats ? Number(r.days) : ourDates.length, offStats ? byStats : filled.length);
+    }
     if (stats) {
-      if (num(stats.tradingDays) !== null && num(stats.tradingDays) !== Number(r.days)) diff(base, 'tradingDays', minDays(r) ? 'rule' : 'info', 'trading days', Number(r.days), num(stats.tradingDays));
       if (num(stats.fees) !== null && differ(r.fees, stats.fees)) diff(base, 'fees', 'money', 'fees (all time)', r8(r.fees), num(stats.fees));
       if (num(stats.funding) !== null && differ(r.funding, stats.funding)) diff(base, 'funding', 'money', 'funding (all time)', r8(r.funding), num(stats.funding));
-      // realized P&L = grossProfit - grossLoss (grossLoss read as a size, whichever sign the engine sends it with)
-      if (num(stats.grossProfit) !== null && num(stats.grossLoss) !== null) {
-        const real = r8(num(stats.grossProfit) - Math.abs(num(stats.grossLoss)));
-        if (differ(r.realized, real)) diff(base, 'realized', 'money', 'realized P&L (all time, before fees)', r8(r.realized), real);
+      // realized P&L before fees; an engine that does not send it: grossProfit - grossLoss (grossLoss read as a size, either sign)
+      const real = num(stats.realizedPnl) !== null ? r8(stats.realizedPnl) : num(stats.grossProfit) !== null && num(stats.grossLoss) !== null ? r8(num(stats.grossProfit) - Math.abs(num(stats.grossLoss))) : null;
+      if (real !== null && differ(r.realized, real)) diff(base, 'realized', 'money', 'realized P&L (all time, before fees)', r8(r.realized), real);
+    }
+    // the engine's own sums
+    const total = stats ? balanceParts(stats) : null;
+    if (total) {
+      if (differ(total.got, total.want)) diff(base, 'stats.balanceChange', 'money', 'engine balance change does not add up (net with funding + adjustments - payouts)', total.want, total.got);
+      if (ib !== null && num(e.balance) !== null && differ(ib + total.got, e.balance)) diff(base, 'balanceChange', 'money', 'engine balance is not its initial balance plus its balance change', r8(ib + total.got), num(e.balance));
+    }
+    if (daily) {
+      const parts = daily.map((d) => ({ date: d && d.date, p: balanceParts(d) }));
+      const off = parts.filter((x) => x.p && differ(x.p.got, x.p.want));
+      if (off.length) diff(base, 'daily.balanceChange', 'money', `engine daily balance change does not add up on ${off.slice(0, 5).map((x) => x.date).join(', ')}${off.length > 5 ? ' and more' : ''}`, off[0].p.want, off[0].p.got);
+      if (total && daily.length < opts.dailyLimit && parts.every((x) => x.p)) {
+        const summed = r8(parts.reduce((s, x) => s + x.p.got, 0));
+        if (differ(summed, total.got)) diff(base, 'daily.total', 'money', 'engine days do not add up to its lifetime balance change', summed, total.got);
       }
     }
     try {
@@ -556,4 +622,4 @@ function stop() {
 }
 function _reset() { stopped = false; }
 
-module.exports = { start, stop, tick, run, stuck, lagCheck, nightly, runNow, report, configure, opts, REPORT_KEY, LEASE_KEY, RUN_KEY, _reset, _dayBaseFrom: dayBaseFrom, _sameCfg: sameCfg };
+module.exports = { start, stop, tick, run, stuck, lagCheck, nightly, runNow, report, configure, opts, REPORT_KEY, LEASE_KEY, RUN_KEY, _reset, _dayBaseFrom: dayBaseFrom, _sameCfg: sameCfg, effectiveDiffs };

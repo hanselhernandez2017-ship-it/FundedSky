@@ -399,6 +399,21 @@ test('parity: every difference kind is reported with field, ours, engine and sev
   assert.deepEqual((await RC.nightly()).diffs, [], 'clean again once put back');
 });
 
+test('v1: effectiveConfig is judged with its defaults; the engine sums and daily results are checked', async () => {
+  const sent = { phase: 'challenge', makerFeeRate: '0.00015', dailyLossRate: '0.04', orderPolicy: { maxOpenOrders: 50 }, tradingProfile: { version: 'EVALUATION_V1', thinInstrumentIds: ['b', 'a'] } };
+  const eff = Object.assign({}, sent, { drawdownType: 'STATIC', dailyLossAction: 'FAIL_ACCOUNT', fundingMode: 'VENUE', breachExecution: 'BOOK', rulesVersion: 1, microContractWeight: '1', payoutRules: null,
+    schedule: { timezone: 'UTC', flatByMinute: null }, orderPolicy: { maxOpenOrders: 50, marketSlippageRate: '0.05' }, tradingProfile: { version: 'EVALUATION_V1', thinInstrumentIds: ['a', 'b'], thinMaxLeverage: 3 } });
+  const keys = (e) => RC.effectiveDiffs(sent, e).map((x) => x.key);
+  assert.deepEqual(keys(eff), []);
+  assert.deepEqual(keys(Object.assign({}, eff, { dailyLossRate: '0.05', inactivityDays: 30, breachExecution: 'MARK', orderPolicy: { maxOpenOrders: 200 } })), ['breachExecution', 'dailyLossRate', 'inactivityDays', 'orderPolicy']);
+  statsPatch.set(D.ext, { realizedPnl: '12345', netPnlWithFunding: '1', balanceAdjustments: '2', payoutDebits: '0', balanceChange: '7' });
+  try {
+    const rep = await RC.nightly();
+    assert.deepEqual(of(rep, D), ['balanceChange money', 'daily.total money', 'realized money', 'stats.balanceChange money'], JSON.stringify(rep.diffs));
+    assert.equal(rep.diffs.find((d) => d.field === 'realized').engine, 12345);
+  } finally { statsPatch.clear(); }
+});
+
 test('parity: info alone is reported, not alerted; a minimum-days rule makes trading days a rule; money alerts once a day per set, Run Check Now included', async () => {
   alerts.length = 0;
   statsPatch.set(D.ext, { tradingDays: 7 });
