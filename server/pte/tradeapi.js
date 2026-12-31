@@ -108,6 +108,8 @@ function defaults() {
     api: () => require('../trade/api'),
     // the engine's own per-market restrictions (close-only / halt on one market or on all; server/pte/restrict.js)
     restrict: () => require('./restrict'),
+    // Risk Settings on the engine (server/pte/personal.js)
+    personal: () => require('./personal'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
     syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000, log: (m) => console.error(m),
@@ -172,6 +174,8 @@ function create(deps) {
       INSTRUMENT_NOT_TRADABLE: [`${label} is not available right now.`, 409],
       MARKET_CLOSED: [`${label} is not available right now.`, 409],
       TRADING_HALTED: [POL.MSG.halted, 409],
+      PERSONAL_PAUSED: ['New trades are locked by your risk settings. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
+      PERSONAL_TRADE_LIMIT: ['New trades are locked by your Max Trades Per Day until 00:00 UTC. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
       CLOSE_ONLY_MODE: ['This account is paused (close-only mode). You can close positions and cancel orders, but not open new ones.', 409],
       TRADING_PAUSED: ['This account is paused. You can close positions and cancel orders, but not open new ones.', 409],
       ACCOUNT_LOCKED: ['This account cannot trade right now.', 409],
@@ -437,6 +441,10 @@ function create(deps) {
       fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: R2.dseSrc === 'engine' ? R.utcMidnight(new Date()).toISOString() : row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
       lines: R2.k.lines, left: R2.k.left, rules: R2.view, tradingDays: d ? d.n : 0, minDays: R2.view && +(row.rules || {}).minDays > 0 ? +row.rules.minDays : null,
       engine: 'pte', caps: CAPS, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
+    // Risk Settings as the engine confirms them; today's figures only from the engine's own day start equity
+    const sod = L && acc.risk && typeof acc.risk === 'object' ? num(acc.risk.startOfDayEquity) : null;
+    acct.personal = await o.personal().view(row, { kind: row.kind, sod, equity: s.equity, balance: s.balance, positions: s.positions.length, dll: (row.rules || {}).dll, maxLine: R2.k.lines.max, dayStartEquity: R2.dse })
+      .catch((err) => { console.error('[pte] personal view T' + row.id, err.message); return { available: false }; });
     const fee = (v, d0) => (num(v) != null ? r6(num(v) * 1e4) : d0);
     return { acct, sum: s, orders: ordersOut(row, open), fees: { taker: fee((acc.config || {}).takerFeeRate, c.takerBps), maker: fee((acc.config || {}).makerFeeRate, c.makerBps) },
       defaultLev: 100, minNotional: c.minNotional, markets: e.marketStatus() };
@@ -1187,7 +1195,7 @@ function create(deps) {
   }
 
   return {
-    CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
+    CAPS, POS, handles, touch: (id) => touch(id), state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
     limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, trimOpen, remark, events: bus, _cancellingSize: () => cancelling.size,
     markets, ticker, book, trades, candles, sparkBars, stream, effective, copyPositions: guard(copyPositions), copyBook: guard(copyBook), copyOpenMarkets: guard(copyOpenMarkets), asCopy
   };

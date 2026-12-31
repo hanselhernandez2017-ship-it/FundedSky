@@ -296,7 +296,7 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
-  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); }
+  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); } try { Object.assign(plocks, await require('./pte/personal').lockRows(Object.values(tas).filter((t) => t.engine === 'pte').map((t) => t.id))); } catch (e) { console.error('trader engine locks', e.message); }
   // engine (PTE) accounts: live equity and open positions from the engine (short cache; unreadable -> not live, see liveEquity)
   const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads

@@ -414,6 +414,7 @@ class State extends EventEmitter {
     }
     const inst = this.instrument(body.instrumentId);
     this.usedIds(a, cid);
+    this.personalGate(a, reduceOnly, cid);
     const no = (code) => this.reject(a, 'ORDER_REJECTED', code, { clientOrderId: cid });
     this.tradable(a, inst, reduceOnly, cid);
     this.checkQty(a, inst, qty, cid);
@@ -518,6 +519,7 @@ class State extends EventEmitter {
     a.balance = round(a.balance + realized - fee);
     /* v1: the closed-balance peak is sampled after fees at every position reduction (partial closes and reversals too) */
     if (before && Math.sign(before) !== sign) a.peakClosed = Math.max(a.peakClosed, a.balance);
+    this.personalFill(a, o, before, after);
     a.days.add(a.tradingDay);
     o.filledQty = round(o.filledQty + qty);
     o.updatedTsUs = nowUs();
@@ -655,6 +657,7 @@ class State extends EventEmitter {
   }
 
   checkRules(a) {
+    this.checkPersonal(a);
     if (a.status !== 'ACTIVE') return;
     const c = a.config, equity = this.equity(a);
     if (c.drawdownType === 'TRAILING') a.peak = Math.max(a.peak, equity);
@@ -717,6 +720,7 @@ class State extends EventEmitter {
     a.paused = false;
     a.dayStart = Math.max(a.balance, this.equity(a));
     a.sodBalance = a.balance; a.sodEquity = this.equity(a);
+    this.personalRoll(a);
     if (a.config.drawdownType === 'EOD_TRAILING') a.peak = Math.max(a.peak, a.balance);
     this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance), previousDay: this.dayTotals(a, a.tradingDay - 1) });
     this.checkRules(a);
@@ -899,5 +903,7 @@ class State extends EventEmitter {
     return { id, status: f.status };
   }
 }
+
+require('./personal')(State, Fail);
 
 module.exports = { ENGINE_BASES, fakeLogoSvg, colourOf, State, Fail, dec, round, CONFIG_KEYS, PROFILE };
