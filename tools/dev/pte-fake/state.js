@@ -278,7 +278,12 @@ class State extends EventEmitter {
       initialBalance: initial, limitBase: initial, baseline: initial, balance: initial, createdTsUs: nowUs(), updatedTsUs: nowUs(),
       journal: [], positions: new Map(), orders: new Map(), fills: [], payouts: [], adjustments: new Map(), equityPoints: [],
       mode: 'OPEN', dayStart: initial, peak: initial, tradingDay: 1, days: new Set(), paused: false,
+      /* CLOSED_BALANCE_TRAILING (guide "Closed balance drawdown"): working peak of the closed balance, the attained floor and the
+         reporting peak (risk.peakClosedBalance); see cbtSample and adjust */
+      cbt: null,
     };
+    if (c.drawdownType === 'CLOSED_BALANCE_TRAILING') a.cbt = { peak: initial, floor: null, peakClosed: initial };
+    if (a.cbt) a.cbt.floor = round(initial - this.lossLimit(a));
     a.purchaseId = body.purchaseId;
     // the active terms (v1 currentConfig / effectiveConfig), apart from config (the original terms), as on the engine
     a.current = JSON.parse(JSON.stringify(c));
@@ -512,6 +517,8 @@ class State extends EventEmitter {
     else a.positions.delete(o.instrumentId);
     const fr = this.feeRates(a, o.instrumentId); const fee = round(qty * price * (liquidity === 'MAKER' ? fr.maker : fr.taker));
     a.balance = round(a.balance + realized - fee);
+    /* every position reduction (partial close or reversal) samples the closed balance after the fee */
+    if (before && Math.sign(before) !== sign) this.cbtSample(a);
     a.days.add(a.tradingDay);
     o.filledQty = round(o.filledQty + qty);
     o.updatedTsUs = nowUs();
@@ -620,8 +627,37 @@ class State extends EventEmitter {
   }
 
   /* ---------- rules ---------- */
+  /* the max loss amount: maxDrawdownAmount as given, else maxDrawdownRate x limitBase (SCALE_LIMITS moves the base, never an amount) */
+  lossLimit(a) {
+    const c = a.config;
+    if (c.maxDrawdownAmount !== undefined) return Number(c.maxDrawdownAmount);
+    return c.maxDrawdownRate ? round(Number(c.maxDrawdownRate) * a.limitBase) : null;
+  }
+
+  /* CLOSED_BALANCE_TRAILING: floor = min(initialBalance, max(previousFloor, workingPeak - lossLimit)) (guide, worked example 100,000 /
+     4,000: 96,000; closing at 103,000 -> 99,000; at 104,000 it locks at 100,000) */
+  cbtSample(a) {
+    if (!a.cbt) return;
+    a.cbt.peak = Math.max(a.cbt.peak, a.balance);
+    a.cbt.peakClosed = Math.max(a.cbt.peakClosed, a.balance);
+    this.cbtFloor(a);
+  }
+  cbtFloor(a) {
+    const lim = this.lossLimit(a);
+    a.cbt.floor = round(Math.min(a.initialBalance, Math.max(a.cbt.floor, a.cbt.peak - lim)));
+  }
+
+  /* the RiskSnapshot fields the fake models (REST account view): maxLossLevel, dailyLossLevel, peakClosedBalance, trailingLocked */
+  risk(a) {
+    const max = this.floor(a); const c = a.config;
+    const daily = c.dailyLossRate ? round(a.dayStart - Number(c.dailyLossRate) * a.limitBase) : c.dailyLossAmount ? round(a.dayStart - Number(c.dailyLossAmount)) : null;
+    return { maxLossLevel: max === null ? null : dec(max), dailyLossLevel: daily === null ? null : dec(daily), dailyLossBase: dec(a.dayStart),
+      peakClosedBalance: dec(a.cbt ? a.cbt.peakClosed : a.peak), trailingLocked: !!(a.cbt && a.cbt.floor >= a.initialBalance), tradingState: a.status === 'ACTIVE' ? (a.mode === 'OPEN' ? 'OPEN' : a.mode) : a.status };
+  }
+
   floor(a) {
     const c = a.config;
+    if (a.cbt) return a.cbt.floor;
     if (!c.maxDrawdownRate) return null;
     const room = Number(c.maxDrawdownRate) * a.limitBase;
     if (!c.drawdownType || c.drawdownType === 'STATIC') return round(a.initialBalance - room);
@@ -635,7 +671,7 @@ class State extends EventEmitter {
     if (c.drawdownType === 'TRAILING') a.peak = Math.max(a.peak, equity);
     const floor = this.floor(a);
     if (floor !== null && equity <= floor) {
-      return this.breach(a, c.drawdownType && c.drawdownType !== 'STATIC' ? 'TRAILING_DRAWDOWN' : 'MAX_DRAWDOWN', equity, floor);
+      return this.breach(a, a.cbt ? 'CLOSED_BALANCE_DRAWDOWN' : c.drawdownType && c.drawdownType !== 'STATIC' ? 'TRAILING_DRAWDOWN' : 'MAX_DRAWDOWN', equity, floor);
     }
     if (c.dailyLossRate && !a.paused) {
       const line = round(a.dayStart - Number(c.dailyLossRate) * a.limitBase);
@@ -770,26 +806,53 @@ class State extends EventEmitter {
       if (!amount) throw bad('amount must not be zero');
       if (!['KEEP_LIMITS', 'SCALE_LIMITS', 'COUNT_AS_PROFIT'].includes(mode)) throw bad('mode is required');
     }
+    /* a refused id is not stored, so it can be sent again (the guide does not say; question for the engine team) */
     if (a.adjustments.has(id)) no('DUPLICATE_ADJUSTMENT_ID');
     if (a.status === 'CLOSED') no('ACCOUNT_CLOSED');
     if (a.status === 'PAYOUT_REVIEW') no('PAYOUT_PENDING');
+    let orig = null;
     if (body.reverses !== undefined) {
-      const o = a.adjustments.get(body.reverses);
-      if (!o) no('UNKNOWN_ADJUSTMENT');
-      if (o.reversed || o.reverses) no('INVALID_ADJUSTMENT');
-      o.reversed = true;
-      amount = -o.amount;
-      mode = o.mode;
+      orig = a.adjustments.get(body.reverses);
+      if (!orig) no('UNKNOWN_ADJUSTMENT');
+      if (orig.reversed || orig.reverses) no('INVALID_ADJUSTMENT');
+      amount = -orig.amount;
+      mode = orig.mode;
     }
-    if (amount < 0 && this.equity(a) + amount <= 0) no('INSUFFICIENT_MARGIN');
+    /* KEEP_LIMITS and SCALE_LIMITS are capital changes: the starting balance, the profit baseline, the working peak and the attained
+       floor move with the amount (guide "Balance adjustments" and "Closed balance drawdown"). COUNT_AS_PROFIT is not: the balance
+       and profit move, the starting balance, peak and floor stay. Every mode moves the day's opening values (never a daily P&L). */
+    const capital = mode !== 'COUNT_AS_PROFIT';
+    if (amount < 0) {
+      const m = this.modes(a);
+      if (m.platform === 'HALT' || m.operator === 'HALT') no('TRADING_HALTED');
+      let used = 0;
+      for (const [iid, p] of a.positions) used += Math.abs(p.qty) * this.mark(iid) / this.levCap(a, this.instrument(iid));
+      if (this.equity(a) + amount <= used) no('INSUFFICIENT_MARGIN');
+      if (a.cbt) {
+        /* fresh LIVE prices for every open position, and equity strictly above the floor after the debit */
+        for (const iid of a.positions.keys()) if (this.feedState(iid) !== 'LIVE') no('INVALID_ADJUSTMENT');
+        const floorAfter = capital ? round(a.cbt.floor + amount) : a.cbt.floor;
+        if (!(round(this.equity(a) + amount) > floorAfter)) no('INVALID_ADJUSTMENT');
+      }
+    }
+    if (orig) orig.reversed = true;
     a.balance = round(a.balance + amount);
     a.dayStart = round(a.dayStart + amount);
-    a.peak = round(a.peak + amount);
-    if (mode !== 'COUNT_AS_PROFIT') a.baseline = round(a.baseline + amount);
-    if (mode === 'SCALE_LIMITS') a.limitBase = round(a.limitBase + amount);
+    if (capital) {
+      a.initialBalance = round(a.initialBalance + amount);
+      a.baseline = round(a.baseline + amount);
+      a.peak = round(a.peak + amount);
+      if (mode === 'SCALE_LIMITS') a.limitBase = round(a.limitBase + amount);
+      if (a.cbt) {
+        a.cbt.peak = round(a.cbt.peak + amount);
+        /* the attained floor keeps its distance to the starting balance; a narrower limit (SCALE_LIMITS) can raise it, never lower it */
+        a.cbt.floor = round(a.cbt.floor + amount);
+        this.cbtFloor(a);
+      }
+    }
     a.adjustments.set(id, { amount, mode, reverses: body.reverses });
     const event = this.push(a, 'BALANCE_ADJUSTED', { adjustmentId: id, amount: dec(amount), mode, reason: body.reason, operator: 'platform',
-      reverses: body.reverses, balanceAfter: dec(a.balance), initialBalanceAfter: dec(a.initialBalance), limitBaseAfter: dec(a.limitBase) });
+      reverses: body.reverses, balanceAfter: dec(a.balance), initialBalanceAfter: dec(a.initialBalance), limitBaseAfter: dec(a.limitBase) }, { risk: this.risk(a) });
     this.checkRules(a);
     return { status: 201, body: { adjustmentId: id, event } };
   }

@@ -1025,14 +1025,18 @@ async function requestPayout(userId, accountId, amount, methodId, opt = {}) {
 // The trader takes back their own payout request while it waits for review: status requested and no approval given, not even
 // the first of two (kv payout.firstok). The held gross goes back to the balance as a staff deny does (releaseHold). Once
 // approved, sent or failed only staff can stop it. Another trader's payout, or a code that does not exist, is "not found".
-// The trading engine refused a payout request on an engine (PTE) account (server/pte/payouts.js refuse: OPEN_POSITIONS, NO_PROFIT, ...).
+// The trading engine refused a payout on an engine (PTE) account (server/pte/payouts.js refuse: the debit was refused, INVALID_ADJUSTMENT,
+// INSUFFICIENT_MARGIN, TRADING_HALTED, ...; the older codes are kept for rows from the engine-payout flow).
 // Nothing was taken off the engine account, so a request still waiting for review is cancelled here: the hold goes back, the pay lock
 // lifts (payRun -> payLockSync, which tells the trader trading is open again) and the trader is told why in plain words. A payout
 // staff already approved is left for staff to deny (the engine alert says so; approval of a refused payout is refused above).
 const ENGINE_NO = { OPEN_POSITIONS: 'you had an open position when it reached the trading engine. Close all open positions, then request it again',
   OPEN_ORDERS: 'you had open orders when it reached the trading engine. Cancel them, then request it again', NO_PROFIT: 'the trading engine shows no profit to pay out on this account',
   PAYOUT_ABOVE_LIMIT: 'the amount is above what the trading engine allows on this account right now', PAYOUT_BELOW_MINIMUM: 'the amount is below the minimum payout',
-  ACCOUNT_LOCKED: 'the account is not open for payouts on the trading engine', PAYOUTS_DISABLED: 'payouts are not switched on for this account on the trading engine' };
+  ACCOUNT_LOCKED: 'the account is not open for payouts on the trading engine', PAYOUTS_DISABLED: 'payouts are not switched on for this account on the trading engine',
+  INVALID_ADJUSTMENT: 'the trading engine would not take it off your balance: it would have left your equity at or below the max loss line',
+  INSUFFICIENT_MARGIN: 'the account did not have enough free margin on the trading engine', TRADING_HALTED: 'trading was halted on the platform at that moment. Request it again once trading is open',
+  ACCOUNT_CLOSED: 'the account is closed on the trading engine', ACCOUNT_NOT_OPEN: 'the account is not open on the trading engine' };
 async function engineRefused(code, engineCode) {
   const p0 = await db.one('SELECT account_id FROM payouts WHERE code=$1', [code]); if (!p0) return null;
   return payRun(p0.account_id, async (c, ta) => {

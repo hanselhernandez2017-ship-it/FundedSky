@@ -57,6 +57,17 @@ Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading c
 Do not treat these as facts about the real engine:
 
 - Daily loss line = higher of balance and equity at the last roll, minus `dailyLossRate * limitBase`. Touching it breaches.
+- Balance adjustments (guide "Balance adjustments", "Closed balance drawdown"): `KEEP_LIMITS` and `SCALE_LIMITS` are capital changes:
+  `initialBalance`, the profit baseline, the peak and the attained floor move with the amount (`SCALE_LIMITS` also `limitBase`; a
+  narrower limit can raise the floor, never lower it). `COUNT_AS_PROFIT` moves only the balance (profit), never `initialBalance`, the
+  peak or the floor. Every mode moves the day's opening value (never daily P&L). A reversal (`reverses`) uses the original's amount and
+  mode, once. Debits are refused with `TRADING_HALTED` under a HALT control, `INSUFFICIENT_MARGIN` when equity after it would not cover
+  the margin in use, and on `CLOSED_BALANCE_TRAILING` with `INVALID_ADJUSTMENT` when a position's feed is not `LIVE` or equity after it
+  would not be strictly above the floor. A refused adjustment id is not kept (it can be sent again). `BALANCE_ADJUSTED` carries a
+  top-level `risk`.
+- `CLOSED_BALANCE_TRAILING`: floor = `min(initialBalance, max(previous floor, peak - limit))`, the limit being `maxDrawdownAmount` or
+  `maxDrawdownRate * limitBase`; the peak is sampled after every fill that reduces a position. Breach rule `CLOSED_BALANCE_DRAWDOWN`.
+- `risk` on the account (REST): `maxLossLevel`, `dailyLossLevel`, `dailyLossBase`, `peakClosedBalance`, `trailingLocked`, `tradingState` only.
 - `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll.
 - An approved payout does not count towards the daily loss.
 - Orders during `PAYOUT_REVIEW` are refused with `ACCOUNT_LOCKED`.

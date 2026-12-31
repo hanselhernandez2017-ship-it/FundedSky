@@ -166,7 +166,7 @@ async function dayClosed(t, ta, fs, d, set) {
 const holdKey = (p) => `payout:${p.id}:hold`;
 // Take the payout's gross out of the locked trade account (inside withFs). -> engine.adjust's result ({ dup } on a repeat)
 async function holdIn(t, ta, p, actor) {
-  // PTE: nothing leaves the balance now; the engine deducts on approval (server/pte/payouts.js hold queues the request)
+  // PTE: the debit is a balance adjustment the worker sends after the commit (server/pte/payouts.js hold queues it)
   if (ta && ta.engine === 'pte') return PTE().hold(t, ta, p, actor);
   return eng().adjust(t, ta, { amount: -r2(p.gross), key: holdKey(p), reason: `Payout ${p.code} requested`, shiftDay: true, actor: actor || null });
 }
@@ -251,16 +251,16 @@ async function preload(rows, opt = {}) {
   const P = tids.length ? await q.all('SELECT acct_id, market, sz, entry_px FROM trade_positions WHERE acct_id = ANY($1::bigint[])', [tids]) : [];
   const D = tids.length ? await q.all('SELECT acct_id, day, start_equity, end_equity FROM trade_days WHERE acct_id = ANY($1::bigint[]) ORDER BY day', [tids]) : [];
   const Y = await q.all('SELECT id, account_id, status, requested_at, gross, balance_after, quote FROM payouts WHERE account_id = ANY($1) ORDER BY id', [ids]);
-  // Engine 'pte' accounts: our payout hold takes nothing off the mirrored balance; the engine deducts the gross at PAYOUT_APPROVED
-  // (journal sequence pte_payouts.ext_seq), and our balance shows it once the ingester's cursor (trade_accounts.ext_seq) has passed that
-  // event. Until then the payout window must not add the gross back (QA1 finding 4: $5,746 shown for $3,246 of real profit), so it
-  // counts as 0 there. Our own engine's accounts are unchanged.
+  // Engine 'pte' accounts: our payout hold takes nothing off the mirrored balance in the request; the engine takes the gross off with
+  // the debit 'fs-pay-<id>' (BALANCE_ADJUSTED, journal sequence pte_payouts.ext_seq), and our balance shows it once the ingester's cursor
+  // (trade_accounts.ext_seq) has passed that event. Until then the payout window must not add the gross back (QA1 finding 4: $5,746
+  // shown for $3,246 of real profit), so it counts as 0 there. Our own engine's accounts are unchanged.
   const pteT = T.filter((x) => x.engine === 'pte').map((x) => x.id);
   const cut = new Set(pteT.length ? (await q.all("SELECT x.payout_id FROM pte_payouts x JOIN trade_accounts t ON t.id=x.acct_id WHERE x.acct_id = ANY($1::bigint[]) AND x.status='approved' AND x.ext_seq IS NOT NULL AND x.ext_seq <= t.ext_seq", [pteT])).map((x) => Number(x.payout_id)) : []);
   const grossOf = (ta, x) => (ta.engine === 'pte' && !cut.has(Number(x.id)) ? 0 : x.gross);
   // offBal: per PTE account, the gross that is off the mirrored balance but still the trader's (heldOf, the dashboard's Max Loss Room):
-  // approved by the engine and mirrored (as cut), and the payout still open, or denied / cancelled with the engine's credit back
-  // ('<payoutId>:back', server/pte/payouts.js giveBack) not mirrored yet. Before the engine approves nothing is off the balance.
+  // taken by the engine and mirrored (as cut), and the payout still open, or denied / cancelled with the reversal
+  // ('<payoutId>:back', server/pte/payouts.js giveBack) not mirrored yet. Before the debit lands nothing is off the balance.
   const offBal = {}; if (pteT.length) (await q.all(`SELECT p.account_id, COALESCE(sum(p.gross),0)::float n FROM pte_payouts x JOIN trade_accounts t ON t.id=x.acct_id JOIN payouts p ON p.id=x.payout_id
     WHERE x.acct_id = ANY($1::bigint[]) AND x.status='approved' AND x.ext_seq IS NOT NULL AND x.ext_seq <= t.ext_seq
       AND (p.status = ANY($2) OR (p.status IN ('denied','cancelled') AND NOT EXISTS (SELECT 1 FROM trade_events e WHERE e.key = 'adjusted:pte:' || t.id || ':' || x.ext_payout_id || ':back')))
@@ -476,8 +476,8 @@ async function handle(c, ev, after) {
       await C.notify(c, uid, `Rules updated on ${fs.id}`, 'The rules on this account changed. See the account page.', go);
       return mailLater(after, 'ruleschg', uid, { account: fs.id, changes: changesText(d.before, d.after), note: String(d.reason || ''), when: utcTime(ev.created_at), url });
     case 'adjusted':
-      // payout holds and releases are told by the payout itself
-      if (/^payout:/.test(String(d.key || ''))) return;
+      // payout holds and releases are told by the payout itself (SkyX keys payout:<id>:*, engine 'pte' debits fs-pay-<id>[:back])
+      if (/^payout:/.test(String(d.key || '')) || d.payout) return;
       return C.notify(c, uid, `Balance adjusted on ${fs.id}`, `${Number(d.amount) >= 0 ? '+' : '-'}${usd(Math.abs(Number(d.amount) || 0))}: ${d.reason || 'Adjustment'}.`, go);
     default:
       console.log(`[bridge] event kind '${ev.kind}' has no delivery; marked done`);
