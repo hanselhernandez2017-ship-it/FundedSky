@@ -51,7 +51,7 @@ function body(cat, pay) {
   const has2 = plans.some(two);
   const first = plans.length ? (cat.planRules[plans[0].id][Object.keys(cat.planRules[plans[0].id])[0]] || {}) : {};
   const ev = first.eval || {}; const fu = first.funded || {}; const lev = ev.lev || {};
-  const L = (k) => (lev[k] ? lev[k] + 'x' : 'Off');
+  const L = (k) => (lev[k] ? 'Up to ' + lev[k] + 'x' : 'Off');
   out.push('<h2>Every Evaluation</h2><ul class="rl">'
     + (has2 ? '<li><b>1-Step or 2-Step.</b> On a 1-Step evaluation, reach the profit target while flat to pass. On a 2-Step evaluation, reach the Phase 1 target while flat, then the Phase 2 target in a new Phase 2 account.</li>' : '<li><b>One step.</b> Reach the profit target while flat to pass.</li>')
     + '<li><b>Static max loss.</b> On an evaluation it is measured from your starting balance and does not trail your profit. If your equity falls to the line, the account closes.</li>'
@@ -62,6 +62,7 @@ function body(cat, pay) {
     + '<li><b>Stale prices halt a market.</b> Nothing fills and rule checks wait; positions are judged on the next fresh price, which can be past a loss line.</li></ul>');
   out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on SkyX.</p>'
     + table(['Market', 'Maximum Leverage'], [['BTC and ETH', L('btc_eth')], ['Top 10 Crypto Markets', L('top10')], ['Other Crypto', L('crypto')], ['Stocks and Indices', L('equity')], ['Metals and Energy', L('metals_energy')], ['Forex', L('fx')]])
+    + `<p>Up to these limits; some markets are lower. SkyX shows each market's maximum in the order ticket.</p>`
     + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest. Thin markets are limited to 3x leverage and a smaller position size.</p>`);
   // the split, the 90% Split add-on's split and the between-payouts rule as the engine reads them (rules.js perpsSet: split90 from the
   // funded set, else 90, never below the plain split; newDay unless false); bestDayPct stored as a fraction (a percent is accepted)
