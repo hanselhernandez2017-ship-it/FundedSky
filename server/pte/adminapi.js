@@ -7,7 +7,7 @@
 //   reads      status, deliveries, usage, mode: the Trading Platforms board (boroles 'platforms': risk, finance)
 //              flags: risk          diagnostics: admins only
 //   changes    test-webhook, redrive: risk          flags review: risk
-//              register-webhook, mode, account trading, account close: admins only
+//              register-webhook, mode, account trading, account close, stream capacity: admins only (capacity read: the board)
 //   lane C     reconcile (report), provision (failed or late openings): the board's readers (risk, finance)
 //              reconcile/run (Run Check Now), provision/:tradeId/requeue: risk (and admins). Support does not open this board.
 // Every change needs confirm: true; mode, trading and close also need a reason (3+ characters). Each change, and each change the
@@ -224,6 +224,12 @@ module.exports = function mount(r, h, deps = {}) {
     let stream = null; try { stream = M.streamStats(); } catch (e) { stream = null; }
     return { at: Date.now(), engine: P.rateStats ? P.rateStats() : null, ours: require('../trade/refusals').last60(), stream };
   }));
+
+  // GET /pte/capacity: the platform subject's stream limits (Back Office, env or default), the account room they give, what this
+  // instance's stream uses now and the last level kept in kv (server/pte/capacity.js). Memory and kv only: no engine call.
+  // POST /pte/capacity (admins) { connections?, accounts?, reserve?, warnPct?, reset?, reason, confirm: true }: audited pte.ws.limits.
+  r.get('/pte/capacity', h(async (req) => { needRead(req.user); return require('./capacity').status(); }));
+  r.post('/pte/capacity', h(async (req) => { need(req.user); return require('./capacity').save(req.user, req.body); }));
 
   // GET /pte/diagnostics (admins): what the engine lists, what became a market of ours and why each other instrument did not, and
   // one raw read of ticker, book, trades and candles for BTC and three other markets with the exact params Trade sends. Read only:

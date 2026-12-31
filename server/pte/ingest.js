@@ -92,7 +92,9 @@ const deps = {
   restrict: () => require('./restrict'),
   // our id for an engine instrument id, as Trade 2 shows it (server/pte/market.js ourId: the loaded list with its overrides first,
   // else instruments.fromPte); null when neither knows it
-  ourId: (pid) => { try { return require('./market').ourId(pid); } catch (e) { return INS.fromPte(pid); } }
+  ourId: (pid) => { try { return require('./market').ourId(pid); } catch (e) { return INS.fromPte(pid); } },
+  // each well-formed stream event, before it is queued (server/pte/live.js onStream); never throws into the stream
+  seen: (ev) => { try { require('./live').onStream(ev); } catch (e) { /* the live cache only */ } }
 };
 function configure(o) { for (const [k, v] of Object.entries(o || {})) { if (k in deps) deps[k] = v; else opts[k] = v; } }
 
@@ -993,7 +995,9 @@ async function lead() {
     url: await client.wsUrl(),
     getToken: ({ force } = {}) => (client.tokenInfo ? client.tokenInfo(PLATFORM_AS, !!force) : client.token(PLATFORM_AS, !!force)),
     getCursors: async (list) => Object.fromEntries((await db.all("SELECT ext_id, ext_seq FROM trade_accounts WHERE ext_id = ANY($1) AND engine='pte'", [list])).map((r) => [r.ext_id, Number(r.ext_seq) || 0])),
-    log: (s) => opts.log(s)
+    log: (s) => opts.log(s),
+    // the platform subject's connection cap is shared with market.js's stream (server/pte/capacity.js sets the pool's limits)
+    pool: 'platform'
   });
   streamStarted = false;
   stream.on('event', onStreamEvent);
@@ -1055,6 +1059,8 @@ function refusedWait(code, n) {
 }
 function onStreamEvent(ev) {
   if (!leader || !wellFormed(ev)) return;
+  // server/pte/live.js: the newest sequence seen per account, so a cached account read is trusted only while nothing newer came
+  deps.seen(ev);
   if (ev.sequence === 0) { db.job(() => handleZero(ev)).catch((e) => opts.warn('[pte ingest] sequence-0 ' + ev.type + ': ' + errMsg(e))); return; }
   if (!followed.has(ev.accountId)) return;
   refused.delete(ev.accountId);
@@ -1107,6 +1113,9 @@ async function stop() {
   resign('shutdown');
   await Promise.allSettled([...Q.values()].map((s) => s.running).filter(Boolean));
 }
+// 'conn:generation' while the stream has a confirmed subscription for the account on this instance (server/pte/ws.js liveness),
+// else null (not the runner, not followed, reconnecting). server/pte/live.js reads it.
+function streamLive(extId) { return leader && stream && followed.has(extId) && !refused.has(extId) ? stream.liveness(extId) : null; }
 function status() {
   return {
     running, leader, stream: stream ? stream.status() : [], followed: followed.size,
@@ -1120,6 +1129,6 @@ function status() {
 function _lead(v) { leader = !!v; running = !!v; }
 function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); unknownTypes.clear(); leader = false; running = false; }
 
-module.exports = { start, stop, kick, status, events, apply, catchUp, repair, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
+module.exports = { start, stop, kick, status, streamLive, events, apply, catchUp, repair, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
   onRiskUpdated, dayTotals, payoutOfAdjustment, configDiff, _evHooks: evHooks, _unknownTypes: unknownTypes,
   _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _followNow: followNow, _refusedWait: refusedWait, _tick: tick, _refused: refused, _followed: followed };

@@ -12,9 +12,15 @@
 //   s.on('resync', fn)         fn({ reason, accounts:[ids], markets:[keys] }) after a reconnect (subscriptions were sent again)
 //   s.on('state', fn)          fn({ conn, state, reason }) connecting | open | closed (for Back Office health)
 //   s.on('warn', fn)           fn({ conn, code, message, accountId? }) refusals and unknown errors (never contains the token)
-//   s.follow(accountId, afterSeq)   subscribe (or update the cursor used at the next reconnect); 200 accounts per connection
+//   s.on('capacity', fn)       fn(capacity()) when the account room crosses warnPct, critPct or runs out (see "Capacity" below)
+//   s.follow(accountId, afterSeq)   subscribe (or update the cursor used at the next reconnect); false when the stream is full
 //   s.ack(accountId, seq)           advance the in-memory cursor (used when getCursors is not given)
 //   s.unfollow(accountId)
+//   s.liveness(accountId)           'conn:generation' while the account's subscription is confirmed (the engine said subscribed on
+//                                   the connection that is open now), else null. Any change of the value means events may have been
+//                                   missed in between (server/pte/live.js trusts a cached account only while it stays the same)
+//   s.capacity()                    { used, waiting, cap, pct, level, conns, accountConns, connCap, perConn, reserve, poolConns }
+//   s.setLimits(limits)             new limits for this stream (setPoolLimits does it for every stream of a pool)
 //   const off = s.market({ channel:'book'|'ticker'|'trades', instrumentId, depth? })   ref counted; off() releases one ref
 //   const off = s.market({ channel:'candles', instrumentId, source:'last'|'mark', interval:'1m' })
 //   s.start() / s.stop()
@@ -24,15 +30,55 @@
 // parsing is tolerant: {op:'event', event} or the event flattened into the frame; codes from op, code or error.code.
 // Tokens: getToken({ force }) -> { token, expiresAtMs } (or a bare string). Wired to server/pte/client.js (platform subject) by the
 // caller. A connection is replaced refreshLeadMs before its token expires; TOKEN_EXPIRED and that planned replacement (TOKEN_REFRESH) force a fresh token.
+// Limits (engine defaults: 200 accounts, 100 market and 50 candle subscriptions per connection, 20 connections per subject):
+//   limits { accounts, market, candles, connections, reserve, spreadAt, warnPct, critPct } from opts.limits, else the pool's
+//   (setPoolLimits; server/pte/capacity.js sets the platform pool from Back Office or env), else LIMITS. Streams made with the same
+//   opts.pool (the ingest's account stream and market.js's market stream both use the platform subject) share one connection count,
+//   because the engine counts connections per subject: together they never open more than connections. Account connections stop at
+//   connections - reserve, so market data always has reserve connections left (0 unless set).
+//   Spreading: a new account goes to the least-filled connection under spreadAt (default half of accounts), a new connection is
+//   opened while there is room, and only then are connections filled up to accounts. A reconnect then replays fewer accounts at once.
+//   Handshakes: at most handshakeRps connections are opened a second per pool (the engine's WebSocket handshake budget is 20 a
+//   second; start() and a mass reconnect queue behind it).
+// Capacity: cap = (connections - reserve) x accounts. level 'ok' | 'warn' (used + waiting >= warnPct of cap, default 80) | 'critical'
+//   (critPct, default 95) | 'full' (a follow was refused for room). A level goes up at once and down only 5 points under its line.
+//   'waiting' counts accounts refused for room that were not followed since.
 // Socket: the default factory is Node's built-in WebSocket (Node >= 22; the `ws` package is not a direct dependency). The engine's
 // protocol pings are answered by the runtime; on top, a quiet connection gets an app-level {"op":"ping"} and is replaced when nothing
 // at all arrives for two ping intervals.
 
 const EventEmitter = require('events');
 
-const LIMITS = { accounts: 200, market: 100, candles: 50, connections: 20 };
+const LIMITS = Object.freeze({ accounts: 200, market: 100, candles: 50, connections: 20, reserve: 0, spreadAt: 0, warnPct: 80, critPct: 95 });
+const LEVELS = ['ok', 'warn', 'critical', 'full'];
+// Limits as given, each a whole number in its range (anything else keeps the earlier value). -> a new object
+const RANGE = { accounts: [1, 1000], market: [1, 1000], candles: [1, 1000], connections: [1, 200], reserve: [0, 199], spreadAt: [0, 1000], warnPct: [50, 99], critPct: [51, 100] };
+function cleanLimits(base, x) {
+  const out = Object.assign({}, LIMITS, base || {});
+  for (const [k, [lo, hi]] of Object.entries(RANGE)) {
+    if (!x || x[k] === undefined || x[k] === null || x[k] === '') continue;
+    const n = Number(x[k]); if (Number.isInteger(n) && n >= lo && n <= hi) out[k] = n;
+  }
+  if (out.reserve >= out.connections) out.reserve = out.connections - 1;
+  if (out.critPct <= out.warnPct) out.critPct = Math.min(100, out.warnPct + 1);
+  return out;
+}
+// Pools: streams that share one engine subject (and so one connection cap) and one handshake pace
+const POOLS = new Map();
+const pools = new EventEmitter();
+pools.setMaxListeners(50);
+function poolOf(name) {
+  let p = POOLS.get(name);
+  if (!p) { p = { name, limits: null, streams: new Set(), nextAt: 0, handshakeRps: 8 }; POOLS.set(name, p); }
+  return p;
+}
+// every stream of the pool takes the new limits now; streams made later start with them
+function setPoolLimits(name, limits) { const p = poolOf(name); p.limits = cleanLimits(p.limits, limits); for (const s of p.streams) s.setLimits(p.limits); return Object.assign({}, p.limits); }
+function poolLimits(name) { const p = POOLS.get(name); return p && p.limits ? Object.assign({}, p.limits) : null; }
+function poolCapacity(name) { const p = POOLS.get(name); return p ? [...p.streams].map((s) => s.capacity()) : []; }
 const RECONNECT_CODES = new Set(['GAP', 'SLOW_CONSUMER', 'TOKEN_EXPIRED']);
 const OPEN = 1;
+let ownPools = 0;
 
 function frameCode(f) {
   const c = (f && (f.code || (f.error && f.error.code) || ((f.op === 'error' || f.type === 'error') ? '' : (f.op || f.type)))) || '';
@@ -71,11 +117,13 @@ function wsUrl(base) {
 function createStream(opts) {
   const o = Object.assign({
     refreshLeadMs: 60000, authTimeoutMs: 10000, pingMs: 25000, backoffBaseMs: 500, backoffMaxMs: 30000, stableMs: 10000,
-    pingFrame: { op: 'ping' }, limits: LIMITS
+    pingFrame: { op: 'ping' }, handshakeRps: 8
   }, opts || {});
   if (typeof o.getToken !== 'function') throw new Error('PTE stream: getToken is required');
   const url = wsUrl(o.url);
-  const lim = Object.assign({}, LIMITS, o.limits);
+  const pool = poolOf(typeof o.pool === 'string' && o.pool ? o.pool : 'own:' + (++ownPools));
+  if (Number(o.handshakeRps) > 0) pool.handshakeRps = Number(o.handshakeRps);
+  let lim = cleanLimits(pool.limits, o.limits);
   const factory = o.socketFactory || ((u) => new WebSocket(u));
   const log = o.log || (() => {});
   const em = new EventEmitter();
@@ -90,7 +138,7 @@ function createStream(opts) {
   const emit = (name, arg) => { try { em.emit(name, arg); } catch (e) { log('pte ws listener failed: ' + (e && e.message)); } };
 
   function newConn() {
-    const c = { id: nextId++, sock: null, state: 'closed', accounts: new Set(), markets: new Set(), attempt: 0, timers: {}, lastRx: 0, openedAt: 0, reason: 'start', wanted: true };
+    const c = { id: nextId++, gen: 0, sock: null, state: 'closed', accounts: new Set(), markets: new Set(), attempt: 0, timers: {}, lastRx: 0, openedAt: 0, reason: 'start', wanted: true };
     conns.push(c);
     return c;
   }
@@ -99,20 +147,37 @@ function createStream(opts) {
 
   function count(c, kind) { let n = 0; for (const k of c.markets) if (markets.get(k).kind === kind) n++; return n; }
 
-  function pick(kind) {
-    for (const c of conns) {
-      if (!c.wanted) continue;
-      if (kind === 'accounts' ? c.accounts.size < lim.accounts : count(c, kind) < lim[kind]) return c;
-    }
-    if (conns.filter((c) => c.wanted).length >= lim.connections) return null;
+  const wanted = () => conns.filter((c) => c.wanted);
+  const poolConns = () => { let n = 0; for (const x of pool.streams) n += x._wanted(); return n; };
+  const accountConns = () => wanted().filter((c) => c.accounts.size || !c.markets.size).length;
+  const soft = () => Math.max(1, Math.min(lim.accounts, lim.spreadAt || Math.ceil(lim.accounts / 2)));
+  function open() {
     const c = newConn();
     if (running) connect(c);
     return c;
+  }
+  function pick(kind) {
+    const W = wanted(); const roomInPool = poolConns() < lim.connections;
+    if (kind === 'accounts') {
+      const least = (max) => W.filter((c) => !c.markets.size && c.accounts.size < max).sort((a, b) => a.accounts.size - b.accounts.size || a.id - b.id)[0];
+      return least(soft()) || (roomInPool && accountConns() < lim.connections - lim.reserve ? open() : null) || least(lim.accounts) || null;
+    }
+    for (const c of W) if (!c.accounts.size && count(c, kind) < lim[kind]) return c;
+    return roomInPool ? open() : null;
   }
 
   function send(c, obj) {
     if (!c.sock || c.state !== 'open' || c.sock.readyState !== OPEN) return false;
     try { c.sock.send(JSON.stringify(obj)); return true; } catch (e) { return false; }
+  }
+
+  // the pool's handshake pace: resolves when this connection may open its socket (stop() clears the waits)
+  const gateTimers = new Set();
+  function gate() {
+    const t = Date.now(); const gap = Math.ceil(1000 / pool.handshakeRps); const at = Math.max(t, pool.nextAt);
+    pool.nextAt = at + gap;
+    if (at <= t) return Promise.resolve();
+    return new Promise((r) => { const h = setTimeout(() => { gateTimers.delete(h); r(); }, at - t); gateTimers.add(h); });
   }
 
   async function connect(c) {
@@ -131,6 +196,8 @@ function createStream(opts) {
     const token = typeof tok === 'string' ? tok : tok && tok.token;
     const exp = tok && typeof tok === 'object' ? Number(tok.expiresAtMs) || 0 : 0;
     if (!token) { c.state = 'closed'; return retry(c, 'token'); }
+    if (!running || !c.wanted) { c.state = 'closed'; return; }
+    await gate();
     if (!running || !c.wanted) { c.state = 'closed'; return; }
     let sock;
     try { sock = factory(url); } catch (e) { c.state = 'closed'; return retry(c, 'socket'); }
@@ -181,6 +248,7 @@ function createStream(opts) {
   async function onOpenAuthed(c, exp) {
     clearTimeout(c.timers.auth);
     c.state = 'open';
+    c.gen++;
     c.openedAt = Date.now();
     emit('state', { conn: c.id, state: 'open', reason: c.reason });
     if (exp) {
@@ -205,6 +273,7 @@ function createStream(opts) {
       if (!a) continue;
       const s = Number(cur[id]);
       if (Number.isSafeInteger(s) && s >= 0) a.cursor = s;
+      a.acked = 0;
       send(c, subFrame(id, a.cursor));
     }
     const keys = [...c.markets];
@@ -216,6 +285,7 @@ function createStream(opts) {
   // GAP on one account (the socket stays open): read the caller's committed cursor for it and subscribe again on the same socket.
   async function resubscribe(c, id) {
     const a = accounts.get(id);
+    a.acked = 0;
     if (typeof o.getCursors === 'function') {
       try {
         const cur = (await o.getCursors([id])) || {};
@@ -250,6 +320,7 @@ function createStream(opts) {
     }
     if (op === 'authenticated') return c.state === 'authing' ? onOpenAuthed(c, exp) : undefined;
     if (op === 'ping') return send(c, { op: 'pong' });
+    if (op === 'subscribed' && f.accountId) { const a = accounts.get(f.accountId); if (a && a.conn === c && c.accounts.has(f.accountId)) a.acked = c.gen; return; }
     if (op === 'pong' || op === 'subscribed' || op === 'unsubscribed') return;
     const code = frameCode(f);
     if (code === 'GAP' && f.accountId && accounts.has(f.accountId) && c.accounts.has(f.accountId)) {
@@ -263,6 +334,8 @@ function createStream(opts) {
     // An engine that does not know {"op":"ping"} answers BAD_REQUEST; that reply still proves the connection is alive.
     if (pinged && code === 'BAD_REQUEST' && !f.accountId) return;
     if (op === 'error' || f.error) {
+      const ra = accounts.get(f.accountId || (f.error && f.error.accountId));
+      if (ra && ra.conn === c) ra.acked = 0;
       const msg = String((f.error && f.error.message) || f.message || '').slice(0, 300);
       emit('warn', { conn: c.id, code: code || 'ERROR', accountId: f.accountId || (f.error && f.error.accountId), message: msg || 'Engine stream error.' });
       if (c.state === 'authing') { c.forceToken = true; drop(c, code || 'AUTH_FAILED', true); }
@@ -278,10 +351,17 @@ function createStream(opts) {
     const a = accounts.get(accountId);
     if (a) { if (seq !== null && (a.cursor === null || seq > a.cursor)) a.cursor = seq; return true; }
     const c = pick('accounts');
-    if (!c) { emit('warn', { code: 'LIMIT', accountId, message: 'Stream is full: ' + lim.connections + ' connections x ' + lim.accounts + ' accounts.' }); return false; }
-    accounts.set(accountId, { cursor: seq, conn: c });
+    if (!c) {
+      const fresh = !waiting.has(accountId); waiting.add(accountId);
+      if (fresh) emit('warn', { code: 'LIMIT', accountId, message: 'Stream is full: ' + (lim.connections - lim.reserve) + ' connections x ' + lim.accounts + ' accounts.' });
+      level(true);
+      return false;
+    }
+    waiting.delete(accountId);
+    accounts.set(accountId, { cursor: seq, conn: c, acked: 0 });
     c.accounts.add(accountId);
     send(c, subFrame(accountId, seq));
+    level();
     return true;
   }
 
@@ -292,12 +372,40 @@ function createStream(opts) {
   }
 
   function unfollow(accountId) {
+    waiting.delete(accountId);
     const a = accounts.get(accountId);
-    if (!a) return;
+    if (!a) return level();
     accounts.delete(accountId);
     a.conn.accounts.delete(accountId);
     send(a.conn, { op: 'unsubscribe', accountId });
     retire(a.conn);
+    level();
+  }
+
+  // ---------- capacity ----------
+  const waiting = new Set(); // accounts refused for room, not followed since
+  let lvl = 'ok';
+  function capacity() {
+    const cap = Math.max(0, lim.connections - lim.reserve) * lim.accounts; const used = accounts.size; const w = waiting.size;
+    const pct = cap ? Math.round(((used + w) / cap) * 1000) / 10 : 100;
+    return { used, waiting: w, cap, pct, level: lvl, conns: wanted().length, accountConns: conns.filter((c) => c.wanted && c.accounts.size).length, connCap: lim.connections, perConn: lim.accounts, reserve: lim.reserve, poolConns: poolConns(), warnPct: lim.warnPct, critPct: lim.critPct };
+  }
+  // the level from the numbers, with 5 points of hysteresis on the way down; 'full' while any account waits for room
+  function level(refused) {
+    const k = capacity(); const p = k.pct; const was = LEVELS.indexOf(lvl);
+    let n = waiting.size || refused ? 3 : p >= lim.critPct ? 2 : p >= lim.warnPct ? 1 : 0;
+    if (n < was) { const line = [0, lim.warnPct, lim.critPct, 100][was]; if (was < 3 && p > line - 5) n = was; }
+    if (n === was) return;
+    lvl = LEVELS[n];
+    const out = Object.assign(capacity(), { level: lvl, from: LEVELS[was] });
+    emit('capacity', out);
+    try { pools.emit('capacity', Object.assign({ pool: pool.name }, out)); } catch (e) { log('pte ws capacity listener failed: ' + (e && e.message)); }
+  }
+  function setLimits(x) { lim = cleanLimits(lim, x); level(); return Object.assign({}, lim); }
+  function liveness(accountId) {
+    const a = accounts.get(accountId);
+    if (!a || !running || !a.acked || a.conn.state !== 'open' || a.acked !== a.conn.gen) return null;
+    return a.conn.id + ':' + a.conn.gen;
   }
 
   function market(m) {
@@ -338,12 +446,16 @@ function createStream(opts) {
   function start() {
     if (running) return;
     running = true;
+    pool.streams.add(api);
     if (!conns.length) newConn();
     for (const c of conns) { c.attempt = 0; connect(c); }
   }
 
   function stop() {
     running = false;
+    pool.streams.delete(api);
+    for (const h of gateTimers) clearTimeout(h);
+    gateTimers.clear();
     for (const c of conns) { clearTimers(c); drop(c, 'STOP'); c.state = 'closed'; }
   }
 
@@ -351,7 +463,10 @@ function createStream(opts) {
     return conns.map((c) => ({ conn: c.id, state: c.state, accounts: c.accounts.size, market: count(c, 'market'), candles: count(c, 'candles'), attempt: c.attempt }));
   }
 
-  return { on: em.on.bind(em), off: em.off.bind(em), once: em.once.bind(em), follow, ack, unfollow, market, start, stop, status, cursor: (id) => (accounts.has(id) ? accounts.get(id).cursor : undefined) };
+  const api = { on: em.on.bind(em), off: em.off.bind(em), once: em.once.bind(em), follow, ack, unfollow, market, start, stop, status, capacity, setLimits, liveness, limits: () => Object.assign({}, lim),
+    cursor: (id) => (accounts.has(id) ? accounts.get(id).cursor : undefined), _wanted: () => conns.filter((c) => c.wanted).length };
+  pool.streams.add(api);
+  return api;
 }
 
-module.exports = { createStream, wsUrl, marketKey, frameCode, LIMITS };
+module.exports = { createStream, wsUrl, marketKey, frameCode, LIMITS, cleanLimits, setPoolLimits, poolLimits, poolCapacity, pools };

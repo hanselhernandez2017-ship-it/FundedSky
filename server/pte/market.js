@@ -148,7 +148,7 @@ function create(deps) {
       if (stream && u !== url) closeStream();
       if (!stream) {
         url = u; own = true;
-        stream = o.createStream({ url: u, getToken: ({ force } = {}) => (o.client.tokenInfo ? o.client.tokenInfo(as(), force) : o.client.token(as(), force)), log: () => {} });
+        stream = o.createStream({ url: u, getToken: ({ force } = {}) => (o.client.tokenInfo ? o.client.tokenInfo(as(), force) : o.client.token(as(), force)), log: () => {}, pool: 'platform' });
         stream.on('market', onFrame); stream.on('resync', onResync);
         stream.on('warn', (w) => o.log('[pte] market stream: ' + w.code + ' ' + w.message));
         stream.on('state', (x) => { streamState = { state: String((x && x.state) || ''), at: Date.now(), reason: String((x && x.reason) || '') }; });

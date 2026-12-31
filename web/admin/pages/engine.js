@@ -121,10 +121,10 @@ function startBoard(root) {
     if (res.status === 404 && err === 'Not found') return { ok: false, missing: true, error: 'This part of the trading engine controls is not available on the server yet.' };
     return { ok: false, error: err, uncertain: !!(j && j.uncertain) };
   }
-  const D = { status: null, deliveries: null, flags: null, usage: null, rate: null, recon: null, opening: null };
-  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage', rate: '/rate', recon: '/reconcile', opening: '/provision' };
+  const D = { status: null, deliveries: null, flags: null, usage: null, rate: null, recon: null, opening: null, cap: null };
+  const PATHS = { status: '/status', deliveries: '/deliveries', flags: '/flags', usage: '/usage', rate: '/rate', recon: '/reconcile', opening: '/provision', cap: '/capacity' };
   // Read from our own database: shown whether or not the engine is connected
-  const LOCALK = ['recon', 'opening'];
+  const LOCALK = ['recon', 'opening', 'cap'];
   const typing = () => { const a = document.activeElement; return !!a && root.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
   async function load(k, quiet) { const x = await call(PATHS[k]); if (!x.ok && quiet && D[k] && D[k].ok) return; D[k] = x; if (!(quiet && (S.drawer || typing()))) render(); }
   // The status comes first: with no engine connected the other lists are not asked for
@@ -135,6 +135,8 @@ function startBoard(root) {
   setInterval(() => { if (root.isConnected) load('status', true); }, 30000);
   // request rate: memory only on the server, so every 10 s is cheap
   setInterval(() => { if (root.isConnected && !off()) load('rate', true); }, 10000);
+  // stream capacity: memory and kv only on the server, so every 10 s is cheap too
+  setInterval(() => { if (root.isConnected) load('cap', true); }, 10000);
   const list = (x, k) => (Array.isArray(x) ? x : (x && (x[k] || x.rows || x.items)) || []);
   const st = () => (D.status && D.status.ok ? D.status.data : {});
   const eng = (k) => (st().engine || {})[k] || null;
@@ -166,6 +168,7 @@ function startBoard(root) {
       ${card('Accounts on the Engine', '', cb(counts(L.accounts, 'No accounts on the engine yet.')))}</div>
       ${card('Account Opening Queue', L.provisionOldest ? 'Oldest waiting: ' + esc(F.ago(L.provisionOldest)) : '', cb(counts(L.provision, 'Nothing in the queue.')), openRows().length ? `<button class="pill sm" style="margin-left:auto" data-act="go" data-v="opening">${num2(openRows().length)} Need a Person</button>` : '')}
       ${vRate()}
+      ${vCap()}
       ${vDiag()}
       ${card('Trading Restrictions', 'Set by us or by the engine operator', ctl.length ? table(['Mode', 'Market', 'Set By', 'Reason', 'Since'], ctl.map((c) => [b(word(c.mode), c.mode === 'CLOSE_ONLY' ? 'draft' : 'err'), esc(c.instrumentId || 'All Markets'), esc(c.setBy === 'OPERATOR' ? 'Engine Operator' : 'FundedSky') + (c.allPlatforms ? ' · all platforms' : ''), esc(c.reason || ''), c.tsUs ? at(c.tsUs / 1000) : '—']), { cls: 'wrapm' }) : cb(`<div class="empty">${rs && rs.ok ? 'No restrictions. All markets are open.' : 'Not reported.'}</div>`))}`;
   }
@@ -186,6 +189,27 @@ function startBoard(root) {
       ['Ticker Stream', streamB + ' <span class="hint">' + num2(sm.tickerFrames60 || 0) + ' frames · ' + num2(sm.fresh || 0) + ' of ' + num2(sm.markets || 0) + ' markets fresh' + (sm.lastTickerFrameAt ? ' · last ' + esc(F.ago(sm.lastTickerFrameAt)) : '') + '</span>']
     ])));
   }
+  // ---------- stream capacity: how many engine accounts get live updates over the engine's WebSocket (server/pte/capacity.js) ----------
+  const CAPLVL = { ok: ['Room Left', 'live'], warn: ['Filling Up', 'draft'], critical: ['Almost Full', 'err'], full: ['Full', 'err'] };
+  const CAPSRC = { saved: 'Set Here', env: 'Server Setting', default: 'Engine Default' };
+  const CAPF = [['connections', 'Connections', 'How many connections the engine allows our platform login. Market data uses some of them too.'], ['accounts', 'Accounts per Connection', 'How many accounts the engine allows on one connection.'], ['reserve', 'Kept for Market Data', 'Connections accounts never use, so prices, books and charts keep working.'], ['warnPct', 'Alert At (%)', 'Risk gets an alert when this share of the room is used.']];
+  function vCap() {
+    const x = D.cap; if (!x) return ''; if (!x.ok) return gcard('Stream Capacity', '', 'cap', 'stream capacity', () => '');
+    const c = x.data; const L = c.limits || {}; const now = c.live || c.last || null; const lv = CAPLVL[(now && now.level) || 'ok'] || CAPLVL.ok;
+    const src = [...new Set(Object.values(c.source || {}))].map((k) => CAPSRC[k] || k).join(', ');
+    const use = now ? `${num2(now.used)} of ${num2(now.cap)} <span class="hint">${esc(String(now.pct))}% used${c.live ? '' : now.at ? ', as of ' + esc(F.ago(now.at)) : ''}</span>` : `<span class="hint">No engine accounts followed on this server yet. Room for ${num2(c.cap)}.</span>`;
+    const body = cb(`${kv([
+      ['Accounts Followed Live', use + (now ? ' ' + b(lv[0], lv[1]) : ''), now && (now.level === 'critical' || now.level === 'full') ? 'bad' : ''],
+      ['Waiting for Room', num2(now ? now.waiting : 0) + (now && now.waiting ? ' <span class="hint">Their trades reach us late, only through catch-up reads</span>' : ''), now && now.waiting ? 'bad' : ''],
+      ['Connections', `${now ? num2(now.poolConns) + ' of ' : ''}${num2(L.connections)} <span class="hint">${num2(L.connections - L.reserve)} for accounts, ${num2(L.reserve)} kept for market data</span>`],
+      ['Accounts per Connection', num2(L.accounts)],
+      ['Alert At', `${num2(L.warnPct)}% <span class="hint">and again at ${num2(c.critPct)}% and when full</span>`],
+      ['Set By', esc(src || '—') + (c.changed ? ` <span class="hint">Changed ${esc(at(c.changed.at))}${c.changed.byName ? ' by ' + esc(c.changed.byName) : ''}${c.changed.reason ? ': ' + esc(c.changed.reason) : ''}</span>` : '')]
+    ])}<p class="hint" style="margin-top:12px">The engine's default is 20 connections of 200 accounts for our platform login, shared with market data. Raise these only to what the engine team has agreed: the engine refuses anything above it.</p>${admin ? `<div class="edact" style="margin-top:14px"><button class="pill pri" data-act="askCap">Change Limits</button>${c.changed ? '<button class="pill" data-act="askCapReset">Use Defaults</button>' : ''}</div>` : onlyAdmins('change the stream limits')}`);
+    return card('Stream Capacity', 'Live account updates from the engine', body);
+  }
+  const capFields = (d) => `<div class="fg">${CAPF.map(([k, l, h]) => { const r = ((D.cap && D.cap.ok && D.cap.data.ranges) || {})[k] || [0, 1000]; return `<div class="srow"><span><label for="cap-${k}">${l}</label><small class="hint" style="display:block;margin-top:2px">${h}</small></span><input id="cap-${k}" type="number" inputmode="numeric" min="${r[0]}" max="${r[1]}" step="1" value="${esc(String(d.vals[k]))}" data-fld="${k}" style="width:100px;flex:none"></div>`; }).join('')}</div>`;
+
   // ---------- diagnostics (admins): what the engine lists, what Trade shows, and one raw read per market endpoint ----------
   const DG = { x: null, busy: false };
   async function runDiag() { if (DG.busy) return; DG.busy = true; render(); DG.x = await call('/diagnostics'); DG.busy = false; render(); }
@@ -344,6 +368,7 @@ function startBoard(root) {
   const reasonField = (d, label, need) => `<div class="fl"><label for="why">${label}</label><textarea id="why" rows="3" maxlength="1000" placeholder="${need ? 'Required. Kept in the audit log.' : 'Optional'}">${esc(d.reason)}</textarea></div>`;
   async function submit() {
     const d = S.drawer; if (!d || d.busy) return; const t = root.querySelector('#why'); d.reason = t ? t.value.trim() : '';
+    if (d.vals) root.querySelectorAll('[data-fld]').forEach((i) => { d.vals[i.dataset.fld] = i.value.trim(); });
     if (d.need && d.reason.length < 3) { d.err = 'Write a reason (at least 3 characters).'; render(); return; }
     d.busy = true; d.err = ''; render();
     const x = await call(d.path, Object.assign({ confirm: true }, d.body(d.reason)));
@@ -401,9 +426,12 @@ function startBoard(root) {
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
       case 'askRecon': return ask({ title: 'Run Check Now', text: 'Compares every engine account with our copy now, the same check that runs each night. It only reads: nothing is changed. It can take a few minutes; Risk gets the usual alert if anything differs.', ok: 'Run Check Now', path: '/reconcile/run', body: () => ({}), done: 'Check started. The report shows here when it finishes.', then: (r) => pollRecon(Date.parse(r.at) || Date.now()) });
       case 'askRequeue': return ask({ title: 'Requeue Account Opening', text: `Sends the same opening request for ${k} to the engine again. If the engine already has this account with the same settings it is marked open; it can never open a second account. The trader gets a bell when it opens. No refund is made.`, ok: 'Requeue', need: true, path: `/provision/${encodeURIComponent(id)}/requeue`, body: (reason) => ({ reason }), done: 'Requeued. The engine is being asked again.', reload: ['opening', 'status'], then: () => { [3000, 8000].forEach((ms) => setTimeout(() => { if (root.isConnected) load('opening', true); }, ms)); } });
+      case 'askCap': { const L = (D.cap && D.cap.ok && D.cap.data.limits) || {};
+        return ask({ title: 'Change Stream Limits', text: 'New limits apply at once on this server and within a minute on any other. Accounts already followed stay where they are.', ok: 'Save Limits', need: true, vals: { connections: L.connections, accounts: L.accounts, reserve: L.reserve, warnPct: L.warnPct }, fields: capFields, path: '/capacity', body: (reason) => Object.assign({ reason }, Object.fromEntries(Object.entries(S.drawer.vals).map(([k, v]) => [k, v === '' ? undefined : Number(v)]))), done: 'Stream limits saved', reload: ['cap'] }); }
+      case 'askCapReset': return ask({ title: 'Use Default Stream Limits', text: 'Clears the limits set here. The server setting is used where there is one, else the engine default (20 connections of 200 accounts, 4 kept for market data, alert at 80%).', ok: 'Use Defaults', need: true, path: '/capacity', body: (reason) => ({ reset: true, reason }), done: 'Stream limits back to the defaults', reload: ['cap'] });
       case 'doAsk': submit(); return 0;
       default: return 0; } },
-    drawer: (d) => { const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };
+    drawer: (d) => { const no = blockedWhy(d); return (d.sent ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(d.sent)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Done</button>' } : no ? { title: d.title, body: `${acctRows(d)}<p class="lead" role="status">${esc(no)}</p>`, foot: '<button class="pill pri" data-act="closeDrw">Close</button>' } : { title: d.title, body: `${d.acct ? acctRows(d) : ''}<p class="lead">${esc(d.text)}</p>${d.fields ? d.fields(d) : ''}${d.need || d.note ? reasonField(d, d.need ? 'Reason' : d.note, d.need) : ''}${d.err ? `<p class="dn" role="alert">${esc(d.err)}</p>` : ''}`, foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill ${d.danger ? 'dng' : 'pri'}" data-act="doAsk" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : d.ok}</button>` }); } };
   // ===== shared admin kit (part B: shell, render, events) =====
   const AREAS = APP.areas;
   const areaOf = (v) => AREAS.find((x) => x.tabs && x.tabs.some((t) => t[0] === v)) || AREAS.find((x) => x.tabs);

@@ -27,7 +27,8 @@ function readBody(req) {
 
 function create(opts = {}) {
   const state = new State(opts);
-  const market = createMarket(state), stream = createWs(state, market), hooks = createHooks(state);
+  /* wsLimits: { accounts, markets, candles, perSubject } (default 200, 100, 50, 20 as the engine's defaults) */
+  const market = createMarket(state), stream = createWs(state, market, { limits: opts.wsLimits }), hooks = createHooks(state);
   const routes = [];
   /* route(method, '/v1/x/{id}', roles | null for no auth, handler(ctx) -> {status, body}) */
   const route = (method, pattern, roles, handler) => {
@@ -133,5 +134,6 @@ if (require.main === module) {
     apiKey: flag('key', 'pte_test_key'),
     apiSecret: flag('secret', 'pte_test_secret'),
     tenantId: flag('tenant', 'fake-tenant'),
+    wsLimits: { perSubject: Number(flag('ws-connections', 20)) },
   }).then(({ url }) => console.log('fake engine on ' + url));
 }

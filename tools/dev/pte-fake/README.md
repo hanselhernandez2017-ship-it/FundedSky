@@ -5,12 +5,14 @@ A local stand-in for the engine's v1 API, for tests only. State is in memory and
 ```bash
 node tools/dev/pte-fake/server.js --port 8790
 # options: --delay 100 (ms before orders act; 0 = next tick)  --walk 0 (ms between random price steps; 0 = off)
-#          --seed 1  --key pte_test_key  --secret pte_test_secret  --tenant fake-tenant
+#          --seed 1  --key pte_test_key  --secret pte_test_secret  --tenant fake-tenant  --ws-connections 20 (per subject)
 node tools/dev/pte-fake/stream-test.js   # WebSocket, webhooks and market data, with a stand-in state
 ```
 
 Point the app at it with `PTE_BASE=http://127.0.0.1:8790`. In a test, `require('./server').start({port: 0, delayMs: 0})`
 resolves to `{server, state, stream, hooks, market, port, url, stop}`.
+`wsLimits: {accounts, markets, candles, perSubject}` changes the WebSocket limits (defaults 200, 100, 50 and 20 connections per
+subject, the engine's defaults). `node tools/dev/pte-scale-sim.js` measures our stream and REST use with 5,000 accounts.
 
 | File | Serves |
 |---|---|

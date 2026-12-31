@@ -1035,6 +1035,7 @@ db.job(() => migrate()).then(() => db.job(async () => {
   // Paper Trading Engine (server/pte): the journal ingester (webhook kicks + inbox sweep + stream, one runner by lease), the payout
   // worker and the balance adjustment sender (adjust.js; reconcile.js runs from automations). They stay idle while the
   // integration is not set up or no account has engine 'pte' (the bridge runs the provision worker).
+  try { require('./pte/capacity').start(); } catch (e) { console.error('[pte] capacity start', e.message); }
   try { require('./pte/ingest').start(); } catch (e) { console.error('[pte] ingest start', e.message); }
   try { require('./pte/payouts').start(); } catch (e) { console.error('[pte] payouts start', e.message); }
   try { require('./pte/adjust').start(); } catch (e) { console.error('[pte] adjust start', e.message); }

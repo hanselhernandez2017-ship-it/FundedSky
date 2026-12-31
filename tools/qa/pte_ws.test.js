@@ -143,9 +143,91 @@ test('more accounts than one connection holds open more connections (limit per c
   add('sh-7');
   assert.equal(h.s.follow('sh-7', 0), false, 'full');
   assert.ok(h.warns.some((w) => w.code === 'LIMIT' && w.accountId === 'sh-7'));
+  // spread: sh-3 and sh-6 share the third connection, so taking both away empties it
   h.s.unfollow('sh-6');
-  h.s.unfollow('sh-5');
+  h.s.unfollow('sh-3');
   await until(() => h.s.status().length === 2, 2000, 'empty connection retired');
+  h.s.stop();
+});
+
+test('accounts spread over connections: least filled under spreadAt, new connections while there is room, then filled up', async () => {
+  const ids = Array.from({ length: 9 }, (_, i) => 'sp-' + i);
+  for (const id of ids) add(id);
+  const h = harness({ limits: { accounts: 4, connections: 3, spreadAt: 2 } });
+  for (const id of ids.slice(0, 6)) assert.equal(h.s.follow(id, 0), true);
+  assert.deepEqual(h.s.status().map((c) => c.accounts), [2, 2, 2], 'two each before any connection takes a third');
+  for (const id of ids.slice(6)) assert.equal(h.s.follow(id, 0), true);
+  assert.deepEqual(h.s.status().map((c) => c.accounts), [3, 3, 3], 'then the least filled, up to accounts');
+  h.s.start();
+  await until(() => ids.every((id) => h.seqs(id).length === 1), 3000, 'all replays');
+  h.s.stop();
+});
+
+test('a pool shares the connection cap: account connections stop at connections - reserve, market data keeps the rest', async () => {
+  const pool = 'qa-pool-' + crypto.randomBytes(3).toString('hex');
+  const A = harness({ pool, limits: { accounts: 2, connections: 4, reserve: 1 } });
+  const M = harness({ pool, limits: { accounts: 2, connections: 4, reserve: 1, market: 1 } });
+  for (const id of ['pl-1', 'pl-2', 'pl-3', 'pl-4', 'pl-5', 'pl-6']) { add(id); assert.equal(A.s.follow(id, 0), true, id); }
+  add('pl-7'); assert.equal(A.s.follow('pl-7', 0), false, 'three account connections of two: full');
+  assert.equal(A.s.status().length, 3);
+  const off1 = M.s.market({ channel: 'ticker', instrumentId: 'BTCUSDT-PERP' });
+  assert.equal(M.s.status().length, 1, 'the reserved connection is there for market data');
+  const off2 = M.s.market({ channel: 'trades', instrumentId: 'BTCUSDT-PERP' });
+  assert.equal(M.s.status().length, 1, 'no fifth connection for the subject');
+  assert.ok(M.warns.some((w) => w.code === 'LIMIT'), 'market data refused once the pool is at its cap');
+  const k = A.s.capacity();
+  assert.deepEqual([k.used, k.waiting, k.cap, k.level, k.poolConns, k.connCap, k.reserve], [6, 1, 6, 'full', 4, 4, 1]);
+  // raising the pool's limits reaches both streams; the waiting account then fits
+  const L = require(path.join(ROOT, 'server', 'pte', 'ws.js')).setPoolLimits(pool, { connections: 5, reserve: 1, accounts: 2 });
+  assert.equal(L.connections, 5); assert.equal(A.s.limits().connections, 5); assert.equal(M.s.limits().connections, 5);
+  assert.equal(A.s.follow('pl-7', 0), true, 'room after the raise');
+  off1(); off2(); A.s.stop(); M.s.stop();
+});
+
+test('capacity: warn at warnPct, critical at critPct, full on a refusal; down only 5 points under the line', async () => {
+  const h = harness({ limits: { accounts: 50, connections: 2, warnPct: 80, critPct: 95 } });
+  const seen = []; h.s.on('capacity', (c) => seen.push([c.level, c.used, c.cap]));
+  const ids = Array.from({ length: 101 }, (_, i) => 'cp-' + i);
+  const upTo = (n) => { for (const id of ids.slice(h.s.capacity().used, n)) h.s.follow(id, 0); };
+  const downTo = (n) => { while (h.s.capacity().used > n) h.s.unfollow(ids[h.s.capacity().used - 1]); };
+  upTo(79); assert.deepEqual(seen, []);
+  upTo(80); assert.deepEqual(seen.at(-1), ['warn', 80, 100], '80 of 100');
+  upTo(95); assert.deepEqual(seen.at(-1), ['critical', 95, 100]);
+  upTo(100); assert.equal(h.s.follow(ids[100], 0), false); assert.deepEqual(seen.at(-1), ['full', 100, 100]);
+  h.s.unfollow(ids[100]); assert.deepEqual(seen.at(-1), ['critical', 100, 100], 'nothing waiting: back to the numbers');
+  downTo(91); assert.equal(h.s.capacity().level, 'critical', '91% is within 5 points of 95');
+  downTo(90); assert.equal(h.s.capacity().level, 'warn', '90% is 5 under 95');
+  downTo(76); assert.equal(h.s.capacity().level, 'warn');
+  downTo(75); assert.equal(h.s.capacity().level, 'ok');
+  assert.deepEqual(seen.map((x) => x[0]), ['warn', 'critical', 'full', 'critical', 'warn', 'ok']);
+  h.s.stop();
+});
+
+test('liveness: set once the engine confirms the subscription on the open connection; a new connection changes it', async () => {
+  add('lv-a');
+  const h = harness();
+  h.s.follow('lv-a', 0);
+  assert.equal(h.s.liveness('lv-a'), null, 'not started');
+  h.s.start();
+  await until(() => h.s.liveness('lv-a'), 2000, 'confirmed');
+  const first = h.s.liveness('lv-a');
+  assert.equal(h.s.liveness('nobody'), null);
+  fake.error('SLOW_CONSUMER', 'lv-a');
+  await until(() => h.s.liveness('lv-a') && h.s.liveness('lv-a') !== first, 3000, 'confirmed again on the new connection');
+  h.s.stop();
+  assert.equal(h.s.liveness('lv-a'), null, 'stopped');
+});
+
+test('handshakes are paced per pool (handshakeRps)', async () => {
+  const ids = ['hs-1', 'hs-2', 'hs-3', 'hs-4'];
+  for (const id of ids) add(id);
+  const opened = [];
+  const h = harness({ pool: 'qa-hs-' + crypto.randomBytes(3).toString('hex'), handshakeRps: 10, limits: { accounts: 1, connections: 4 },
+    socketFactory: (u) => { opened.push(Date.now()); return new WebSocket(u); } });
+  for (const id of ids) h.s.follow(id, 0);
+  h.s.start();
+  await until(() => opened.length === 4, 3000, 'four sockets');
+  assert.ok(opened[3] - opened[0] >= 270, 'four handshakes at 10 a second take about 300 ms (' + (opened[3] - opened[0]) + ')');
   h.s.stop();
 });
 

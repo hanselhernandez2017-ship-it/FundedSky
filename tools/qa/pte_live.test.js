@@ -76,6 +76,94 @@ test('read: cached for ttlMs, failures too; one call shared; waitMs gives up wit
   } finally { Object.assign(o, keep); LIVE.reset(); }
 });
 
+// the stream-fed cache, remarking, batching, the sweep and our own budget (gap report row I); a stand-in engine, no network
+function engineStub(accts) {
+  const calls = [];
+  const view = (a) => Object.assign({ balance: '25000', equity: '25000', positions: [], status: 'ACTIVE', tradingMode: { operator: 'OPEN', platform: 'OPEN' }, lastSequence: 10 }, a);
+  const call = async (m, p, o) => {
+    calls.push([p, o && o.query ? Object.assign({}, o.query) : null, o && o.prio]);
+    if (p === '/v1/accounts') {
+      const q = o.query || {}; let L = Object.values(accts).filter((a) => (!q.traderId || a.traderId === q.traderId) && (!q.status || (a.status || 'ACTIVE') === q.status)).sort((x, y) => (x.accountId < y.accountId ? -1 : 1));
+      if (q.after) L = L.filter((a) => a.accountId > q.after);
+      return { data: L.slice(0, q.limit || 100).map(view) };
+    }
+    const id = decodeURIComponent(p.split('/').pop()); return { data: view(accts[id]) };
+  };
+  return { calls, call };
+}
+const TA = (n, uid, x) => Object.assign({ id: 1000 + n, user_id: uid, engine: 'pte', status: 'active', ext_id: 'fs-S-' + n, balance: '25000' }, x);
+function withOpts(o2, fn) { const o = LIVE._opts; const keep = Object.assign({}, o); Object.assign(o, { ttlMs: 5000, maxAgeMs: 60000, openMaxAgeMs: 30000, rps: 5, burst: 5, slotWaitMs: 2500, sweepMin: 8, sweepEveryMs: 5000, pageLimit: 500 }, o2); LIVE.reset(); return Promise.resolve().then(fn).finally(() => { Object.assign(o, keep); LIVE.reset(); }); }
+
+test('stream-fed cache: a flat account stays read while its subscription holds and nothing newer came; then one read again', async () => {
+  let now = 1000; const live = { 'fs-S-1': 'c1:1' };
+  const E = engineStub({ 'fs-S-1': { accountId: 'fs-S-1', traderId: 'u7', lastSequence: 10 } });
+  await withOpts({ now: () => now, call: E.call, streamLive: (x) => live[x] || null, waitMs: 500, batchMs: 1 }, async () => {
+    const ta = TA(1, 7);
+    assert.equal((await LIVE.read(ta)).equity, 25000); assert.equal(E.calls.length, 1);
+    now += 50000; assert.equal((await LIVE.read(ta)).equity, 25000); assert.equal(E.calls.length, 1, '50 s later: the stream says nothing changed');
+    LIVE.onStream({ accountId: 'fs-S-1', sequence: 10, type: 'FILLED' }); await LIVE.read(ta); assert.equal(E.calls.length, 1, 'an event we already had');
+    LIVE.onStream({ accountId: 'fs-S-1', sequence: 11, type: 'FILLED' }); await LIVE.read(ta); assert.equal(E.calls.length, 2, 'a newer event: read again');
+    now += 1000; await LIVE.read(ta); assert.equal(E.calls.length, 2, 'that read is within ttl');
+    now += 10000; await LIVE.read(ta); assert.equal(E.calls.length, 3, 'its lastSequence (10) is behind the stream (11): ttl only');
+    const st = LIVE.stats(); assert.deepEqual([st.stream, st.single], [2, 3], 'two reads from the stream-fed cache, three engine reads');
+    live['fs-S-1'] = 'c1:1'; E.calls.length = 0;
+    LIVE.reset(); await LIVE.read(ta); now += 10000;
+    live['fs-S-1'] = 'c4:2'; await LIVE.read(ta); assert.equal(E.calls.length, 2, 'a new connection: events may have been missed');
+    now += 10000; LIVE.onStream({ accountId: '', sequence: 0, type: 'TRADING_MODE_SET' }); await LIVE.read(ta); assert.equal(E.calls.length, 3, 'a general trading control');
+    now += 10000; live['fs-S-1'] = null; await LIVE.read(ta); assert.equal(E.calls.length, 4, 'not on the stream: ttl');
+    now += 61000; live['fs-S-1'] = 'c4:2'; await LIVE.read(ta); now += 1; E.calls.length = 0; now += 60001; await LIVE.read(ta); assert.equal(E.calls.length, 1, 'never older than maxAgeMs');
+  });
+});
+
+test('open positions: moved to the current engine mark between reads; no fresh mark -> ttl; openMaxAgeMs', async () => {
+  let now = 1000; let mark = 60000;
+  const E = engineStub({ 'fs-S-2': { accountId: 'fs-S-2', traderId: 'u8', balance: '25000', equity: '24900', unrealizedPnl: '-100', positions: [{ instrumentId: 'BTCUSDT-PERP', qty: '0.1', entryPrice: '61000', markPrice: '60000', unrealizedPnl: '-100' }] } });
+  await withOpts({ now: () => now, call: E.call, streamLive: () => 'c1:1', markOf: (pid) => (pid === 'BTCUSDT-PERP' ? mark : null), waitMs: 500, batchMs: 1 }, async () => {
+    const ta = TA(2, 8);
+    assert.equal((await LIVE.read(ta)).equity, 24900);
+    now += 10000; mark = 60500; let v = await LIVE.read(ta); assert.equal(E.calls.length, 1); assert.equal(v.equity, 24950); assert.equal(v.upnl, -50); assert.equal(v.balance, 25000);
+    mark = null; now += 1000; v = await LIVE.read(ta); assert.equal(E.calls.length, 2, 'no fresh mark: never guessed, read again');
+    mark = 60000; now += 31000; await LIVE.read(ta); assert.equal(E.calls.length, 3, 'past openMaxAgeMs');
+  });
+});
+
+test('batched: two accounts of one trader in one list read; one account alone by id; an account the list missed read on its own', async () => {
+  const E = engineStub({ 'fs-S-3': { accountId: 'fs-S-3', traderId: 'u9' }, 'fs-S-4': { accountId: 'fs-S-4', traderId: 'u9', equity: '24000' }, 'fs-S-5': { accountId: 'fs-S-5', traderId: 'u10' } });
+  await withOpts({ call: E.call, streamLive: () => null, waitMs: 500, batchMs: 5 }, async () => {
+    const m = await LIVE.many([TA(3, 9), TA(4, 9), TA(5, 10), TA(6, 9, { ext_id: 'fs-S-6' })]);
+    assert.equal(m[1004].equity, 24000); assert.equal(m[1005].equity, 25000);
+    const paths = E.calls.map((c) => c[0] + (c[1] && c[1].traderId ? '?traderId=' + c[1].traderId : ''));
+    assert.deepEqual(paths.sort(), ['/v1/accounts/fs-S-5', '/v1/accounts/fs-S-6', '/v1/accounts?traderId=u9'].sort(), 'fs-S-6 is not in u9 list: read by id');
+    assert.ok(E.calls.every((c) => c[2] === 'market'), 'a viewer read: market priority, after trading and account work');
+  });
+});
+
+test('sweep: many traders waiting at once -> every ACTIVE and PAYOUT_REVIEW account in pages; at most once per sweepEveryMs', async () => {
+  const A = {}; const tas = [];
+  for (let i = 0; i < 30; i++) { A['fs-W-' + String(i).padStart(2, '0')] = { accountId: 'fs-W-' + String(i).padStart(2, '0'), traderId: 'u' + (100 + i), status: i === 29 ? 'PAYOUT_REVIEW' : 'ACTIVE' }; tas.push(TA(100 + i, 100 + i, { ext_id: 'fs-W-' + String(i).padStart(2, '0') })); }
+  const E = engineStub(A);
+  await withOpts({ call: E.call, streamLive: () => null, waitMs: 1000, batchMs: 5, pageLimit: 10, sweepMin: 8, ttlMs: 0 }, async () => {
+    const m = await LIVE.many(tas);
+    assert.equal(Object.values(m).filter((v) => v && v.equity === 25000).length, 30);
+    assert.deepEqual(E.calls.map((c) => c[1] && c[1].status), ['ACTIVE', 'ACTIVE', 'ACTIVE', 'PAYOUT_REVIEW'], '29 active in pages of 10, then the one under review');
+    assert.equal(LIVE.stats().sweeps, 1);
+    E.calls.length = 0; await LIVE.many(tas);
+    assert.equal(LIVE.stats().sweeps, 1, 'not again within sweepEveryMs'); assert.ok(E.calls.length <= 30 && E.calls.every((c) => !c[1] || !c[1].status));
+  });
+});
+
+test('our budget: reads past rps wait their turn; one that waits over slotWaitMs answers null and is not remembered as a failure', async () => {
+  const A = {}; for (let i = 0; i < 6; i++) A['fs-B-' + i] = { accountId: 'fs-B-' + i, traderId: 'u' + (200 + i) };
+  const E = engineStub(A);
+  await withOpts({ call: E.call, streamLive: () => null, waitMs: 2000, batchMs: 1, rps: 5, burst: 2, slotWaitMs: 300, sweepMin: 100, ttlMs: 0 }, async () => {
+    const t0 = Date.now(); const m = await LIVE.many(Object.keys(A).map((x, i) => TA(200 + i, 200 + i, { ext_id: x })));
+    const got = Object.values(m).filter(Boolean).length;
+    assert.equal(got, 3, 'burst 2, then one more within 300 ms at 5 a second'); assert.equal(E.calls.length, 3); assert.equal(LIVE.stats().shed, 3);
+    assert.ok(Date.now() - t0 < 1500);
+    assert.equal(LIVE._cache.size, 3, 'the shed reads left nothing behind');
+  });
+});
+
 test('effective: the engine wins while our copy is active, as SkyX (tradeapi.effective); ours wins otherwise', () => {
   const ta = { engine: 'pte', status: 'active', closed_reason: null, pay_lock: null };
   const v = (status, reason, mode) => ({ equity: 1, status, reason: reason || '', mode: mode || { operator: 'OPEN', platform: 'OPEN' } });
