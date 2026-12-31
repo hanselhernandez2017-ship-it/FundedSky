@@ -195,7 +195,7 @@ async function rulesRun(ctx) {
   const v = await viewOf(L, a); const cm = a.comp ? L.compsAll.find((c) => c.id === a.comp) : null;
   if (!v.t) return `${a.id} has no SkyX account yet, so it has no rules to show. They appear as soon as the account is opened.`;
   const F = ruleRows(v, cm).slice(0, 24).map(([n, l, w, st]) => field(n, `${l}\n${w === '—' ? '' : w + ' · '}**${st}**`, true));
-  const e = DC().embed({ title: 'Rules for This Account', description: `${titleOf(v)}\nRules only change for new accounts. Every plan and size: Resources in your dashboard.`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id) + '&tab=rules'), fields: F });
+  const e = DC().embed({ title: 'Rules for This Account', description: `${titleOf(v)}\nRules are fixed when you buy. We change them on an existing account only if the law requires it, to fix a clear error or to stop abuse, and we tell you when we do. Every plan and size: Resources in your dashboard.`, url: DC().appUrl('/account?acct=' + encodeURIComponent(a.id) + '&tab=rules'), fields: F });
   return { content: !arg && L.open.length > 1 ? `Your newest open account. You have ${L.open.length}; pick another with the account option.` : '', embeds: [e] };
 }
 

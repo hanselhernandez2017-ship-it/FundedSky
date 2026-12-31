@@ -149,9 +149,12 @@ async function lockRows(taIds) {
 }
 async function tell(t, ta, kind) {
   const title = OURS.TITLE[kind]; const acct = ta.fs_account || 'T' + ta.id;
-  const what = kind === 'trades' ? 'New trades are locked until 00:00 UTC. Your open positions stay open.'
-    : 'The trading engine is closing your positions and new trades are locked until 00:00 UTC.';
-  await deps.notify(t, ta.user_id, title + ' Reached', `${title} on ${acct} was reached. ${what} This is your own setting, not a FundedSky rule, and it does not fail the account.`, ta.fs_account ? 'account?acct=' + ta.fs_account : 'accounts');
+  // LEG engine-v1 review item 4: the closes happen at market and count toward the account's rules, so no promise that it cannot fail
+  const what = kind === 'trades' ? 'New trades are locked until 00:00 UTC. Your open positions stay open and still count toward your account\'s rules.'
+    : 'Your open positions are being closed at market and new trades are locked until 00:00 UTC.';
+  const own = kind === 'trades' ? 'This is your own setting, not a FundedSky rule: reaching it does not fail the account.'
+    : 'This is your own setting, not a FundedSky rule: reaching it does not fail the account, but the closing trades count toward your account\'s rules like any other trade.';
+  await deps.notify(t, ta.user_id, title + ' Reached', `${title} on ${acct} was reached. ${what} ${own}`, ta.fs_account ? 'account?acct=' + ta.fs_account : 'accounts');
 }
 const audit = (t, actor, ta, action, meta) => t.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actor || null, action, 'T' + ta.id, JSON.stringify(Object.assign({ fsAccount: ta.fs_account || null, source: 'pte' }, meta))]);
 // apply, and tell the trader once when a control has just been reached

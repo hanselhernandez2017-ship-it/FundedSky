@@ -315,13 +315,13 @@ test('an engine restriction on one market shows on that market and is said per m
     const s = await st(); assert.equal(s.acct.status, 'active'); assert.equal(s.acct.canTrade, true, 'the account is not paused');
     let r = await ord('ETH-PERP', { sz: 0.1 });
     assert.equal(r.status, 409, JSON.stringify(r.json)); assert.equal(r.json.code, 'close_only');
-    assert.match(r.json.error, /^ETH-USD is close-only right now \(set by the trading engine\)\. You can close or reduce your position and cancel orders, but not open or add to one\.$/);
+    assert.match(r.json.error, /^ETH-USD is close-only right now\. You can close or reduce your position and cancel orders, but not open or add to one\.$/);
     // now known here too: refused before the engine, the same sentence; the list, the header and the ticker show it
     r = await ord('ETH-PERP', { sz: 0.1 }); assert.equal(r.json.code, 'close_only'); assert.match(r.json.error, /^ETH-USD is close-only right now/);
     assert.equal((await rowOf('ETH-PERP')).status, 'close_only');
     const tk = await get('/api/trade/ticker?m=ETH-PERP&acct=' + acct(), U.a.tok); assert.equal(tk.json.q.status, 'close_only');
     r = await ord('SOL-PERP', { sz: 1 }); assert.equal(r.status, 409); assert.equal(r.json.code, 'halted');
-    assert.match(r.json.error, /^SOL-USD is halted by the trading engine right now\./);
+    assert.match(r.json.error, /^SOL-USD is halted right now\./);
     const sol = await rowOf('SOL-PERP'); assert.equal(sol.status, 'halted'); assert.equal(sol.halted, true);
     assert.equal((await rowOf('BTC-PERP')).status, 'open');
     r = await ord('BTC-PERP', { sz: 0.01 }); assert.equal(r.status, 200, 'another market trades: ' + JSON.stringify(r.json));
@@ -347,7 +347,7 @@ test('an engine halt says closes are refused too (one sentence for the state, or
     for (const wait of [0, 600]) {
       // first straight away (our row still active), then after the mirror made our row 'paused'
       await sleep(wait); const s = await st();
-      assert.equal(s.acct.canTrade, false); assert.match(s.acct.reason, /^Trading on this account is halted by the trading engine\. You can cancel waiting orders, but no orders can be placed, changed, closed or filled/);
+      assert.equal(s.acct.canTrade, false); assert.equal(s.acct.stop, 'halt', 'SkyX shows Trading Halted, closing off'); assert.match(s.acct.reason, /^Trading on this account is halted right now\. You can cancel waiting orders, but no orders can be placed, changed, closed or filled/);
       r = await post('/api/trade/close', U.a.tok, { acct: acct(), market: 'BTC-PERP', cid: cid() }); assert.equal(r.status, 409); assert.equal(r.json.code, 'halted'); assert.equal(r.json.error, s.acct.reason);
       r = await post('/api/trade/tpsl', U.a.tok, { acct: acct(), market: 'BTC-PERP', sl: 60000 }); assert.equal(r.json.code, 'halted');
     }

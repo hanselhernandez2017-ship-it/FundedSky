@@ -295,7 +295,10 @@ function startBoard(root) {
   // an engine time in UTC (the engine's day starts at 00:00 UTC), with the viewer's own time after it
   const utcAt = (iso) => { const t = Date.parse(iso); return Number.isFinite(t) ? new Date(t).toUTCString().slice(5, 22) + ' UTC (' + at(t) + ')' : '—'; };
   const chLines = (list) => (list && list.length ? list.map((c) => `<div>${esc(c.n)}: <span class="mono">${esc(c.from)}</span> → <span class="mono">${esc(c.to)}</span></div>`).join('') : '—');
-  const tradingWord = (v) => (v.operatorPaused ? b('Paused by Engine Operator', 'warn') : v.platformPaused ? b('Paused by FundedSky', 'warn') : b('Open', 'live'));
+  const tradingWord = (v) => (v.operatorPaused ? b('Paused by Engine Operator', 'warn') : v.platformPaused ? b('Paused by FundedSky', 'warn') : v.pause === 'close_only' ? b('Close Only by FundedSky', 'warn') : v.mode && v.mode !== 'OPEN' ? b(v.payLock ? 'Close Only for a Payout' : 'Close Only (Account Controls)', 'warn') : b('Open', 'live'));
+  // the reason staff pick (server/pte/rulesedit.js GROUNDS); needed to change, pause or halt
+  const NEEDS_GROUND = ['change', 'pause', 'halt'];
+  const groundName = (v, k) => ((v && v.grounds) || []).find((g) => g.k === k);
   function vTerms() {
     if (!CR.acct) return '';
     const x = CR.x; let body;
@@ -306,10 +309,10 @@ function startBoard(root) {
       const rows = v.terms.map((t) => [esc(t.n), esc(t.text)]).concat([['Trading', tradingWord(v)], ['Engine Status', esc(word(v.engineStatus) || '—')], ['Open Positions', num2(v.positions)], ['Rules Version', num2(v.rulesVersion)]]);
       const sched = s ? `<div class="note" style="margin-top:14px"><b>Scheduled Change</b> <span class="hint">${s.effectiveAt ? 'takes effect ' + esc(utcAt(s.effectiveAt)) : 'at the next UTC day'}</span>${chLines(s.changes)}${s.ours ? `<div class="hint" style="word-break:break-word">${esc(s.by || 'Staff')} · ${esc(s.reason || '')}</div>` : `<div class="hint">${s.byOperator ? 'Scheduled by the engine operator: only they can cancel it.' : 'Not made in Back Office.'}</div>`}${s.byOperator ? '' : '<p style="margin-top:10px"><button class="pill sm dng" data-act="askRules" data-k="cancel">Cancel Scheduled Change</button></p>'}</div>` : '';
       const halted = v.halted.length ? `<div style="margin-top:14px"><div class="hint" style="margin-bottom:6px">Halted Markets</div>${v.halted.map((m) => `<span class="b warn" style="margin:0 6px 6px 0">${esc(m.market)}</span><button class="pill sm" data-act="askRules" data-k="unhalt" data-id="${esc(m.id)}" style="margin:0 12px 6px 0">Reopen ${esc(m.market)}</button>`).join('')}</div>` : '';
-      const acts = `<div class="edact" style="margin-top:14px"><button class="pill pri" data-act="askRules" data-k="change">Change Rules</button>${v.platformPaused ? '<button class="pill" data-act="askRules" data-k="resume">Resume Trading</button>' : '<button class="pill dng" data-act="askRules" data-k="pause">Pause Trading</button>'}<button class="pill" data-act="askRules" data-k="halt">Halt a Market</button><button class="pill" data-act="showTerms">Refresh</button></div>`;
+      const acts = `<div class="edact" style="margin-top:14px"><button class="pill pri" data-act="askRules" data-k="change">Change Rules</button>${v.pause ? '<button class="pill" data-act="askRules" data-k="resume">Resume Trading</button>' : '<button class="pill dng" data-act="askRules" data-k="pause">Pause Trading</button>'}<button class="pill" data-act="askRules" data-k="halt">Halt a Market</button><button class="pill" data-act="showTerms">Refresh</button></div>`;
       const recent = v.recent.length ? '<div style="margin-top:14px">' + table(['When', 'Change', 'Result', ['Before → After', 'dtd'], ['By and Why', 'dtd']], v.recent.map((e) => { const t = RST[e.status] || [word(e.status), 'plain'];
-        return [esc(at(Date.parse(e.at))) + (e.effectiveAt && e.status === 'scheduled' ? `<div class="hint">Takes effect ${esc(utcAt(e.effectiveAt))}</div>` : ''), `<b>${esc(ROP[e.op] || word(e.op))}</b>${e.when === 'next_day' ? '<div class="hint">Next UTC Day</div>' : ''}`, b(t[0], t[1]) + (e.code ? `<div class="hint">${esc(word(e.code))}</div>` : '') + (e.automatic ? '<div class="hint">At the day boundary</div>' : ''), chLines(e.changes), `<span style="word-break:break-word">${esc(e.reason || '—')}</span><div class="hint">${esc(e.by || '—')}</div>`]; }), { cls: 'rhist' }) + '</div>' : '';
-      body = cb(kv(rows) + sched + halted + acts + '<p class="hint" style="margin-top:12px">Every change is previewed on the engine first. Each preview and change is saved in the audit log with your name and reason; the trader gets a bell when it takes effect, never the reason.</p>') + recent;
+        return [esc(at(Date.parse(e.at))) + (e.effectiveAt && e.status === 'scheduled' ? `<div class="hint">Takes effect ${esc(utcAt(e.effectiveAt))}</div>` : ''), `<b>${esc(ROP[e.op] || word(e.op))}</b>${e.when === 'next_day' ? '<div class="hint">Next UTC Day</div>' : ''}`, b(t[0], t[1]) + (e.code ? `<div class="hint">${esc(word(e.code))}</div>` : '') + (e.automatic ? '<div class="hint">At the day boundary</div>' : ''), chLines(e.changes), (e.categoryName ? `<div>${esc(e.categoryName)}</div>` : '') + `<span style="word-break:break-word">${esc(e.reason || '—')}</span><div class="hint">${esc(e.by || '—')}</div>`]; }), { cls: 'rhist' }) + '</div>' : '';
+      body = cb(kv(rows) + sched + halted + acts + '<p class="hint" style="margin-top:12px">Every change is previewed on the engine first. Each preview and change is saved in the audit log with your name, the reason and your note. The trader gets a bell when a change is scheduled and when it takes effect, naming the reason, never your note. Stricter rules apply from the next UTC day.</p>') + recent;
     }
     const lab = x && x.ok ? `<span class="mono">${esc(x.data.account || CR.acct)}</span>` : `<span class="mono">${esc(CR.acct)}</span>`;
     return '<div style="margin-top:14px">' + card('Change Rules', lab, body) + '</div>';
@@ -318,23 +321,24 @@ function startBoard(root) {
   const askRules = (op, id) => {
     const v = CR.x && CR.x.ok ? CR.x.data : null; if (!v) { toast('Load the account first.'); return 0; }
     const set = {}; v.terms.forEach((t) => { set[t.k] = t.value == null ? (t.off ? 0 : '') : t.value; });
-    S.drawer = { id: 'rules', op, acct: v.account, step: 'form', when: 'now', set, market: id || '', reason: '', busy: false, err: '' }; return 1;
+    S.drawer = { id: 'rules', op, acct: v.account, step: 'form', when: op === 'change' ? 'auto' : 'now', set, market: id || '', category: '', reason: '', busy: false, err: '' }; return 1;
   };
   const grab = (d) => {
     if (d.step !== 'form') return;
     const v = CR.x && CR.x.ok ? CR.x.data : { terms: [] };
     v.terms.forEach((t) => { const el = root.querySelector('#rf-' + t.k); if (el) d.set[t.k] = el.value.trim(); });
-    const m = root.querySelector('#rmkt'); if (m) d.market = m.value; const w = root.querySelector('#why'); if (w) d.reason = w.value.trim();
+    const m = root.querySelector('#rmkt'); if (m) d.market = m.value; const w = root.querySelector('#why'); if (w) d.reason = w.value.trim(); const g = root.querySelector('#rcat'); if (g) d.category = g.value;
   };
   async function previewRules() {
     const d = S.drawer; if (!d || d.busy) return; grab(d);
-    if (d.reason.length < 3) { d.err = 'Write a reason (at least 3 characters).'; render(); return; }
+    if (NEEDS_GROUND.includes(d.op) && !d.category) { d.err = 'Pick the reason.'; render(); return; }
+    if (d.reason.length < 3) { d.err = 'Write a note (at least 3 characters).'; render(); return; }
     if ((d.op === 'halt') && !d.market) { d.err = 'Pick a market.'; render(); return; }
     const v = CR.x.data; const set = {};
     if (d.op === 'change') v.terms.forEach((t) => { const now = t.value == null ? (t.off ? 0 : '') : t.value; if (String(d.set[t.k]) !== String(now) && d.set[t.k] !== '') set[t.k] = Number(d.set[t.k]); });
     if (d.op === 'change' && !Object.keys(set).length) { d.err = 'Change at least one rule.'; render(); return; }
     d.busy = true; d.err = ''; render();
-    const x = await call('/account/' + encodeURIComponent(d.acct) + '/rules/preview', { op: d.op, when: ['change', 'halt', 'unhalt'].includes(d.op) ? d.when : 'now', set: d.op === 'change' ? set : undefined, market: ['halt', 'unhalt'].includes(d.op) ? d.market : undefined, reason: d.reason });
+    const x = await call('/account/' + encodeURIComponent(d.acct) + '/rules/preview', { op: d.op, category: NEEDS_GROUND.includes(d.op) ? d.category : undefined, when: ['change', 'unhalt'].includes(d.op) && d.when !== 'auto' ? d.when : undefined, set: d.op === 'change' ? set : undefined, market: ['halt', 'unhalt'].includes(d.op) ? d.market : undefined, reason: d.reason });
     d.busy = false; if (S.drawer !== d) return;
     if (!x.ok) { d.err = x.error; render(); return; }
     d.p = x.data; d.step = 'preview'; render();
@@ -362,15 +366,20 @@ function startBoard(root) {
     if (d.step === 'preview') {
       const p = d.p; const o = OUTB[p.outcome] || [word(p.outcome), 'plain'];
       const eff = p.outcome === 'next_day' && p.effectiveAt ? `<p class="hint">Expected at ${esc(utcAt(p.effectiveAt))}. The engine checks it again then and may still refuse it.</p>` : '';
-      return { title, body: `<p>${b(o[0], o[1])}</p><p class="lead" role="status">${esc(p.text)}</p>${eff}<div style="margin-top:12px">${kv([['Account', `<span class="mono">${esc(d.acct)}</span>`], ['Rules Version', num2(p.rulesVersion)], ['Reason', `<span style="word-break:break-word">${esc(d.reason)}</span>`]])}</div><div style="margin-top:12px"><div class="hint" style="margin-bottom:4px">Before → After</div>${chLines(p.changes)}</div>${err}`,
+      return { title, body: `<p>${b(o[0], o[1])}</p><p class="lead" role="status">${esc(p.text)}</p>${eff}<div style="margin-top:12px">${kv([['Account', `<span class="mono">${esc(d.acct)}</span>`], ['Rules Version', num2(p.rulesVersion)]].concat(d.category ? [['Reason', esc((groundName(v, d.category) || {}).n || d.category)]] : [], [['Note', `<span style="word-break:break-word">${esc(d.reason)}</span>`]]))}</div><div style="margin-top:12px"><div class="hint" style="margin-bottom:4px">Before → After</div>${chLines(p.changes)}</div>${err}`,
         foot: `<button class="pill" data-act="rulesBack" ${d.busy ? 'disabled' : ''}>Back</button>${p.outcome === 'rejected' ? '' : `<button class="pill ${['pause', 'halt', 'cancel'].includes(d.op) ? 'dng' : 'pri'}" data-act="rulesApply" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Working…' : p.outcome === 'next_day' ? 'Schedule Change' : 'Apply Change'}</button>`}` };
     }
-    const when = ['change', 'halt', 'unhalt'].includes(d.op) ? `<div class="fl"><label>When</label><div class="seg" role="radiogroup" aria-label="When">${[['now', 'Now'], ['next_day', 'Next UTC Day']].map(([k, l]) => `<button role="radio" aria-checked="${d.when === k}" class="${d.when === k ? 'on' : ''}" data-act="rulesWhen" data-k="${k}">${l}</button>`).join('')}</div></div>` : '';
+    const whenOpts = d.op === 'change' ? [['auto', 'Automatic'], ['now', 'Now'], ['next_day', 'Next UTC Day']] : [['now', 'Now'], ['next_day', 'Next UTC Day']];
+    const whenHint = d.op === 'change' ? '<span class="hint">Automatic: stricter rules apply from the next UTC day (00:00 UTC), looser ones now. Now for a stricter rule is only for a legal requirement or abuse.</span>' : '';
+    const when = ['change', 'unhalt'].includes(d.op) ? `<div class="fl"><label>When</label><div class="seg" role="radiogroup" aria-label="When">${whenOpts.map(([k, l]) => `<button role="radio" aria-checked="${d.when === k}" class="${d.when === k ? 'on' : ''}" data-act="rulesWhen" data-k="${k}">${l}</button>`).join('')}</div>${whenHint}</div>` : '';
+    const cat = NEEDS_GROUND.includes(d.op) && v ? `<div class="fl"><label for="rcat">Reason</label><select id="rcat"><option value="">Pick a Reason</option>${(v.grounds || []).map((g) => `<option value="${esc(g.k)}" ${d.category === g.k ? 'selected' : ''}>${esc(g.n)}</option>`).join('')}</select><span class="hint">Until the new Terms are in force, these are the only grounds for changing an account a trader has bought. The trader's notice names it.</span></div>` : '';
     let form = '';
-    if (d.op === 'change' && v) form = v.terms.map((t) => `<div class="fl"><label for="rf-${t.k}">${esc(t.n)}${t.k === 'minDays' ? '' : ' ($)'}</label><input id="rf-${t.k}" type="number" inputmode="decimal" min="0" step="${t.k === 'minDays' ? 1 : 0.01}" value="${esc(d.set[t.k])}">${t.off ? '<span class="hint">0 means no daily limit.</span>' : ''}</div>`).join('') + '<p class="hint">With open positions only these loss limits, the target and the minimum days can change. A limit the account has already reached is refused.</p>';
-    if (d.op === 'halt' && v) { const list = (v.markets || []).filter((m) => !m.halted); form = `<div class="fl"><label for="rmkt">Market</label><select id="rmkt"><option value="">Pick a market</option>${list.map((m) => `<option value="${esc(m.id)}" ${d.market === m.id ? 'selected' : ''}>${esc(m.market)}</option>`).join('')}</select><span class="hint">The trader cannot place orders in this market, exits included; its open orders are cancelled. Mandatory stops, marks, funding and rule checks continue.</span></div>`; }
-    const lead = { cancel: 'Cancels the change waiting for the next UTC day. The rules stay as they are now.', pause: 'Cancels the account\u2019s open orders and blocks new orders until you resume. Open positions and their mandatory stops stay; rule checks continue.', resume: 'Lifts FundedSky\u2019s pause. A payout Close Only or an engine operator pause stays in place.', unhalt: 'Lets the trader place orders in ' + esc(((v && v.halted.find((m) => m.id === d.market)) || {}).market || d.market) + ' again. Cancelled orders are not put back.', change: 'Enter the new values. Nothing changes until you preview and apply.', halt: 'Stops trading in one market on this account only.' }[d.op];
-    return { title, body: `<p class="lead">${lead}</p><div class="fg" style="margin-top:12px">${form}${when}${reasonField(d, 'Reason', true)}</div>${err}`,
+    const dMax = v && Number.isInteger(v.planMinDays) ? v.planMinDays : null;
+    const dHint = (t) => (t.k !== 'minDays' || dMax == null ? '' : dMax > 0 ? `<span class="hint">Can only be lowered: this account was opened with ${dMax}.</span>` : '<span class="hint">This account was opened with no minimum trading days, so none can be added.</span>');
+    if (d.op === 'change' && v) form = v.terms.map((t) => `<div class="fl"><label for="rf-${t.k}">${esc(t.n)}${t.k === 'minDays' ? '' : ' ($)'}</label><input id="rf-${t.k}" type="number" inputmode="decimal" min="0"${t.k === 'minDays' && dMax != null ? ` max="${dMax}"` : ''} step="${t.k === 'minDays' ? 1 : 0.01}" value="${esc(d.set[t.k])}"${t.k === 'minDays' && dMax === 0 && !(Number(t.value) > 0) ? ' disabled' : ''}>${t.off ? '<span class="hint">0 means no daily limit.</span>' : ''}${dHint(t)}</div>`).join('') + '<p class="hint">With open positions only these loss limits, the target and the minimum days can change. A limit the account has already reached is refused.</p>';
+    if (d.op === 'halt' && v) { const list = (v.markets || []).filter((m) => !m.halted); form = `<div class="fl"><label for="rmkt">Market</label><select id="rmkt"><option value="">Pick a market</option>${list.map((m) => `<option value="${esc(m.id)}" ${d.market === m.id ? 'selected' : ''}${m.held ? ' disabled' : ''}>${esc(m.market)}${m.held ? ' (Position Open)' : ''}</option>`).join('')}</select><span class="hint">The trader cannot place orders in this market, exits included, and its waiting orders are cancelled. A market the account holds a position in cannot be halted (the trader could not close it): use Pause Trading instead.</span></div>`; }
+    const lead = { cancel: 'Cancels the change waiting for the next UTC day. The rules stay as they are now.', pause: 'With open positions the account becomes Close Only: the trader can still reduce and close them, their stop loss and take profit stay, and waiting orders that would open or add are cancelled. With no open positions, trading is paused in full. The preview says which.', resume: 'Lifts the pause this tool set. A payout Close Only, one set in Account Controls or by the risk scan, or an engine operator pause stays in place.', unhalt: 'Lets the trader place orders in ' + esc(((v && v.halted.find((m) => m.id === d.market)) || {}).market || d.market) + ' again. Cancelled orders are not put back.', change: 'Enter the new values. Nothing changes until you preview and apply.', halt: 'Stops trading in one market on this account only, from now. Refused while the account holds a position in it.' }[d.op];
+    return { title, body: `<p class="lead">${lead}</p><div class="fg" style="margin-top:12px">${form}${when}${cat}${reasonField(d, NEEDS_GROUND.includes(d.op) ? 'Note for the Audit Log' : 'Reason', true)}</div>${err}`,
       foot: `<button class="pill" data-act="closeDrw">Cancel</button><button class="pill pri" data-act="rulesPreview" ${d.busy ? 'disabled' : ''}>${d.busy ? 'Checking…' : 'Preview'}</button>` };
   }
   function vAccounts() {
@@ -518,7 +527,7 @@ function startBoard(root) {
       case 'showRules': showRules(); return 0;
       case 'showTerms': showTerms(); return 0;
       case 'askRules': return askRules(k, id);
-      case 'rulesWhen': { const d = S.drawer; if (!d) return 0; grab(d); d.when = k === 'next_day' ? 'next_day' : 'now'; return 1; }
+      case 'rulesWhen': { const d = S.drawer; if (!d) return 0; grab(d); d.when = ['next_day', 'auto'].includes(k) ? k : 'now'; return 1; }
       case 'rulesPreview': previewRules(); return 0;
       case 'rulesBack': { const d = S.drawer; if (!d) return 0; d.step = 'form'; d.p = null; d.err = ''; return 1; }
       case 'rulesApply': applyRules(); return 0;

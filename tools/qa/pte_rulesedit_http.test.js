@@ -48,7 +48,7 @@ test.after(async () => {
 });
 
 test('who: admins and Risk read and change; Finance, Support and traders are refused, and nothing reaches the engine', async () => {
-  for (const who of ['admin', 'risk']) { const r = await api(who, 'GET', `/pte/account/${FS_ID}/terms`); assert.equal(r.status, 200, who + ' ' + JSON.stringify(r.body)); assert.equal(r.body.rulesVersion, 1); assert.equal(r.body.kind, 'eval'); assert.deepEqual(r.body.terms.map((t) => [t.k, t.value]), [['dll', 300], ['maxLoss', 1000], ['target', 1000], ['minDays', 0]]); }
+  for (const who of ['admin', 'risk']) { const r = await api(who, 'GET', `/pte/account/${FS_ID}/terms`); assert.equal(r.status, 200, who + ' ' + JSON.stringify(r.body)); assert.equal(r.body.rulesVersion, 1); assert.equal(r.body.kind, 'eval'); assert.deepEqual(r.body.terms.map((t) => [t.k, t.value]), [['dll', 300], ['maxLoss', 1000], ['target', 1000], ['minDays', 0]]); assert.deepEqual(r.body.grounds.map((g) => g.k), ['legal', 'error', 'abuse']); assert.equal(r.body.planMinDays, 0); }
   for (const who of ['finance', 'support', 'trader']) {
     for (const [m, p, body] of [['GET', `/pte/account/${FS_ID}/terms`], ['POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', set: { dll: 200 }, reason: 'not allowed' }], ['POST', `/pte/account/${FS_ID}/rules/apply`, { edit: 1, confirm: true }], ['GET', `/pte/account/${FS_ID}/rules`]]) {
       const r = await api(who, m, p, body); assert.ok([401, 403].includes(r.status), `${who} ${m} ${p}: ${r.status}`);
@@ -59,9 +59,13 @@ test('who: admins and Risk read and change; Finance, Support and traders are ref
 });
 
 test('Risk: preview, then apply with confirm; audit rows; Rule History shows it', async () => {
-  const bad = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', set: { dll: 200 } });
-  assert.equal(bad.status, 400); assert.match(bad.body.error, /reason/);
-  const p = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', when: 'now', set: { dll: 200 }, reason: 'qa http preview' });
+  const bad = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', category: 'abuse', set: { dll: 200 } });
+  assert.equal(bad.status, 400); assert.match(bad.body.error, /note/);
+  const noCat = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', set: { dll: 200 }, reason: 'no ground' });
+  assert.equal(noCat.status, 400); assert.match(noCat.body.error, /Pick the reason/);
+  const later = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', category: 'error', when: 'now', set: { dll: 200 }, reason: 'stricter now for an error' });
+  assert.equal(later.status, 400); assert.match(later.body.error, /applies from the next UTC day/);
+  const p = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'change', category: 'abuse', when: 'now', set: { dll: 200 }, reason: 'qa http preview' });
   assert.equal(p.status, 200, JSON.stringify(p.body)); assert.equal(p.body.outcome, 'now'); assert.equal(p.body.changes[0].to, '$200.00');
   const nc = await api('risk', 'POST', `/pte/account/${FS_ID}/rules/apply`, { edit: p.body.edit });
   assert.equal(nc.status, 400, 'confirm is required');
@@ -72,11 +76,11 @@ test('Risk: preview, then apply with confirm; audit rows; Rule History shows it'
   const eng = await fakeGet('/v1/accounts/' + EXT, PTOK); assert.equal(eng.rulesVersion, 2); assert.equal(eng.currentConfig.dailyLossRate, '0.02');
   const risk = await db.one("SELECT id FROM users WHERE email='qa-risk@example.test'");
   const au = await db.all("SELECT action, actor_id, meta FROM audit WHERE target=$1 AND action LIKE 'pte.rules.%' ORDER BY id", [FS_ID]);
-  assert.deepEqual(au.map((x) => x.action), ['pte.rules.preview', 'pte.rules.apply']); assert.ok(au.every((x) => x.actor_id === risk.id && x.meta.reason === 'qa http preview'));
+  assert.deepEqual(au.map((x) => x.action), ['pte.rules.preview', 'pte.rules.apply']); assert.ok(au.every((x) => x.actor_id === risk.id && x.meta.reason === 'qa http preview' && x.meta.category === 'abuse'));
   assert.equal(au[1].meta.changes[0].from, '$300.00'); assert.equal(au[1].meta.changes[0].to, '$200.00');
   const h = await api('risk', 'GET', `/pte/account/${FS_ID}/rules`); assert.equal(h.status, 200); assert.equal(h.body.rows[0].type, 'RULES_APPLIED'); assert.ok(h.body.rows[0].changes.some((c) => c.field === 'dailyLossRate'));
   const t = await api('risk', 'GET', `/pte/account/${FS_ID}/terms`); assert.equal(t.body.terms.find((x) => x.k === 'dll').value, 200); assert.equal(t.body.recent[0].status, 'applied');
   // a second staff member previews on the new version (left unapplied: it expires)
-  const old = await api('admin', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'pause', reason: 'qa pause for the screenshot check' });
+  const old = await api('admin', 'POST', `/pte/account/${FS_ID}/rules/preview`, { op: 'pause', category: 'abuse', reason: 'qa pause for the screenshot check' });
   assert.equal(old.body.outcome, 'now');
 });

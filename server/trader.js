@@ -90,10 +90,12 @@ function perpsOverlay(cat, a, x, r, q, ta, C) {
   const v = perpsLive(cat, a, ta, P, C.plive); if (!v) return;
   const { S, eq, live, unknown, dse, ck, used, dll, ml, state, eff, dayStale, floorSrc, dayAt } = v; const tst = state ? 'provisioning' : eff.status;
   let reason = ''; try { reason = require('./trade/api').reasonOf(Object.assign({}, ta, { status: eff.status, closed_reason: eff.closed_reason })) || ''; } catch (e) { reason = ''; }
+  // the engine takes no orders but cancels (a halt or a full pause): its own sentence, as SkyX says it, never "you can close positions"
+  if (eff.halt) reason = require('./pte/live').STOP_TEXT[eff.pause ? 'pause' : 'halt'];
   if (x.breach && tst === 'breached' && ta.status === 'breached') reason = x.breach;
   // an engine account being opened: 'Opening', or 'Setup Problem' when opening it failed or is stuck (live.openingOf)
   if (state) reason = require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].reason;
-  const nm = state ? require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].name : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active';
+  const nm = state ? require('./pte/live').OPENING_TEXT[state === 'setup' ? 'setup' : 'opening'].name : (tst === 'paused' && eff.halt && !eff.pause ? 'Halted' : { active: 'Active', paused: 'Paused', breached: 'Breached', passed: 'Passed', closed: 'Closed' }[tst] || 'Active');
   const pay = S.payout || null; const tq = q && q.quote ? q.quote : null;
   const fee = q && q.feeRefund ? Number(q.feeRefund) || 0 : 0; const trader = tq ? Number(tq.traderUsdc) || 0 : 0;
   x.perps = { tid: 'T' + ta.id, tstatus: tst, tname: nm, state: state || null, reason: tst === 'active' && !ta.pay_lock ? '' : reason, payLock: ta.pay_lock || null, eq: round2(eq), live, unknown: !!unknown, dayStart: round2(dse), dayStartAt: dayAt, dayStale, floorSrc, lines: ck.lines, left: ck.left,

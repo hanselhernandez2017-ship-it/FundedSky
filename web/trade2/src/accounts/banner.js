@@ -51,7 +51,7 @@ function model(a, now) {
   if (a.status === 'passed') return { tone: 'sk', icon: ICON.check, lead: 'Account Passed.', body: (a.statusReason || '') + ' This account is read only. Your next step opens from your dashboard.', actions: switchBtn + dashboardLink('Open Dashboard') };
   if (a.status === 'halted' && a.opening) return { tone: a.opening === 'setup' ? 'no' : 'wa', icon: ICON.warn, lead: (a.opening === 'setup' ? 'Setup Problem' : 'Opening') + '.', body: a.statusReason || '', actions: dashboardLink('Open Dashboard') };
   if (a.status === 'halted') {
-    return { tone: 'wa', icon: ICON.warn, lead: 'Trading Halted.', body: a.statusReason || 'No new orders for now. You can still cancel orders.', actions: '' };
+    return { tone: 'wa', icon: ICON.warn, lead: a.stop === 'pause' ? 'Trading Paused.' : 'Trading Halted.', body: a.statusReason || 'No new orders for now. You can still cancel orders.', actions: '' };
   }
   if (a.status === 'payout-review') return { tone: 'mu', icon: ICON.lock, lead: 'Payout Review: Close Only.', body: a.statusReason || 'You can reduce or close positions, but not open new ones.', actions: '' };
   /* the trader's own lock (Risk Settings); never a breach */
