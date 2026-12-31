@@ -88,8 +88,8 @@ T2('engine account: All Time totals are the engine stats; the other ranges are h
   // the dashboard's count (bridge.mirror: trade_days with trades > 0)
   assert.equal(v.status.tradingDays, (await db.one('SELECT count(*)::int n FROM trade_days WHERE acct_id=$1 AND trades > 0', [ta.id])).n);
 
-  // the real client against the fake, which has no /stats (404)
-  A._opts.call = realCall; A._stats.clear();
+  // the real client against the fake, asked for an account the engine does not have (404)
+  A._opts.call = (m, p, o) => realCall(m, p.replace('/stats', '-gone/stats'), o); A._stats.clear();
   const err = console.error; console.error = () => {};
   try { v = await A.view(u, id); } finally { console.error = err; }
   assert.equal(v.ranges.all.source, 'history'); assert.equal(v.ranges.all.closedTrades, undefined);

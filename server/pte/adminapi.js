@@ -127,6 +127,33 @@ async function pteAccount(raw) {
   return ta;
 }
 
+// One account's rule changes from the engine's journal (GET /v1/accounts/{id}/rules/history, oldest first, paged by sequence), as
+// the page shows them: newest first, with the terms that changed. A field the engine leaves out of its records is at its default.
+const HISTORY_PAGE = 500; const HISTORY_PAGES = 4;
+function termChanges(from, to) {
+  if (!from || !to || typeof from !== 'object' || typeof to !== 'object') return [];
+  const word = (v) => (v === undefined || v === null ? null : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 200));
+  return [...new Set([...Object.keys(from), ...Object.keys(to)])].sort().filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k])).map((k) => ({ field: k, from: word(from[k]), to: word(to[k]) }));
+}
+async function ruleHistory(ext) {
+  const events = []; let after = 0; let more = false;
+  for (let i = 0; i < HISTORY_PAGES; i++) {
+    const page = (await client().call('GET', '/v1/accounts/' + ext + '/rules/history', { as: PLATFORM, query: { afterSeq: after, limit: HISTORY_PAGE }, read: true })).data;
+    if (!Array.isArray(page)) bad('The trading engine sent a history that could not be read.', 502);
+    events.push(...page.filter((e) => e && typeof e === 'object'));
+    more = page.length >= HISTORY_PAGE;
+    if (!more) break;
+    after = Number(page[page.length - 1].sequence);
+  }
+  const rows = events.map((e) => {
+    const d = e.data && typeof e.data === 'object' ? e.data : {};
+    return { sequence: e.sequence, at: e.tsUs ? Math.floor(e.tsUs / 1000) : null, type: String(e.type || ''), action: d.action || null, actor: d.byOperator ? 'Engine Operator' : d.actor || null, automatic: !!d.automatic,
+      reason: d.reason ? String(d.reason).slice(0, 1000) : null, code: d.code || d.outcome || null, detail: d.detail ? String(d.detail).slice(0, 300) : null, version: d.rulesVersion || null,
+      effectiveAt: d.effectiveUs ? Math.floor(d.effectiveUs / 1000) : null, changes: termChanges(d.previousConfig, d.config) };
+  });
+  return { rows: rows.reverse(), more };
+}
+
 // Engine account ids -> our accounts and traders, for lists the page links from
 async function mapAccounts(extIds) {
   const list = [...new Set(extIds.filter((x) => typeof x === 'string' && x))].slice(0, 500);
@@ -359,6 +386,12 @@ module.exports = function mount(r, h, deps = {}) {
   // ---------- one account ----------
   // GET /pte/account/:id (admins): status and trading mode, for the confirm drawer
   r.get('/pte/account/:id', h(async (req) => { need(req.user); return accountState(await pteAccount(req.params.id)); }));
+
+  // GET /pte/account/:id/rules: the account's rule change history on the engine. Read only.
+  r.get('/pte/account/:id/rules', h(async (req, res) => {
+    need(req.user); const ta = await pteAccount(req.params.id);
+    try { return Object.assign({ account: ta.fs_account, ext: ta.ext_id }, await ruleHistory(ta.ext_id)); } catch (e) { return engineFail(res, e); }
+  }));
 
   // POST /pte/account/:id/trading { mode: OPEN | CLOSE_ONLY | FLATTEN, reason, confirm: true }   (:id = FundedSky account id)
   r.post('/pte/account/:id/trading', h(async (req, res) => {

@@ -18,6 +18,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `rest.js` | the v1 REST paths and the `/_fake/*` controls below |
 | `market.js` | book, ticker, trades, candles |
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
+| `reports.js` | `effectiveConfig`, `/stats`, `/daily`, `/rules/history`, `/_fake/rules` |
 | `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 
 Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading control and personal limit events, plus `DAY_ROLLED` only after
@@ -36,6 +37,7 @@ Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading c
 | `/_fake/roll` | `{accountId?}`: day roll (all active accounts without an id). There is no automatic roll |
 | `/_fake/funding` | `{instrumentId, rate, accountId?}` |
 | `/_fake/halt` | `{mode?, reason?, instrumentId?}`: operator control; `mode: "OPEN"` lifts it |
+| `/_fake/rules` | `{accountId, type?, action?, reason?, actor?, config?, code?}`: add a rule change to the history (`RULES_APPLIED` with `config` also changes the terms) |
 | `/_fake/flag` | `{detector?, accounts?, score?}`: new risk flag |
 | `/_fake/expire` | `{subject?}`: expire tokens. Open sockets are closed only when no subject is given |
 | `/_fake/next` | `{status, method?, path?, commit?, code?, retryAfter?}`: one fault for the next matching REST request (not market data or webhooks). `status` is 202, 429, 500 or `"drop"`. `commit:false` means the command never ran; the default runs it and then fails the reply |

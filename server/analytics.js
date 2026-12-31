@@ -90,11 +90,13 @@ const opts = { ttlMs: 15000, waitMs: 3000, call: (...a) => require('./pte/client
 const STATS = new Map();
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 // the engine's AccountStats -> our numbers; null when a figure we show is missing (never half engine, half history).
-// realized is before fees: gross profit less gross loss, whichever sign the loss is sent with
+// realized is before fees: realizedPnl; an engine that does not send it: gross profit less gross loss, whichever sign the loss is
+// sent with.
 function parseStats(x) {
   if (!x || typeof x !== 'object') return null;
-  const [profit, loss, fees, funding, trades, fills] = ['grossProfit', 'grossLoss', 'fees', 'funding', 'closedTrades', 'fills'].map((k) => num(x[k]));
-  return [profit, loss, fees, funding, trades, fills].includes(null) ? null : { realized: profit - Math.abs(loss), fees, funding, closedTrades: trades, fills };
+  const [sent, profit, loss, fees, funding, trades, fills] = ['realizedPnl', 'grossProfit', 'grossLoss', 'fees', 'funding', 'closedTrades', 'fills'].map((k) => num(x[k]));
+  const realized = sent !== null ? sent : profit !== null && loss !== null ? profit - Math.abs(loss) : null;
+  return [realized, fees, funding, trades, fills].includes(null) ? null : { realized, fees, funding, closedTrades: trades, fills };
 }
 // kept for ttlMs, a failure too; a caller waits waitMs at most
 async function engineStats(ta) {

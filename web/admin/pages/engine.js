@@ -228,10 +228,39 @@ function startBoard(root) {
       ${gcard('Deliveries', rows.length ? 'Newest first' : '', 'deliveries', 'deliveries', () => (rows.length ? table(['Event', 'Account', 'Status', ['Attempts', 'num'], 'Last Problem', 'Delivered', ''], rows.map((d) => [`<b>${esc(word(d.type))}</b>`, `<span class="mono">${esc((d.fs && d.fs.account) || d.accountId || '—')}</span>`, d.status === 'DELIVERED' ? b('Delivered', 'live') : d.status === 'DEAD' ? b('Dead', 'err') : b('Waiting', 'draft'), num2(d.attempts), `<span class="hint">${esc(d.lastError || '—')}</span>`, at(d.deliveredAtMs), d.status === 'DEAD' && risk ? `<button class="pill sm" data-act="askRedrive" data-id="${esc(d.id)}">Redrive</button>` : ''])) : cb('<div class="empty">No deliveries yet.</div>')))}`;
   }
   const ACTS = { CLOSE_ONLY: ['Close Only', 'The trader can close positions but cannot open new ones.'], OPEN: ['Open Trading', 'Removes our restriction, so the trader can open positions again.'], FLATTEN: ['Flatten', 'Closes every open position at market and keeps the account to closing only.'], CLOSE: ['Close Account', 'Closes the account for good and rejects any payout waiting on it. This cannot be undone.'] };
+  // ---------- rule history of one account: what changed its terms on the engine. Read only ----------
+  const RH = { acct: '', x: null };
+  const RTYPE = { RULES_APPLIED: ['Applied', 'live'], RULES_SCHEDULED: ['Scheduled', 'draft'], RULES_CANCELLED: ['Cancelled', 'plain'], RULES_REJECTED: ['Rejected', 'err'], RULES_REPLAYED: ['Repeated', 'plain'] };
+  const RACT = { APPLY_NOW: 'Change Now', NEXT_DAY: 'Change Next Day', CANCEL_CHANGE: 'Cancel a Change', PAUSE_TRADING: 'Pause Trading', RESUME_TRADING: 'Resume Trading' };
+  async function loadRules(acct) {
+    RH.acct = acct; RH.x = null; render();
+    const x = await call('/account/' + encodeURIComponent(acct) + '/rules');
+    if (RH.acct === acct) { RH.x = x; render(); }
+  }
+  // the address keeps the account, so a refresh or a shared link shows the same history
+  const showRules = () => { const acct = ((root.querySelector('#acct') || {}).value || S.acct || '').trim(); S.acct = acct; if (!acct) { toast('Enter an account ID first.'); return; } history.replaceState(history.state, '', '#accounts?acct=' + encodeURIComponent(acct) + '&history=1'); loadRules(acct); };
+  const termName = (k) => word(String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2'));
+  const termVal = (v) => (v == null ? '<span class="hint">Default</span>' : `<span class="mono" style="word-break:break-all">${esc(v)}</span>`);
+  function vRules() {
+    if (!RH.acct) return '';
+    const x = RH.x; const rows = x && x.ok ? x.data.rows || [] : [];
+    let body;
+    if (!x) body = cb('<div class="empty">Loading the rule history…</div>');
+    else if (!x.ok) body = cb(`<div class="empty"><b>Could Not Load</b><p class="hint" role="alert">${esc(x.error)}</p><p><button class="pill sm" data-act="showRules">Try Again</button></p></div>`);
+    else if (!rows.length) body = cb('<div class="empty">No rule changes. The account still has the rules it was opened with.</div>');
+    else body = table(['When', 'Change', 'Result', ['Terms', 'dtd'], ['By and Why', 'dtd']], rows.map((e) => { const t = RTYPE[e.type] || [word(e.type), 'plain'];
+      return [esc(at(e.at)) + (e.effectiveAt && e.effectiveAt - (e.at || 0) > 60000 ? `<div class="hint">Takes effect ${esc(at(e.effectiveAt))}</div>` : ''),
+        `<b>${esc(RACT[e.action] || word(e.action) || '—')}</b>` + (e.version ? `<div class="hint">Version ${num2(e.version)}</div>` : ''),
+        b(t[0], t[1]),
+        e.changes.length ? e.changes.map((c) => `<div>${esc(termName(c.field))}: ${termVal(c.from)} → ${termVal(c.to)}</div>`).join('') : e.type === 'RULES_REJECTED' && (e.code || e.detail) ? `<span class="hint">${esc(word(e.code))}${e.detail ? ' · ' + esc(e.detail) : ''}</span>` : '—',
+        `<span style="word-break:break-word">${esc(e.reason || '—')}</span>` + (e.actor || e.automatic ? `<div class="hint" style="word-break:break-all">${esc([e.actor, e.automatic ? 'automatic' : ''].filter(Boolean).join(' · '))}</div>` : '')]; }), { cls: 'rhist' });
+    const lab = x && x.ok ? `<span class="mono">${esc(x.data.account || RH.acct)}</span> · ${x.data.more ? 'Oldest ' + num2(rows.length) + ' changes only' : 'Newest first'}` : `<span class="mono">${esc(RH.acct)}</span>`;
+    return '<div style="margin-top:14px">' + card('Rule History', lab, body) + '</div>';
+  }
   function vAccounts() {
     if (!admin) return ph('Account Controls', 'Restrict or close one account that runs on the trading engine.') + `<div class="card m0">${cb('<div class="empty">Only admins can restrict or close an account.</div>')}</div>`;
     return `${ph('Account Controls', 'Restrict or close one account that runs on the trading engine. Each action asks for a reason.')}
-      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="FundedSky or engine account ID"></div><div class="edact" style="margin-top:14px">${Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('')}</div>`))}`;
+      ${card('Find the Account', '', cb(`<div class="fl" style="max-width:420px"><label for="acct">Account ID</label><input id="acct" class="mono-in" data-bind="acct" data-quiet="1" value="${esc(S.acct || '')}" maxlength="64" autocomplete="off" placeholder="FundedSky or engine account ID"></div><div class="edact" style="margin-top:14px">${Object.entries(ACTS).map(([k, v]) => `<button class="pill ${k === 'FLATTEN' || k === 'CLOSE' ? 'dng' : ''}" data-act="askAcct" data-k="${k}">${v[0]}</button>`).join('')}<button class="pill" data-act="showRules">Rule History</button></div>`))}${vRules()}`;
   }
   const openFlags = () => (D.flags && D.flags.ok ? list(D.flags.data, 'flags') : []);
   const DET = { copy_trading: 'Copy Trading', cross_hedge: 'Cross Hedging', burst_scalping: 'Burst Scalping', martingale: 'Martingale' };
@@ -355,7 +384,7 @@ function startBoard(root) {
   const APP = { title: 'Trading Engine', stats: () => [['New Accounts', MODES[mode()] || '—'], ['Environment', esc(word(st().environment) || '—')], ['Webhook Secret', secretWord()]],
     areas: [{ h: 'Engine' }, { id: 'ov', n: 'Status', tabs: [['status', 'Status']] }, { id: 'md', n: 'Rollout', tabs: [['mode', 'Rollout']] }, { id: 'wh', n: 'Webhook', b: () => (hook() || {}).dead || null, bad: true, tabs: [['webhook', 'Webhook']] }, { id: 'rc', n: 'Reconciliation', b: diffBadge, bad: true, tabs: [['recon', 'Reconciliation']] }, { h: 'Accounts' }, { id: 'op', n: 'Account Opening', b: () => (openRows().length + chkRows().filter((x) => x.state === 'mismatch').length) || null, bad: true, tabs: [['opening', 'Account Opening']] }, { id: 'ac', n: 'Account Controls', tabs: [['accounts', 'Account Controls']] }, { id: 'fl', n: 'Risk Flags', b: () => openFlags().length || null, tabs: [['flags', 'Risk Flags']] }, { id: 'us', n: 'Usage', tabs: [['usage', 'Usage']] }],
     views: { status: vStatus, mode: vMode, webhook: vWebhook, recon: vRecon, opening: vOpening, accounts: vAccounts, flags: vFlags, usage: vUsage },
-    route: (hv, P) => { if (hv === 'accounts' && P.acct) S.acct = P.acct.slice(0, 64); },
+    route: (hv, P) => { if (hv === 'accounts' && P.acct) { S.acct = P.acct.slice(0, 64); if (P.history && admin && RH.acct !== S.acct) setTimeout(() => loadRules(S.acct), 0); } },
     click: (a, el, id, k) => { switch (a) {
       case 'refresh': loadAll(); return 0;
       case 'runDiag': runDiag(); return 0;
@@ -368,6 +397,7 @@ function startBoard(root) {
         const want = k === 'CLOSE' ? 'CLOSED' : k === 'OPEN' ? 'OPEN' : 'CLOSE_ONLY';
         ask({ title: v[0], acct, want, text: v[1], ok: v[0], danger: k === 'FLATTEN' || k === 'CLOSE', need: true, path: `/account/${enc}/${k === 'CLOSE' ? 'close' : 'trading'}`, body: (reason) => (k === 'CLOSE' ? { reason } : { mode: k, reason }), done: k === 'CLOSE' ? 'Account closed' : k === 'FLATTEN' ? 'Flatten sent' : k === 'OPEN' ? 'Trading opened' : 'Set to close only' });
         lookUp(S.drawer); return 1; }
+      case 'showRules': showRules(); return 0;
       case 'askFlag': return ask({ title: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', text: k === 'confirm' ? 'Records that this pattern is real. Nothing happens to the accounts by itself.' : 'Records that this pattern is not a problem.', ok: k === 'confirm' ? 'Confirm Flag' : 'Dismiss Flag', note: 'Note', path: `/flags/${encodeURIComponent(id)}/review`, body: (note) => Object.assign({ decision: k }, note ? { note } : {}), done: k === 'confirm' ? 'Flag confirmed' : 'Flag dismissed', reload: ['flags'] });
       case 'askRecon': return ask({ title: 'Run Check Now', text: 'Compares every engine account with our copy now, the same check that runs each night. It only reads: nothing is changed. It can take a few minutes; Risk gets the usual alert if anything differs.', ok: 'Run Check Now', path: '/reconcile/run', body: () => ({}), done: 'Check started. The report shows here when it finishes.', then: (r) => pollRecon(Date.parse(r.at) || Date.now()) });
       case 'askRequeue': return ask({ title: 'Requeue Account Opening', text: `Sends the same opening request for ${k} to the engine again. If the engine already has this account with the same settings it is marked open; it can never open a second account. The trader gets a bell when it opens. No refund is made.`, ok: 'Requeue', need: true, path: `/provision/${encodeURIComponent(id)}/requeue`, body: (reason) => ({ reason }), done: 'Requeued. The engine is being asked again.', reload: ['opening', 'status'], then: () => { [3000, 8000].forEach((ms) => setTimeout(() => { if (root.isConnected) load('opening', true); }, ms)); } });
