@@ -174,7 +174,8 @@ T2('an engine evaluation with an open position at a loss: dashboard, Back Office
   const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); let ta = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
   assert.equal(R.isPerps(await core.catalog(), a), true);
   // moved to the fake engine as provisioning would open it
-  const rq = await PV.requestFor(db, a, ta.rules); await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
+  // the worker runs the thin-market screen before its first POST (provision.js sendOne); so does a test that posts the body itself
+  const rq = await PV.requestFor(db, a, ta.rules); rq.body = (await PV.resolveBody(rq.body)).body; await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
   await db.q("UPDATE trade_accounts SET engine='pte', ext_id=$2, status='active' WHERE id=$1", [ta.id, rq.body.accountId]); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [id]);
   ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]);
   const ext = rq.body.accountId;
@@ -223,7 +224,7 @@ T2('engine account states: Opening, Setup Problem, daily Updating, engine status
   const od = await db.one("INSERT INTO orders(code,user_id,kind,items,subtotal,total,status,paid_at) VALUES($1,$2,'evaluation',$3,219,219,'paid',now()) RETURNING id", ['FS-ORD-PS' + tag.toUpperCase(), u.id, JSON.stringify([{ plan: 'classic', size: 25000, qty: 1, unit: 219, addons: [] }])]); ORDERS.push(od.id);
   const id = await db.tx((c) => core.createAccount(c, { userId: u.id, plan: 'classic', size: 25000, orderId: od.id, platform: 'FundedSky Trade', addons: [] })); FSIDS.push(id);
   const a = await db.one('SELECT * FROM accounts WHERE id=$1', [id]); let ta = await db.one('SELECT * FROM trade_accounts WHERE fs_account=$1', [id]);
-  const rq = await PV.requestFor(db, a, ta.rules); const ext = rq.body.accountId;
+  const rq = await PV.requestFor(db, a, ta.rules); rq.body = (await PV.resolveBody(rq.body)).body; const ext = rq.body.accountId;
   // the snapshot's target differs from the catalog's on purpose: the dashboard must follow the snapshot
   const S = Object.assign({}, ta.rules, { lines: Object.assign({}, ta.rules.lines, { target: Number(ta.rules.start) + 1234 }) });
   await db.q("UPDATE trade_accounts SET engine='pte', ext_id=$2, status='provisioning', rules=$3, day_start_at=NULL WHERE id=$1", [ta.id, ext, JSON.stringify(S)]); await db.q("UPDATE accounts SET engine='pte' WHERE id=$1", [id]);

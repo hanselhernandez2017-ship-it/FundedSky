@@ -29,10 +29,27 @@ const sorted = (v) => (v && typeof v === 'object' && !Array.isArray(v)
   ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
 const aligned = (x, step) => Math.abs(x / step - Math.round(x / step)) < 1e-6;
 
+// AccountConfig keys of Platform API v1 (Dec 31 2026, additionalProperties false)
 const CONFIG_KEYS = ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase', 'dailyLossRate', 'maxDrawdownRate', 'drawdownType',
   'profitTargetRate', 'minTradingDays', 'payoutsEnabled', 'profitShareRate', 'feePerContract', 'microFeePerContract', 'schedule',
   'dailyLossAction', 'trailingLockProfit', 'maxContracts', 'maxContractsBeforePayout', 'microContractWeight', 'inactivityDays',
-  'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'payoutRules', 'maxDepthShare', 'maxPositionNotional'];
+  'newsBlackoutSeconds', 'consistencyRate', 'shortHold', 'payoutRules', 'maxDepthShare', 'maxPositionNotional', 'stalePriceGuard',
+  'tradingProfile', 'advancedTrading', 'dailyLossAmount', 'maxDrawdownAmount', 'profitTargetAmount', 'uncappedTrailing', 'breachExecution',
+  'orderPolicy', 'fundingMode', 'competitionWindow', 'fundedPayout', 'programPolicy', 'feePolicy', 'behaviorPolicy', 'entryPolicy', 'marginMode'];
+
+// The EVALUATION_V1 trading profile, from the engine team's evaluation-v1.csv (a copy next to this file; the fake reads its own copy,
+// never server/, so a test compares our server's view of the profile with the engine's). id -> { fee, taker, maker, programMax,
+// instrumentMax, thinMax }
+const PROFILE = (() => {
+  const out = new Map();
+  try {
+    const lines = require('fs').readFileSync(require('path').join(__dirname, 'evaluation-v1.csv'), 'utf8').trim().split(/\r?\n/);
+    const head = lines.shift().split(',');
+    for (const l of lines) { const r = Object.fromEntries(l.split(',').map((v, i) => [head[i], v]));
+      out.set(r.instrumentId, { fee: r.feeGroup, taker: Number(r.takerFeeRate), maker: Number(r.makerFeeRate), programMax: Number(r.programMax), instrumentMax: Number(r.instrumentMax), thinMax: Number(r.effectiveIfThin) }); }
+  } catch (e) { /* no CSV: the profile charges account rates */ }
+  return out;
+})();
 
 // A stand-in logo (a coloured disc with the symbol). The real engine sends iconUrl as a path on the engine (production diagnostics,
 // Dec 2026; its exact shape is not in the spec), so the fake lists iconUrl '/v1/instruments/<id>/icon' and serves this SVG there
@@ -78,6 +95,9 @@ class State extends EventEmitter {
     for (const t of this.timers || []) clearTimeout(t);
     this.timers = new Set();
     this.accounts = new Map();
+    this.purchases = new Map();
+    // POST /_fake/volume: instrumentId -> 24h USD volume for the thin screen (null = no fresh candles); others 50,000,000
+    this.volumes = new Map();
     this.tokens = new Map();
     this.controls = [];
     this.flags = [];
@@ -225,9 +245,10 @@ class State extends EventEmitter {
 
   /* ---------- accounts ---------- */
   createAccount(body) {
-    fields(body, ['accountId', 'traderId', 'initialBalance', 'config']);
+    fields(body, ['accountId', 'traderId', 'initialBalance', 'config'], ['purchaseId']);
     ident(body.accountId, 'accountId');
     ident(body.traderId, 'traderId');
+    if (body.purchaseId !== undefined) ident(body.purchaseId, 'purchaseId');
     const initial = num(body.initialBalance, 'initialBalance');
     const signature = JSON.stringify(sorted(body));
     const old = this.account(body.accountId);
@@ -235,26 +256,75 @@ class State extends EventEmitter {
       if (old.signature === signature) return { status: 200, body: { accountId: old.accountId, replayed: true } };
       throw new Fail(409, 'ALREADY_EXISTS', 'account already exists');
     }
+    // one account per purchase and phase (guide: "Each tenant can bind one account per purchase and phase")
+    const pkey = body.purchaseId !== undefined && body.config && typeof body.config === 'object' ? body.purchaseId + '|' + body.config.phase : null;
+    if (pkey && this.purchases.has(pkey) && this.purchases.get(pkey) !== body.accountId) throw new Fail(409, 'ALREADY_EXISTS', 'purchase already bound to another account in this phase');
     const c = body.config;
     const invalid = (m) => new Fail(422, 'INVALID_CONFIG', m);
     if (!c || typeof c !== 'object') throw bad('config must be an object');
     for (const k of Object.keys(c)) if (!CONFIG_KEYS.includes(k)) throw bad('unknown field config.' + k);
     for (const k of ['maxLeverage', 'makerFeeRate', 'takerFeeRate', 'phase']) if (c[k] === undefined) throw bad('config.' + k + ' is required');
-    for (const k of Object.keys(c)) if (/Rate$|Share$|Notional$|LockProfit$/.test(k)) num(c[k], 'config.' + k);
+    for (const k of Object.keys(c)) if (/Rate$|Share$|Notional$|LockProfit$|Amount$/.test(k)) num(c[k], 'config.' + k);
     if (!(initial > 0)) throw invalid('initialBalance must be positive');
     if (!Number.isInteger(c.maxLeverage) || c.maxLeverage < 1) throw invalid('maxLeverage must be a positive integer');
     if (c.payoutRules && c.maxDrawdownRate && !c.payoutRules.floorAfterPayout) throw invalid('payoutRules.floorAfterPayout is required with maxDrawdownRate');
     if (c.schedule && !c.schedule.timezone) throw invalid('schedule.timezone is required');
+    this.checkV1(c, invalid);
     const a = {
       accountId: body.accountId, traderId: body.traderId, signature, config: c, status: 'ACTIVE', statusReason: '',
       initialBalance: initial, limitBase: initial, baseline: initial, balance: initial, createdTsUs: nowUs(), updatedTsUs: nowUs(),
       journal: [], positions: new Map(), orders: new Map(), fills: [], payouts: [], adjustments: new Map(), equityPoints: [],
       mode: 'OPEN', dayStart: initial, peak: initial, tradingDay: 1, days: new Set(), paused: false,
     };
+    a.purchaseId = body.purchaseId;
+    // the active terms (v1 currentConfig / effectiveConfig), apart from config (the original terms), as on the engine
+    a.current = JSON.parse(JSON.stringify(c));
     this.accounts.set(a.accountId, a);
+    if (pkey) this.purchases.set(pkey, a.accountId);
     const event = this.push(a, 'ACCOUNT_CREATED', { traderId: a.traderId, initialBalance: body.initialBalance, config: c });
     this.push(a, 'PHASE_STARTED', { phase: c.phase });
     return { status: 201, body: { accountId: a.accountId, event } };
+  }
+
+  // The v1 conditions the fake checks (guide and openapi AccountConfig); the real gateway checks more
+  checkV1(c, invalid) {
+    const ENUM = { drawdownType: ['STATIC', 'TRAILING', 'EOD_TRAILING', 'CLOSED_BALANCE_TRAILING'], breachExecution: ['BOOK', 'MARK'], fundingMode: ['VENUE', 'HOURLY', 'OFF'], marginMode: ['CROSS', 'ISOLATED'] };
+    for (const [k, v] of Object.entries(ENUM)) if (c[k] !== undefined && !v.includes(c[k])) throw bad('config.' + k + ' must be one of ' + v.join(', '));
+    if (c.breachExecution === 'MARK' && c.stalePriceGuard !== true) throw invalid('breachExecution MARK requires stalePriceGuard=true');
+    if (c.drawdownType === 'CLOSED_BALANCE_TRAILING' && !c.maxDrawdownRate && !c.maxDrawdownAmount) throw invalid('CLOSED_BALANCE_TRAILING requires a drawdown limit');
+    if (c.drawdownType === 'CLOSED_BALANCE_TRAILING' && c.trailingLockProfit && Number(c.trailingLockProfit) !== 0) throw invalid('omit trailingLockProfit with CLOSED_BALANCE_TRAILING');
+    if (c.payoutsEnabled === true && !c.profitShareRate) throw invalid('profitShareRate is required when payoutsEnabled is true');
+    const t = c.tradingProfile;
+    if (t !== undefined) {
+      if (!t || typeof t !== 'object' || t.version !== 'EVALUATION_V1') throw bad('config.tradingProfile.version must be EVALUATION_V1');
+      if (!Array.isArray(t.thinInstrumentIds)) throw bad('config.tradingProfile.thinInstrumentIds is required');
+      if (c.maxLeverage !== 10) throw invalid('EVALUATION_V1 requires maxLeverage 10');
+      if ((t.thinVolumeThresholdUsd === undefined) !== (t.thinSnapshotUs === undefined)) throw invalid('supply thinVolumeThresholdUsd and thinSnapshotUs together');
+      if (t.thinMaxLeverage !== undefined && !(Number.isInteger(t.thinMaxLeverage) && t.thinMaxLeverage >= 1 && t.thinMaxLeverage <= 10)) throw bad('thinMaxLeverage must be 1 to 10');
+    }
+    const op = c.orderPolicy;
+    if (op !== undefined) {
+      if (!op || typeof op !== 'object') throw bad('config.orderPolicy must be an object');
+      if (op.maxOpenOrders !== undefined && !(Number.isInteger(op.maxOpenOrders) && op.maxOpenOrders >= 1 && op.maxOpenOrders <= 200)) throw bad('orderPolicy.maxOpenOrders must be 1 to 200');
+      if (op.marketSlippageRate !== undefined && op.marketSlippageRate !== null && !(num(op.marketSlippageRate, 'orderPolicy.marketSlippageRate') > 0 && Number(op.marketSlippageRate) < 1)) throw invalid('marketSlippageRate must be in (0, 1)');
+    }
+  }
+
+  // EVALUATION_V1 on this account: the profile row of an instrument, else null
+  profileRow(a, instrumentId) { const t = a.config.tradingProfile; return t && t.version === 'EVALUATION_V1' ? PROFILE.get(instrumentId) || null : null; }
+  thin(a, instrumentId) { const t = a.config.tradingProfile || {}; return [].concat(t.thinInstrumentIds || [], t.volumeThinInstrumentIds || []).includes(instrumentId); }
+  // fee rates for a fill: feePolicy.markets, then the profile, then the account (guide: "feePolicy.markets overrides kinds, then tradingProfile and base rates apply")
+  feeRates(a, instrumentId) {
+    const fp = a.config.feePolicy; const m = fp && Array.isArray(fp.markets) ? fp.markets.find((x) => x.key === instrumentId) : null;
+    if (m) return { maker: Number(m.makerFeeRate), taker: Number(m.takerFeeRate), source: 'INSTRUMENT' };
+    const p = this.profileRow(a, instrumentId); if (p) return { maker: p.maker, taker: p.taker, source: 'PROFILE' };
+    return { maker: Number(a.config.makerFeeRate), taker: Number(a.config.takerFeeRate), source: 'ACCOUNT' };
+  }
+  // the lowest of account, instrument, program group and (thin markets) thin caps
+  levCap(a, inst) {
+    const p = this.profileRow(a, inst.instrumentId); let cap = Math.min(a.config.maxLeverage, inst.maxLeverage);
+    if (p) { cap = Math.min(a.config.maxLeverage, p.instrumentMax, p.programMax); if (this.thin(a, inst.instrumentId)) cap = Math.min(cap, a.config.tradingProfile.thinMaxLeverage || 3); }
+    return cap;
   }
 
   modes(a, instrumentId) {
@@ -364,7 +434,7 @@ class State extends EventEmitter {
     for (const [id, p] of a.positions) if (id !== inst.instrumentId) total += Math.abs(p.qty) * this.mark(id);
     const c = a.config;
     if (c.maxPositionNotional && total > Number(c.maxPositionNotional)) no('MAX_POSITION');
-    if (total / Math.min(c.maxLeverage, inst.maxLeverage) > this.equity(a)) no('INSUFFICIENT_MARGIN');
+    if (total / this.levCap(a, inst) > this.equity(a)) no('INSUFFICIENT_MARGIN');
   }
 
   /* first look at a new or amended order, after the delay */
@@ -437,7 +507,7 @@ class State extends EventEmitter {
     }
     if (after) a.positions.set(o.instrumentId, { qty: after, entry });
     else a.positions.delete(o.instrumentId);
-    const fee = round(qty * price * Number(liquidity === 'MAKER' ? a.config.makerFeeRate : a.config.takerFeeRate));
+    const fr = this.feeRates(a, o.instrumentId); const fee = round(qty * price * (liquidity === 'MAKER' ? fr.maker : fr.taker));
     a.balance = round(a.balance + realized - fee);
     a.days.add(a.tradingDay);
     o.filledQty = round(o.filledQty + qty);
@@ -781,4 +851,4 @@ class State extends EventEmitter {
   }
 }
 
-module.exports = { ENGINE_BASES, fakeLogoSvg, colourOf, State, Fail, dec, round };
+module.exports = { ENGINE_BASES, fakeLogoSvg, colourOf, State, Fail, dec, round, CONFIG_KEYS, PROFILE };

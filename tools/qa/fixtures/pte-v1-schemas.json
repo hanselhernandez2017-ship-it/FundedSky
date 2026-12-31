@@ -1,0 +1,1101 @@
+{
+ "source": "Roman Platform API v1 openapi.en.json (Dec 31 2026), components.schemas needed by CreateAccountRequest, RuleChangeRequest and the trading-profile resolve",
+ "schemas": {
+  "AccountConfig": {
+   "type": "object",
+   "properties": {
+    "maxLeverage": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 125
+    },
+    "makerFeeRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "0..0.01"
+    },
+    "takerFeeRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "0..0.01"
+    },
+    "phase": {
+     "type": "string",
+     "description": "Platform phase label",
+     "maxLength": 64
+    },
+    "dailyLossRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Fraction of initial balance, exclusive of 0 and 1"
+    },
+    "maxDrawdownRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Fraction of initial balance, exclusive of 0 and 1"
+    },
+    "drawdownType": {
+     "type": "string",
+     "description": "Defaults to STATIC. CLOSED_BALANCE_TRAILING requires a drawdown limit. The floor tracks the highest balance after fees at each position reduction, including a reversal. It locks at initialBalance and survives payouts. Omit trailingLockProfit or set it to zero.",
+     "enum": [
+      "STATIC",
+      "TRAILING",
+      "EOD_TRAILING",
+      "CLOSED_BALANCE_TRAILING"
+     ],
+     "default": "STATIC"
+    },
+    "profitTargetRate": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "minTradingDays": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 365,
+     "default": 0,
+     "description": "Lifetime count of days with fills. For fundedPayout this is a separate condition from the three winning days."
+    },
+    "payoutsEnabled": {
+     "type": "boolean",
+     "default": false
+    },
+    "profitShareRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Trader share in (0, 1]. Required when payoutsEnabled is true."
+    },
+    "feePerContract": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Futures only"
+    },
+    "microFeePerContract": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Futures only"
+    },
+    "schedule": {
+     "$ref": "#/components/schemas/Schedule",
+     "description": "When omitted, the account resets at 00:00 UTC every day, with no forced session close."
+    },
+    "dailyLossAction": {
+     "type": "string",
+     "description": "Defaults to FAIL_ACCOUNT",
+     "enum": [
+      "FAIL_ACCOUNT",
+      "PAUSE_DAY"
+     ],
+     "default": "FAIL_ACCOUNT"
+    },
+    "trailingLockProfit": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "maxContracts": {
+     "type": "integer",
+     "description": "Requires futures or returns INVALID_CONFIG",
+     "minimum": 0,
+     "maximum": 1000,
+     "default": 0
+    },
+    "maxContractsBeforePayout": {
+     "type": "integer",
+     "minimum": 0
+    },
+    "microContractWeight": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Futures only",
+     "default": "1"
+    },
+    "inactivityDays": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 365,
+     "default": 0
+    },
+    "newsBlackoutSeconds": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 3600,
+     "default": 0
+    },
+    "consistencyRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Requires profitTargetRate"
+    },
+    "shortHold": {
+     "$ref": "#/components/schemas/ShortHold"
+    },
+    "payoutRules": {
+     "$ref": "#/components/schemas/PayoutRules"
+    },
+    "maxDepthShare": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Maximum visible depth fraction for order and position, in (0, 1]"
+    },
+    "stalePriceGuard": {
+     "type": "boolean",
+     "description": "Allow only risk reduction after 20 seconds without a valid mark for an open position. Disabled by default.",
+     "default": false
+    },
+    "maxPositionNotional": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Maximum aggregate position notional across instruments"
+    },
+    "tradingProfile": {
+     "$ref": "#/components/schemas/TradingProfile"
+    },
+    "advancedTrading": {
+     "type": "boolean",
+     "description": "Enable Chase, Stop Limit, Trailing Stop, multiple take profits and leverage changes. Off by default.",
+     "default": false
+    },
+    "dailyLossAmount": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Fixed amount instead of dailyLossRate. Positive, below 1000000000, at most eight decimal places. SCALE_LIMITS leaves it unchanged."
+    },
+    "maxDrawdownAmount": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Fixed amount instead of maxDrawdownRate. Positive, below 1000000000, at most eight decimal places. SCALE_LIMITS leaves it unchanged."
+    },
+    "profitTargetAmount": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Fixed amount instead of profitTargetRate. Positive, below 1000000000, at most eight decimal places. SCALE_LIMITS leaves it unchanged."
+    },
+    "uncappedTrailing": {
+     "type": "boolean",
+     "description": "TRAILING without a ceiling. Requires a drawdown limit and no trailingLockProfit.",
+     "default": false
+    },
+    "breachExecution": {
+     "type": "string",
+     "enum": [
+      "BOOK",
+      "MARK"
+     ],
+     "description": "Execution on a hard program breach. MARK requires stalePriceGuard=true. Maintenance margin liquidation uses BOOK in all modes.",
+     "default": "BOOK"
+    },
+    "orderPolicy": {
+     "$ref": "#/components/schemas/OrderPolicy"
+    },
+    "fundingMode": {
+     "type": "string",
+     "enum": [
+      "VENUE",
+      "HOURLY",
+      "OFF"
+     ],
+     "default": "VENUE",
+     "description": "VENUE keeps the active venue schedule. HOURLY uses the native Hyperliquid rate at UTC hour boundaries and logs unavailable hours. OFF disables funding."
+    },
+    "competitionWindow": {
+     "$ref": "#/components/schemas/CompetitionWindow"
+    },
+    "fundedPayout": {
+     "$ref": "#/components/schemas/FundedPayout"
+    },
+    "programPolicy": {
+     "$ref": "#/components/schemas/ProgramPolicy"
+    },
+    "feePolicy": {
+     "$ref": "#/components/schemas/FeePolicy"
+    },
+    "behaviorPolicy": {
+     "$ref": "#/components/schemas/BehaviorPolicy"
+    },
+    "entryPolicy": {
+     "$ref": "#/components/schemas/EntryPolicy"
+    },
+    "marginMode": {
+     "type": "string",
+     "enum": [
+      "CROSS",
+      "ISOLATED"
+     ],
+     "description": "Defaults to CROSS. ISOLATED assigns collateral and liquidation separately to each perpetual position."
+    }
+   },
+   "required": [
+    "maxLeverage",
+    "makerFeeRate",
+    "takerFeeRate",
+    "phase"
+   ],
+   "additionalProperties": false,
+   "description": "Complete settings for creation or a versioned replacement through the rules endpoint. Unknown request fields return 400."
+  },
+  "BehaviorPolicy": {
+   "type": "object",
+   "properties": {
+    "maxTradesPerDay": {
+     "type": "integer",
+     "minimum": 1
+    },
+    "minHoldSeconds": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 3600
+    },
+    "sizeMultiple": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "sizeWindow": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 100
+    },
+    "losingAdditions": {
+     "type": "integer",
+     "minimum": 2,
+     "maximum": 1000
+    }
+   },
+   "description": "The daily entry cap requires midnight UTC. The stricter personal or program limit applies. Other options emit FILLED and RISK_FLAG signals without changing P&L. For sizeMultiple in (1, 1000], the window defaults to 10 entries per market.",
+   "additionalProperties": false
+  },
+  "CompetitionWindow": {
+   "type": "object",
+   "properties": {
+    "startUs": {
+     "type": "integer",
+     "format": "int64",
+     "minimum": 1
+    },
+    "endUs": {
+     "type": "integer",
+     "format": "int64",
+     "minimum": 1
+    }
+   },
+   "required": [
+    "startUs",
+    "endUs"
+   ],
+   "additionalProperties": false,
+   "description": "Immutable UTC competition interval in Unix microseconds, startUs inclusive, endUs exclusive. Requires startUs < endUs and payoutsEnabled=false. At the end, the engine cancels orders and closes positions against available live depth. Mandatory stops remain until the position closes."
+  },
+  "CreateAccountRequest": {
+   "type": "object",
+   "properties": {
+    "accountId": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "traderId": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 128
+    },
+    "initialBalance": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Positive, up to 8 decimal places"
+    },
+    "config": {
+     "$ref": "#/components/schemas/AccountConfig"
+    },
+    "purchaseId": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$",
+     "description": "Opaque purchase key within a tenant and phase. Include it on retries."
+    }
+   },
+   "required": [
+    "accountId",
+    "traderId",
+    "initialBalance",
+    "config"
+   ],
+   "additionalProperties": false
+  },
+  "Decimal": {
+   "type": "string",
+   "description": "Exact decimal encoded as a string. Never send a JSON number.",
+   "pattern": "^-?[0-9]+(\\.[0-9]+)?$",
+   "examples": [
+    "100003.75"
+   ]
+  },
+  "EntryMarketLimit": {
+   "type": "object",
+   "properties": {
+    "instrumentId": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "maxNotionalUsd": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "maxBalanceRate": {
+     "$ref": "#/components/schemas/Decimal"
+    }
+   },
+   "required": [
+    "instrumentId"
+   ],
+   "description": "Specify exactly one notional cap in USD or as a fraction of current balance.",
+   "additionalProperties": false
+  },
+  "EntryPolicy": {
+   "type": "object",
+   "properties": {
+    "markets": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/EntryMarketLimit"
+     }
+    },
+    "blockNewsFills": {
+     "type": "boolean"
+    },
+    "requireStopLoss": {
+     "type": "boolean"
+    },
+    "maxRiskRate": {
+     "$ref": "#/components/schemas/Decimal"
+    }
+   },
+   "description": "blockNewsFills requires newsBlackoutSeconds. maxRiskRate in (0, 1] implies a mandatory stop. Use advancedTrading and STOP_MARKET.",
+   "additionalProperties": false
+  },
+  "FeePolicy": {
+   "type": "object",
+   "properties": {
+    "accountKind": {
+     "type": "string",
+     "enum": [
+      "EVALUATION",
+      "FUNDED",
+      "PRACTICE",
+      "COMPETITION"
+     ]
+    },
+    "kinds": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/FeeTier"
+     }
+    },
+    "markets": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/FeeTier"
+     }
+    }
+   },
+   "description": "Market rates for perpetuals override the selected kind, then the trading profile and base fees apply. Supply accountKind with kinds.",
+   "additionalProperties": false
+  },
+  "FeeTier": {
+   "type": "object",
+   "properties": {
+    "key": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "makerFeeRate": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "takerFeeRate": {
+     "$ref": "#/components/schemas/Decimal"
+    }
+   },
+   "required": [
+    "key",
+    "makerFeeRate",
+    "takerFeeRate"
+   ],
+   "description": "Key is an account kind in kinds or an instrument ID in markets. Both rates are between 0 and 0.01 inclusive.",
+   "additionalProperties": false
+  },
+  "FundedPayout": {
+   "type": "object",
+   "properties": {
+    "version": {
+     "type": "string",
+     "enum": [
+      "FUNDEDSKY_V1"
+     ],
+     "description": "Case-sensitive profile identifier."
+    },
+    "termsVersion": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 1,
+     "description": "Positive payout terms revision."
+    },
+    "amountBasis": {
+     "type": "string",
+     "enum": [
+      "GROSS",
+      "NET"
+     ],
+     "description": "The minimum and cap apply to gross profit (GROSS) or the trader share (NET). Requests always specify gross profit."
+    },
+    "feeBackAmount": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "One-time fee refund from the platform at the first payment, separate from trading profit. If supplied, positive and below 1000000000 with up to eight decimal places."
+    },
+    "limits": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/FundedPayoutLimits"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "description": "An explicit null on limits or a field inside it has the same effect as omission."
+    }
+   },
+   "required": [
+    "version",
+    "termsVersion",
+    "amountBasis"
+   ],
+   "additionalProperties": false,
+   "description": "FUNDEDSKY_V1 requires dashboard v3 or later, a midnight UTC day boundary, payoutsEnabled=true and a share of 0.8 or 0.9. Incompatible with payoutRules, a phase target or a competition. Enable at creation or via APPLY_NOW with migrateTerms=true on an unused v4 account. Changing share, amount basis, refund or limits requires migrateTerms=true and a higher termsVersion. The feeBackAmount cannot change after the first payment. Removing the profile requires a new account. Changing winningDayRate preserves previously credited days. A changed interval runs from the last payment."
+  },
+  "FundedPayoutLimits": {
+   "type": "object",
+   "properties": {
+    "minWinningDays": {
+     "default": 3,
+     "description": "Completed winning days required before the first payment. Zero disables this check.",
+     "anyOf": [
+      {
+       "type": "integer",
+       "format": "int32",
+       "minimum": 0,
+       "maximum": 100
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "winningDayRate": {
+     "default": "0.005",
+     "description": "Minimum daily profit after fees and funding as a fraction of limitBase on a day with fills. Fraction greater than 0 and at most 1, up to eight decimal places.",
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "bestDayRate": {
+     "default": "0.4",
+     "description": "Maximum share of requested gross profit attributable to the best cycle day, including today. Fraction greater than 0 and at most 1, up to eight decimal places.",
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "minAmount": {
+     "default": "50",
+     "description": "Minimum USD amount under amountBasis, positive and below 1000000000, up to eight decimal places.",
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "initialCapRate": {
+     "default": "0.05",
+     "description": "Initial cap relative to limitBase under amountBasis. Fraction greater than 0 and at most 1, up to eight decimal places.",
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "initialCapPayouts": {
+     "default": 3,
+     "description": "Number of initial payments subject to initialCapRate. Zero applies subsequentCapRate immediately.",
+     "anyOf": [
+      {
+       "type": "integer",
+       "format": "int32",
+       "minimum": 0,
+       "maximum": 100
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "subsequentCapRate": {
+     "default": "0.08",
+     "description": "Cap relative to limitBase for subsequent payments under amountBasis. Fraction greater than 0 and at most 1, up to eight decimal places.",
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "intervalDays": {
+     "default": 7,
+     "description": "Full 24-hour periods since the last paidAtUs. Zero removes the delay.",
+     "anyOf": [
+      {
+       "type": "integer",
+       "format": "int32",
+       "minimum": 0,
+       "maximum": 365
+      },
+      {
+       "type": "null"
+      }
+     ]
+    }
+   },
+   "additionalProperties": false,
+   "description": "Per-account FUNDEDSKY_V1 overrides. Omitted values revert to profile defaults on each full replacement."
+  },
+  "MarketAccess": {
+   "type": "object",
+   "properties": {
+    "instrumentId": {
+     "type": "string"
+    },
+    "closeOnly": {
+     "type": "boolean"
+    },
+    "calendar": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/MarketCalendar"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "halted": {
+     "type": "boolean",
+     "description": "Stop trading in this market on this account. Mandatory stops, forced exits, marking and funding continue."
+    }
+   },
+   "required": [
+    "instrumentId"
+   ],
+   "additionalProperties": false
+  },
+  "MarketCalendar": {
+   "type": "object",
+   "properties": {
+    "version": {
+     "type": "string"
+    },
+    "timezone": {
+     "type": "string"
+    },
+    "openMinute": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 0,
+     "maximum": 1439,
+     "default": 0
+    },
+    "closeMinute": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 1,
+     "maximum": 1440,
+     "default": 1440
+    },
+    "weekdaysOnly": {
+     "type": "boolean"
+    },
+    "holidays": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "exceptions": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/MarketSession"
+     }
+    },
+    "flattenAtClose": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "version",
+    "timezone"
+   ],
+   "additionalProperties": false,
+   "description": "Recorded schedule for this market. Local hours [openMinute, closeMinute), holidays and overrides by starting date YYYY-MM-DD. Positions carry by default. flattenAtClose=true closes only this market."
+  },
+  "MarketSession": {
+   "type": "object",
+   "properties": {
+    "date": {
+     "type": "string"
+    },
+    "openMinute": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 0,
+     "maximum": 1439,
+     "default": 0
+    },
+    "closeMinute": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 1,
+     "maximum": 1440,
+     "default": 1440
+    }
+   },
+   "required": [
+    "date"
+   ],
+   "additionalProperties": false
+  },
+  "OrderPolicy": {
+   "type": "object",
+   "properties": {
+    "maxOpenOrders": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 1,
+     "maximum": 200
+    },
+    "maxOpenPositions": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "format": "int32",
+       "minimum": 1
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "allowLeverageChange": {
+     "type": "boolean"
+    },
+    "allowedOrderTypes": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "MARKET",
+       "LIMIT",
+       "STOP_MARKET",
+       "TAKE_PROFIT_MARKET",
+       "STOP_LIMIT",
+       "TRAILING_STOP",
+       "CHASE"
+      ]
+     },
+     "minItems": 1
+    },
+    "marketSlippageRate": {
+     "anyOf": [
+      {
+       "$ref": "#/components/schemas/Decimal"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "restrictToListedMarkets": {
+     "type": "boolean"
+    },
+    "markets": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/MarketAccess"
+     }
+    },
+    "allowedTimeInForce": {
+     "type": "array",
+     "items": {
+      "type": "string",
+      "enum": [
+       "GTC",
+       "IOC",
+       "FOK",
+       "POST_ONLY"
+      ]
+     },
+     "minItems": 1,
+     "uniqueItems": true,
+     "description": "Check the effective instruction, including defaults and protective legs."
+    },
+    "allowReduceOnly": {
+     "type": "boolean",
+     "description": "Allow reduce-only instructions. Enabled by default."
+    },
+    "allowBrackets": {
+     "type": "boolean",
+     "description": "Allow brackets on entry. Enabled by default."
+    },
+    "allowOco": {
+     "type": "boolean",
+     "description": "Allow standalone OCO orders. Enabled by default."
+    }
+   },
+   "additionalProperties": false,
+   "description": "Future protective orders and pending entry markets reserve capacity. allowLeverageChange overrides advancedTrading. restrictToListedMarkets=true makes other markets reduce-only. marketSlippageRate caps the worst execution level relative to mark as a fraction such as 0.05."
+  },
+  "PayoutRules": {
+   "type": "object",
+   "properties": {
+    "consistencyRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Maximum share of cycle profit from the best day"
+    },
+    "winningDays": {
+     "type": "integer",
+     "description": "Completed winning days in the cycle"
+    },
+    "winningDayProfit": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Positive daily profit threshold. Omit the field to disable day credits."
+    },
+    "earlyPayouts": {
+     "type": "integer",
+     "description": "Number of initial payouts subject to earlyCap"
+    },
+    "earlyCap": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "cap": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Maximum per payout"
+    },
+    "lifetimeCap": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Lifetime payout cap per account"
+    },
+    "maxProfitRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Maximum fraction of profit per withdrawal"
+    },
+    "minAmount": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "buffer": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Profit retained in the account"
+    },
+    "firstProfitShareRate": {
+     "$ref": "#/components/schemas/Decimal",
+     "description": "Trader share on the first payout"
+    },
+    "minProfitBeforeFirst": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "floorAfterPayout": {
+     "type": "string",
+     "description": "Required with a drawdown limit. CLOSED_BALANCE_TRAILING always uses KEEP_FLOOR and allows this field to be omitted.",
+     "enum": [
+      "KEEP_FLOOR",
+      "FLOOR_AT_INITIAL_BALANCE",
+      "TRAIL_FROM_NEW_BALANCE"
+     ]
+    }
+   },
+   "additionalProperties": false
+  },
+  "ProgramPolicy": {
+   "type": "object",
+   "properties": {
+    "drawdownAction": {
+     "type": "string",
+     "enum": [
+      "FAIL_ACCOUNT",
+      "PAUSE_DAY"
+     ]
+    },
+    "profitTargetBasis": {
+     "type": "string",
+     "enum": [
+      "BALANCE",
+      "EQUITY"
+     ]
+    },
+    "maxPhaseDays": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 3650
+    },
+    "payoutBufferAmount": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "payoutBufferRate": {
+     "$ref": "#/components/schemas/Decimal"
+    },
+    "payoutSchedule": {
+     "type": "string",
+     "enum": [
+      "ON_DEMAND",
+      "BIWEEKLY",
+      "MONTHLY"
+     ]
+    },
+    "payoutAnchorDate": {
+     "type": "string",
+     "format": "date"
+    }
+   },
+   "description": "EQUITY triggers an exit and the target is checked again when flat. Days run from creation, zero disables the deadline. The pre-debit buffer is an amount or a fraction of the rate base. Scheduled payouts require the first allowed UTC date.",
+   "additionalProperties": false
+  },
+  "ResolveTradingProfile": {
+   "type": "object",
+   "properties": {
+    "thinVolumeThresholdUsd": {
+     "type": "string",
+     "pattern": "^(?!0(?:\\.0{1,8})?$)(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,8})?$"
+    },
+    "thinMaxLeverage": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 10,
+     "default": 3
+    },
+    "thinInstrumentIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "uniqueItems": true
+    }
+   },
+   "required": [
+    "thinVolumeThresholdUsd"
+   ],
+   "additionalProperties": false
+  },
+  "ResolvedTradingProfile": {
+   "type": "object",
+   "properties": {
+    "tradingProfile": {
+     "$ref": "#/components/schemas/TradingProfile"
+    },
+    "markets": {
+     "type": "array",
+     "items": {
+      "$ref": "#/components/schemas/ThinMarketReading"
+     }
+    }
+   },
+   "required": [
+    "tradingProfile",
+    "markets"
+   ],
+   "additionalProperties": false
+  },
+  "RuleChangeRequest": {
+   "type": "object",
+   "properties": {
+    "requestId": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "expectedVersion": {
+     "type": "integer",
+     "format": "int32",
+     "minimum": 1
+    },
+    "action": {
+     "type": "string",
+     "enum": [
+      "APPLY_NOW",
+      "NEXT_DAY",
+      "CANCEL_CHANGE",
+      "PAUSE_TRADING",
+      "RESUME_TRADING"
+     ]
+    },
+    "reason": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 1000
+    },
+    "config": {
+     "$ref": "#/components/schemas/AccountConfig"
+    },
+    "scheduledRequestId": {
+     "type": "string",
+     "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "migrateTerms": {
+     "type": "boolean",
+     "description": "Explicitly migrate terms on a flat account without orders or a pending payout. Only for APPLY_NOW and NEXT_DAY. History, attained floors and payout revisions are checked."
+    },
+    "prospectiveThresholds": {
+     "type": "boolean",
+     "description": "Requires migrateTerms=true. When changing shortHold.minHoldSeconds or payoutRules.winningDayProfit, retain credited short-trade profit and winning days. The new thresholds apply to subsequent position and day closes. Migration from a legacy nonpositive threshold resets the winning-day counter."
+    }
+   },
+   "required": [
+    "requestId",
+    "expectedVersion",
+    "action",
+    "reason"
+   ],
+   "additionalProperties": false
+  },
+  "Schedule": {
+   "type": "object",
+   "properties": {
+    "timezone": {
+     "type": "string",
+     "description": "IANA"
+    },
+    "dayStartMinute": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1439
+    },
+    "flatByMinute": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 1439
+    },
+    "weekdaysOnly": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "timezone"
+   ],
+   "additionalProperties": false
+  },
+  "ShortHold": {
+   "type": "object",
+   "properties": {
+    "minHoldSeconds": {
+     "type": "integer"
+    },
+    "maxProfitShare": {
+     "$ref": "#/components/schemas/Decimal"
+    }
+   },
+   "required": [
+    "minHoldSeconds",
+    "maxProfitShare"
+   ],
+   "additionalProperties": false
+  },
+  "ThinMarketReading": {
+   "type": "object",
+   "properties": {
+    "instrumentId": {
+     "type": "string"
+    },
+    "volumeUsd": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "lastMinuteUs": {
+     "anyOf": [
+      {
+       "type": "integer",
+       "format": "int64"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "status": {
+     "type": "string",
+     "enum": [
+      "FRESH",
+      "STALE",
+      "MISSING"
+     ]
+    },
+    "thinMarket": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "instrumentId",
+    "volumeUsd",
+    "lastMinuteUs",
+    "status",
+    "thinMarket"
+   ],
+   "additionalProperties": false
+  },
+  "TradingProfile": {
+   "type": "object",
+   "properties": {
+    "version": {
+     "type": "string",
+     "enum": [
+      "EVALUATION_V1"
+     ]
+    },
+    "thinInstrumentIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "Manual thin-market overrides, in addition to the volume screen. May be empty.",
+     "uniqueItems": true
+    },
+    "thinMaxLeverage": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 10,
+     "default": 3
+    },
+    "thinVolumeThresholdUsd": {
+     "type": "string",
+     "pattern": "^(?!0(?:\\.0{1,8})?$)(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,8})?$"
+    },
+    "thinSnapshotUs": {
+     "type": "integer",
+     "format": "int64"
+    },
+    "volumeThinInstrumentIds": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "uniqueItems": true
+    }
+   },
+   "required": [
+    "version",
+    "thinInstrumentIds"
+   ],
+   "additionalProperties": false,
+   "description": "Set maxLeverage=10 for EVALUATION_V1. The lowest account, class, instrument and applicable thin-market cap wins. To classify by volume, send the saved profile from POST /v1/trading-profiles/resolve. Supply the threshold and snapshot time together. Perpetual maker/taker rates are 0.00015/0.00045 for crypto and 0.00005/0.00020 for other markets including ETFs. Contract futures keep the account rates."
+  }
+ }
+}
