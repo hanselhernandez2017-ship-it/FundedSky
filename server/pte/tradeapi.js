@@ -33,6 +33,11 @@
 //             so or its 24h volume there is under trade.cfg thinVolume ($10M): 3x, 0.25% of its open interest
 // Orders that only make a position smaller pass the size gates (a rule change must never trap a trader in a position).
 //
+// Order types an account has beyond market, limit and stop market (capsFrom: only accounts created with advancedTrading): stop limit,
+// chase, trailing stop (on an open position only, no activation price: the engine protects nothing before it), up to 3 take profit
+// levels with a new order (they share one stop loss, which the engine cannot move), leverage changes and a market order's own max
+// slippage (accounts with orderPolicy.marketSlippageRate).
+//
 // Uncertain answers (timeout, dropped connection, 5xx on a POST): the order is looked up by its clientOrderId and never sent
 // again; when it cannot be found the trader is told to check before trying again and the audit log gets 'trade.pte.uncertain'.
 
@@ -47,6 +52,37 @@ const { bad, clean, HttpError } = require('../util');
 const CAPS = Object.freeze({ orderTypes: ['market', 'limit', 'stop-market'], tif: ['gtc', 'ioc', 'post-only'], marginModes: ['cross'], leverageChange: false });
 // clientOrderId prefix of the OCO that holds a position's own TP / SL
 const POS = 'fspos-';
+// what an account created with advancedTrading can do on top of CAPS, as far as its orderPolicy allows. The no* / levelsNeedSl /
+// chaseHolds flags say where the engine differs from our own, so SkyX shows those controls as not available
+function capsFrom(acc) {
+  const e = (acc && acc.effectiveConfig) || null; if (!e || e.advancedTrading !== true) {
+    const p = (e && e.orderPolicy) || null; return p && p.allowLeverageChange === true ? Object.assign({}, CAPS, { leverageChange: true }) : CAPS;
+  }
+  const p = e.orderPolicy || {}; const list = Array.isArray(p.allowedOrderTypes) ? p.allowedOrderTypes : null; const ok = (t) => !list || list.includes(t);
+  const orderTypes = [['market', 'MARKET'], ['limit', 'LIMIT'], ['stop-market', 'STOP_MARKET'], ['stop-limit', 'STOP_LIMIT']].filter((x) => ok(x[1])).map((x) => x[0]);
+  return Object.assign({}, CAPS, { orderTypes, leverageChange: p.allowLeverageChange !== false, trailingStop: ok('TRAILING_STOP'), tpLevels: p.allowBrackets !== false && ok('STOP_MARKET') && ok('LIMIT'),
+    chase: ok('CHASE'), noEntryTrail: true, noTrailActivation: true, noAfterTp1: true, levelsNeedSl: true, noChaseTpSl: true, chaseHolds: true });
+}
+// a protective order as { base, leg: 'entry' | 'sl' | 'tp' }: the engine's order group first (its take profit levels have their own
+// ids), else the ':sl' / ':tp' id
+function legOf(x) {
+  const cid = String(x.clientOrderId || ''); const g = x.ocoGroup ? String(x.ocoGroup) : '';
+  if (x.reduceOnly && g && g !== cid) return { base: g, leg: x.type === 'STOP_MARKET' || x.type === 'TRAILING_STOP' ? 'sl' : 'tp' };
+  return ids.orderLeg(cid) || { base: cid, leg: 'entry' };
+}
+const isTrailRow = (x) => !!x && x.type === 'TRAILING_STOP';
+const CHASE = Object.freeze({ maxLo: 0.1, maxHi: 10, ttlLo: 10, ttlHi: 3600, max: 1, ttl: 300, intervalMs: 500, stepTicks: 10000 });
+const NO_TRAIL = 'Trailing stops are not available on this account.';
+const ENTRY_TRAIL = 'A trailing stop cannot be sent with a new order on this account. Set it on the position after it opens.';
+const NO_LEVELS = 'Take profit levels are not available on this account.';
+const NO_CHASE = 'Chase orders are not available on this account.';
+const NO_SLIP = 'Max slippage is not available on this account.';
+const NO_STOPLIMIT = 'Stop limit orders are not available on this account.';
+const CHASE_FIXED = 'A chase order moves its own price. Cancel it and place a new one to change it.';
+const TRAIL_FIXED = 'A trailing stop moves by itself and cannot be dragged or edited. Set a new stop loss or trailing stop instead.';
+const BOTH_SL = 'Choose a stop loss price or a trailing stop, not both.';
+const LEVELS_FIXED = 'Take profit levels and their shared stop loss cannot be moved on this account. Cancel them and set new ones.';
+const LEVELS_SHARED = 'Your take profit levels share this stop loss, and it cannot be changed on its own. Save a new take profit with it, or use Remove Both first.';
 const NOT_FOUND = 'That trading account was not found.';
 const ORDER_NF = 'That order was not found.';
 const UNCERTAIN = 'We could not confirm this with the trading engine. Check Open Orders and Positions before trying again.';
@@ -70,13 +106,13 @@ const iso = (us) => (num(us) ? new Date(Math.floor(+us / 1000)).toISOString() : 
 const usd = (v) => '$' + Math.round(+v).toLocaleString('en-US');
 // a trigger price as money: cents, and more decimals for low-priced markets
 const usdPx = (v) => '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 });
-const ORDER_TYPE = { MARKET: 'market', LIMIT: 'limit', STOP_MARKET: 'stop-market', TAKE_PROFIT_MARKET: 'take-profit-market' };
+const ORDER_TYPE = { MARKET: 'market', LIMIT: 'limit', STOP_MARKET: 'stop-market', TAKE_PROFIT_MARKET: 'take-profit-market', STOP_LIMIT: 'stop-limit', CHASE: 'limit' };
 const TIF_OUT = { GTC: 'gtc', IOC: 'ioc', FOK: 'fok', POST_ONLY: 'post-only' };
 const TIF_IN = { gtc: 'GTC', ioc: 'IOC', 'post-only': 'POST_ONLY' };
 const STATUS_OUT = { OPEN: 'open', FILLED: 'filled', CANCELED: 'cancelled', CANCELLED: 'cancelled', REJECTED: 'rejected', EXPIRED: 'cancelled' };
 // engine cancel codes (free text, "additional reasons may appear") in our engine's words; an unknown code is shown as plain words
 const REASON_OUT = { user_requested: 'Cancelled by you', oco_filled: 'The other leg filled', position_closed: 'The position closed', reduce_only: 'No position to reduce',
-  insufficient_depth: 'Not enough depth in the book to fill', post_only_would_cross: 'A Post Only order would have filled at once', ioc_not_filled: 'No matching price for the IOC order',
+  insufficient_depth: 'Not enough depth in the book to fill', depth_exceeded: 'Not enough liquidity within the max slippage', post_only_would_cross: 'A Post Only order would have filled at once', ioc_not_filled: 'No matching price for the IOC order',
   fok_not_filled: 'The order could not fill in full at once', account_locked: 'Account locked', account_closed: 'Account closed', daily_pause: 'Daily loss pause' };
 function reasonOut(v) {
   const s = clean(v, 120); if (!s) return null;
@@ -108,6 +144,8 @@ function defaults() {
     api: () => require('../trade/api'),
     // the engine's own per-market restrictions (close-only / halt on one market or on all; server/pte/restrict.js)
     restrict: () => require('./restrict'),
+    // Risk Settings on the engine (server/pte/personal.js)
+    personal: () => require('./personal'),
     audit: (actor, action, target, meta) => require('../core').audit(actor, action, target, meta).catch((e) => console.error('[pte] audit', e.message)),
     notify: (userId, title, body) => require('../core').notify(null, userId, title, body, 'accounts').catch((e) => console.error('[pte] notify', e.message)),
     syncWaitMs: 1500, cancelTtlMs: 15000, warnEveryMs: 600000, log: (m) => console.error(m),
@@ -164,7 +202,8 @@ function create(deps) {
       RATE_LIMITED: ['Too many requests. Wait a moment and try again.', 429],
       NOT_FOUND: [c.order ? ORDER_NF : NOT_FOUND, 404], UNKNOWN_ACCOUNT: [NOT_FOUND, 404], FORBIDDEN: [NOT_FOUND, 404], UNKNOWN_ORDER: [ORDER_NF, 404],
       INSUFFICIENT_MARGIN: ['Not enough margin for this order.', 409],
-      MAX_OPEN_ORDERS: ['You can have at most 50 open orders.', 409],
+      MAX_OPEN_ORDERS: ['You can have at most 50 open orders, counting the take profit and stop loss places held for waiting orders.', 409],
+      DUPLICATE_LEVERAGE_REQUEST: ['That leverage change was already made.', 409],
       MAX_POSITION: ['A position can be at most the size this account allows.', 409],
       MAX_LEVERAGE: ['A position can be at most the size this account allows at its leverage.', 409],
       FEED_NOT_LIVE: [`Trading in ${label} is paused because its price feed is not live. Try again in a moment.`, 409],
@@ -172,13 +211,15 @@ function create(deps) {
       INSTRUMENT_NOT_TRADABLE: [`${label} is not available right now.`, 409],
       MARKET_CLOSED: [`${label} is not available right now.`, 409],
       TRADING_HALTED: [POL.MSG.halted, 409],
+      PERSONAL_PAUSED: ['New trades are locked by your risk settings. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
+      PERSONAL_TRADE_LIMIT: ['New trades are locked by your Max Trades Per Day until 00:00 UTC. You can still close positions, set take profit and stop loss, and cancel orders.', 409],
       CLOSE_ONLY_MODE: ['This account is paused (close-only mode). You can close positions and cancel orders, but not open new ones.', 409],
       TRADING_PAUSED: ['This account is paused. You can close positions and cancel orders, but not open new ones.', 409],
       ACCOUNT_LOCKED: ['This account cannot trade right now.', 409],
       ACCOUNT_CLOSED: ['This account is closed.', 409],
       REDUCE_ONLY_REJECTED: ['A reduce-only order can only make an open position smaller.', 409],
       WOULD_IMMEDIATELY_TRIGGER: ['That trigger price would fire straight away. Move it further from the current price.', 400],
-      DEPTH_EXCEEDED: [`Not enough liquidity for ${label} right now.`, 409],
+      DEPTH_EXCEEDED: [c.slip ? `Not enough liquidity for ${label} within your max slippage right now.` : `Not enough liquidity for ${label} right now.`, 409],
       CANCEL_PENDING: ['A cancel is already in progress for this order.', 409]
     };
     // a restriction the engine has on this market (or on every market), not on the account: said per market
@@ -286,7 +327,39 @@ function create(deps) {
   async function live(a) {
     await notOpenYet(a);
     const [acc, open] = await Promise.all([get(a, ''), get(a, '/orders', { status: 'OPEN', limit: 200 }), loadTerms(a)]);
+    keepMeta(a, acc);
     return { acc: acc || {}, open: (Array.isArray(open) ? open : []).filter((x) => x && x.status === 'OPEN') };
+  }
+  // per account, from its last read: capabilities, the market slippage bound and the leverage chosen per engine instrument
+  const META = new Map(); const NOMETA = Object.freeze({ caps: CAPS, slip: null, working: {} });
+  function keepMeta(a, acc) {
+    if (!acc) return; if (META.size > 6000) META.clear();
+    const p = (acc.effectiveConfig || {}).orderPolicy || {};
+    META.set(a.ext_id, { caps: capsFrom(acc), slip: num(p.marketSlippageRate), working: Object.assign({}, acc.workingLeverage) });
+  }
+  const metaOf = (a) => (a && META.get(a.ext_id)) || NOMETA;
+  // the leverage in use on a market: the chosen one, never above what the account allows there
+  function levNow(a, ins) { const cap = capOf(a, ins); const w = num(metaOf(a).working[ins.pteId]); return w > 0 ? Math.min(cap, w) : cap; }
+  // take profit levels of an entry order (by account and order group): the engine keeps them on the entry only, so they are read once
+  const LEVELS = new Map();
+  async function loadLevels(a, open) {
+    const want = new Set();
+    for (const x of open) {
+      if (Array.isArray(x.bracketTakeProfits)) { LEVELS.set(a.ext_id + '|' + x.clientOrderId, x.bracketTakeProfits); continue; }
+      const l = legOf(x); if (l.leg === 'tp' && !l.base.startsWith(POS) && !LEVELS.has(a.ext_id + '|' + l.base)) want.add(l.base);
+    }
+    if (!want.size) return;
+    const rows = await get(a, '/orders', { limit: 1000 }).catch(() => null); if (!Array.isArray(rows)) return;
+    if (LEVELS.size > 6000) LEVELS.clear();
+    for (const base of want) { const e = rows.find((r) => r && r.clientOrderId === base); LEVELS.set(a.ext_id + '|' + base, e && Array.isArray(e.bracketTakeProfits) ? e.bracketTakeProfits : null); }
+  }
+  // { no, pct } when this open order is one of an entry's take profit levels, else null
+  function levelOf(a, x) {
+    const l = legOf(x); if (l.leg !== 'tp') return null;
+    const T = LEVELS.get(a.ext_id + '|' + l.base); if (!Array.isArray(T)) return null;
+    const i = T.findIndex((t) => num(t.price) === num(x.limitPrice)); if (i < 0) return null;
+    const total = T.reduce((s, t) => s + (num(t.qty) || 0), 0);
+    return { no: i + 1, pct: total > 0 ? r2((num(T[i].qty) || 0) / total * 100) : null };
   }
   // Our row as the gates see it, by the one rule the dashboard uses too (server/pte/live.js effective): our own state wins when it is
   // not active (risk pause, a mirrored breach, closed); otherwise the engine's (a breach or pass the mirror has not applied yet, a
@@ -304,7 +377,7 @@ function create(deps) {
   function posOut(a, p, ctrlStatus) {
     const market = oursOf(p.instrumentId); const ins = M().instrument(market); const q = M().quote(market) || {};
     const sz = num(p.qty) || 0; const entry = num(p.entryPrice) || 0; const mark = num(p.markPrice) || num(q.mark) || entry;
-    const lev = (ins && capOf(a, ins)) || 1; const n = Math.abs(sz) * mark; const u = num(p.unrealizedPnl) != null ? num(p.unrealizedPnl) : sz * (mark - entry);
+    const lev = (ins && levNow(a, ins)) || 1; const n = Math.abs(sz) * mark; const u = num(p.unrealizedPnl) != null ? num(p.unrealizedPnl) : sz * (mark - entry);
     const mmr = ins && ins.mmr != null ? ins.mmr : 0.005;
     return { market, sz, entry, mark, lev, upnl: r6(u), margin: r6(n / lev), notional: r6(n), realized: 0, funding: 0, openedAt: null, halted: !!q.halted, roe: n ? r6(u / (n / lev)) : 0, mmr: r10(mmr), maint: r6(n * mmr), status: ctrlStatus(market) };
   }
@@ -312,33 +385,59 @@ function create(deps) {
   // longer open (it filled, or the rest of it was cancelled), so the engine's legs now guard the position. openIds: the clientOrderIds
   // of the open orders; without it (history rows) only POS legs count.
   function isPosLeg(x, openIds) {
-    const l = ids.orderLeg(String(x.clientOrderId || ''));
-    return !!l && l.leg !== 'entry' && !!x.reduceOnly && (l.base.startsWith(POS) || (!!openIds && !openIds.has(l.base)));
+    const l = legOf(x);
+    return l.leg !== 'entry' && !!x.reduceOnly && (l.base.startsWith(POS) || (!!openIds && !openIds.has(l.base)));
   }
   const openIdsOf = (open) => new Set(open.map((x) => String(x.clientOrderId)));
   // one engine order -> our order row (engine.js orderOut); lev: the market's leverage for this account
   function orderOut(a, x, openIds) {
-    const cid = String(x.clientOrderId || ''); const leg = ids.orderLeg(cid) || { base: cid, leg: 'entry' };
+    const cid = String(x.clientOrderId || ''); const leg = legOf(x);
     const market = oursOf(x.instrumentId); const ins = M().instrument(market);
     const tpsl = leg.leg !== 'entry' && !!x.reduceOnly;
     const type = tpsl ? leg.leg : ORDER_TYPE[x.type] || String(x.type || '').toLowerCase();
     const trig = tpsl ? (num(x.stopPrice) != null ? num(x.stopPrice) : num(x.limitPrice)) : num(x.stopPrice);
     // a TP / SL leg's size: open, the position's own legs have none (they close the whole position); in history (no openIds) a leg
     // shows the size it covered, and none when it never had one (a bracket leg cancelled with its unfilled entry)
-    const q0 = num(x.qty); const sz = !tpsl ? q0 : openIds ? (isPosLeg(x, openIds) ? null : q0) : q0 > 0 ? q0 : null;
-    return { id: cid, cid, market, side: String(x.side).toUpperCase() === 'BUY' ? 'buy' : 'sell', type, px: tpsl ? null : num(x.limitPrice), trig, sz,
+    const level = tpsl ? levelOf(a, x) : null;
+    const q0 = num(x.qty); const sz = !tpsl ? q0 : level ? q0 : openIds ? (isPosLeg(x, openIds) ? null : q0) : q0 > 0 ? q0 : null;
+    const more = {};
+    if (level) more.leg = level;
+    if (x.type === 'STOP_LIMIT') more.triggered = !!x.triggered;
+    if (isTrailRow(x)) more.trail = trailOut(x);
+    if (x.type === 'CHASE' && x.chase) more.chase = { maxPct: null, ttlSec: num(x.chase.durationMs) / 1000, from: null, until: num(x.createdTsUs) ? Math.floor(+x.createdTsUs / 1000) + num(x.chase.durationMs) : null, limit: num(x.chase.priceLimit), moves: null };
+    return Object.assign({ id: cid, cid, market, side: String(x.side).toUpperCase() === 'BUY' ? 'buy' : 'sell', type, px: tpsl ? null : num(x.limitPrice), trig: isTrailRow(x) && trig == null ? trailStart(x, market) : trig, sz,
       filled: num(x.filledQty) || 0, avg: num(x.avgPrice), reduceOnly: !!x.reduceOnly, parent: null, status: STATUS_OUT[x.status] || String(x.status || '').toLowerCase(), reason: reasonOut(x.reason),
-      lev: ins ? capOf(a, ins) || null : null, tif: TIF_OUT[x.tif] || 'gtc', at: iso(x.createdTsUs), upd: iso(x.updatedTsUs) };
+      lev: ins ? levNow(a, ins) || null : null, tif: TIF_OUT[x.tif] || 'gtc', at: iso(x.createdTsUs), upd: iso(x.updatedTsUs) }, more);
+  }
+  // a trailing stop in our shape (engine.js trailOut); it trails from the first mark after it was placed
+  function trailOut(x) {
+    const t = x.trailing || {}; const by = num(t.distance) != null ? 'px' : 'pct';
+    return { by, value: by === 'px' ? num(t.distance) : r6((num(t.rate) || 0) * 100), activation: num(t.activationPrice), from: null, best: num(t.extreme), active: num(t.extreme) != null || num(t.activationPrice) == null };
+  }
+  // where a trailing stop the engine has not priced yet will start: the distance from the current mark
+  function trailStart(x, market) {
+    const q = M().quote(market) || {}; const mk = num(q.mark); const t = trailOut(x); if (!(mk > 0) || !(t.value > 0)) return null;
+    return r10(mk + (String(x.side).toUpperCase() === 'SELL' ? -1 : 1) * (t.by === 'px' ? t.value : mk * t.value / 100));
   }
   // open rows, newest first, plus the waiting TP / SL of an entry whose bracket legs do not exist yet
   function ordersOut(a, open) {
     const have = openIdsOf(open);
     const out = [];
+    // an add can leave a market with more than one trailing stop (syncTpSl): the screen shows the first, which trails closest
+    const trail = new Map();
+    for (const x of open) { if (!isTrailRow(x)) continue; const t = trail.get(x.instrumentId); if (!t || (num(x.createdTsUs) || 0) < (num(t.createdTsUs) || 0)) trail.set(x.instrumentId, x); }
     for (const x of open) {
+      if (isTrailRow(x) && trail.get(x.instrumentId) !== x) continue;
       // a TP / SL leg we asked the engine to cancel (replaced by a new OCO) is gone in a moment: not shown as a second pair
       if (isCancelling(String(x.clientOrderId || ''))) continue;
       const r = orderOut(a, x, have); out.push(r);
       if (r.type === 'tp' || r.type === 'sl' || r.reduceOnly) continue;
+      const T = Array.isArray(x.bracketTakeProfits) ? x.bracketTakeProfits : []; const total = T.reduce((t, y) => t + (num(y.qty) || 0), 0);
+      T.forEach((y, i) => {
+        const id = r.cid + ':tp' + (i + 1);
+        if (open.some((z) => z.ocoGroup === r.cid && num(z.limitPrice) === num(y.price) && legOf(z).leg === 'tp')) return;
+        out.push({ id, cid: id, market: r.market, side: r.side === 'buy' ? 'sell' : 'buy', type: 'tp', px: null, trig: num(y.price), sz: null, filled: 0, avg: null, reduceOnly: true, parent: r.cid, status: 'waiting', reason: null, lev: r.lev, tif: 'gtc', at: r.at, upd: r.upd, leg: { no: i + 1, pct: total > 0 ? r2((num(y.qty) || 0) / total * 100) : null } });
+      });
       for (const [k, f] of [['tp', 'bracketTakeProfit'], ['sl', 'bracketStopLoss']]) {
         const v = num(x[f]); if (v == null || have.has(r.cid + ':' + k)) continue;
         out.push({ id: r.cid + ':' + k, cid: r.cid + ':' + k, market: r.market, side: r.side === 'buy' ? 'sell' : 'buy', type: k, px: null, trig: v, sz: null, filled: 0, avg: null, reduceOnly: true, parent: r.cid, status: 'waiting', reason: null, lev: r.lev, tif: 'gtc', at: r.at, upd: r.upd });
@@ -352,8 +451,8 @@ function create(deps) {
     const equity = num(acc.equity) != null ? num(acc.equity) : balance + upnl;
     let reserved = 0;
     for (const x of open) {
-      if (x.type !== 'LIMIT' || x.reduceOnly) continue;
-      const ins = M().instrument(oursOf(x.instrumentId)); const lev = (ins && capOf(a, ins)) || 1;
+      if ((x.type !== 'LIMIT' && x.type !== 'CHASE') || x.reduceOnly) continue;
+      const ins = M().instrument(oursOf(x.instrumentId)); const lev = (ins && levNow(a, ins)) || 1;
       reserved += Math.max(0, (num(x.qty) || 0) - (num(x.filledQty) || 0)) * (num(x.limitPrice) || 0) / lev;
     }
     return totals(balance, equity, upnl, pos, reserved);
@@ -427,16 +526,23 @@ function create(deps) {
     if (row.ext_id) { try { L = await live(row); } catch (err) { if (err instanceof C().HttpError && (err.status === 404 || err.code === 'NOT_FOUND')) down = SETUP; else if (err instanceof C().HttpError) down = DOWN; else throw err; } } else down = SETUP;
     const acc = L ? L.acc : { balance: row.balance, equity: row.balance, unrealizedPnl: 0, positions: [] };
     const open = L ? L.open : [];
+    if (L) await loadLevels(row, open);
+    const caps = L ? metaOf(row).caps : CAPS;
     const eff = effective(row, L ? acc : null);
     const s = sumOut(row, acc, open, st); const R2 = rulesOut(row, s, L ? LV().parse(acc, Date.now()) : null);
     const hm = (s.positions.find((p) => p.status === 'halted') || {}).market || null;
-    const lev = {}; for (const p of s.positions) lev[p.market] = p.lev; for (const x of open) { const m = oursOf(x.instrumentId); const ins = M().instrument(m); if (ins && lev[m] == null) lev[m] = capOf(row, ins) || 1; }
+    const lev = {}; for (const p of s.positions) lev[p.market] = p.lev; for (const x of open) { const m = oursOf(x.instrumentId); const ins = M().instrument(m); if (ins && lev[m] == null) lev[m] = levNow(row, ins) || 1; }
+    for (const id of Object.keys(metaOf(row).working)) { const m = oursOf(id); const ins = M().has(m) ? M().instrument(m) : null; if (ins && lev[m] == null) lev[m] = levNow(row, ins) || 1; }
     const d = await DB().one('SELECT count(*)::int AS n FROM trade_days WHERE acct_id=$1 AND trades > 0', [row.id]).catch(() => null);
     const canTrade = !down && eff.status === 'active' && !eff.pay_lock;
     const acct = { id: row.id, kind: row.kind, status: eff.status, start: +row.start_balance, epoch: row.epoch || 1, resets: 0, liquidatedAt: null, lev, checksWait: !!hm, haltedMarket: hm, payLock: eff.pay_lock || null,
       fsAccount: row.fs_account, dayStartEquity: R2.dse, dayStartAt: R2.dseSrc === 'engine' ? R.utcMidnight(new Date()).toISOString() : row.day_start_at || null, dayStale: R2.stale, dayStartSrc: R2.dseSrc, floorSrc: R2.floorSrc, highWater: row.high_water != null ? +row.high_water : null, closedReason: eff.closed_reason || null, stale: false,
       lines: R2.k.lines, left: R2.k.left, rules: R2.view, tradingDays: d ? d.n : 0, minDays: R2.view && +(row.rules || {}).minDays > 0 ? +row.rules.minDays : null,
-      engine: 'pte', caps: CAPS, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
+      engine: 'pte', caps, canTrade, reason: canTrade ? null : down || reasonOf(eff) };
+    // Risk Settings as the engine confirms them; today's figures only from the engine's own day start equity
+    const sod = L && acc.risk && typeof acc.risk === 'object' ? num(acc.risk.startOfDayEquity) : null;
+    acct.personal = await o.personal().view(row, { kind: row.kind, sod, equity: s.equity, balance: s.balance, positions: s.positions.length, dll: (row.rules || {}).dll, maxLine: R2.k.lines.max, dayStartEquity: R2.dse })
+      .catch((err) => { console.error('[pte] personal view T' + row.id, err.message); return { available: false }; });
     const fee = (v, d0) => (num(v) != null ? r6(num(v) * 1e4) : d0);
     return { acct, sum: s, orders: ordersOut(row, open), fees: { taker: fee((acc.config || {}).takerFeeRate, c.takerBps), maker: fee((acc.config || {}).makerFeeRate, c.makerBps) },
       defaultLev: 100, minNotional: c.minNotional, markets: e.marketStatus() };
@@ -457,7 +563,7 @@ function create(deps) {
   async function listRow(row, base) {
     const out = Object.assign({}, base, { caps: CAPS, engine: 'pte' });
     try {
-      const st = await state(row); const A0 = st.acct; const s = st.sum;
+      const st = await state(row); const A0 = st.acct; const s = st.sum; out.caps = A0.caps;
       const rules = A0.rules ? { lines: A0.lines, left: A0.left, target: num((row.rules || {}).target), dll: num((row.rules || {}).dll), maxLoss: num((row.rules || {}).maxLoss) } : A0.opening ? null : base.rules;
       return Object.assign(out, { status: A0.status, opening: A0.opening || null, canTrade: A0.canTrade, reason: A0.reason, payLock: A0.payLock, balance: s.balance, equity: s.equity, upnl: s.upnl, positions: s.positions.length,
         orders: st.orders.filter((x) => x.status === 'open').length, rules, markets: s.positions.filter((p) => p.status !== 'open').map((p) => ({ id: p.market, status: p.status })), checksWait: A0.checksWait });
@@ -550,7 +656,24 @@ function create(deps) {
   }
 
   // ---------- routes ----------
-  // POST /api/trade/order { cid, market, side, type: market|limit|stop-market, sz, px?, trigger?, tif?, reduceOnly?, tp?, sl? }
+  // chase limits from a request (engine.js chaseIn): max distance percent 0.1 to 10 (default 1), whole seconds 10 to 3600 (default 300)
+  function chaseIn(v) {
+    const c = v && typeof v === 'object' ? v : {};
+    const max = c.maxPct == null || c.maxPct === '' ? CHASE.max : +c.maxPct; const ttl = c.ttlSec == null || c.ttlSec === '' ? CHASE.ttl : +c.ttlSec;
+    if (!(max >= CHASE.maxLo && max <= CHASE.maxHi)) bad(`The max chase distance must be between ${CHASE.maxLo}% and ${CHASE.maxHi}%.`);
+    if (!(Number.isInteger(ttl) && ttl >= CHASE.ttlLo && ttl <= CHASE.ttlHi)) bad(`The chase time limit must be a whole number of seconds from ${CHASE.ttlLo} to ${CHASE.ttlHi} (60 minutes).`);
+    return { max, ttl };
+  }
+  // take profit levels with a new order: 1 to 3 { px, pct }, shares adding up to 100, nearest first
+  function levelsIn(v, isLong) {
+    if (!Array.isArray(v) || v.length > 3) bad('Use up to 3 take profit levels.');
+    const L = v.map((x) => ({ px: priceIn(x && x.px, 'take profit price') || bad('Enter a take profit price for each level.'), pct: +(x && x.pct) }));
+    if (L.some((x) => !(x.pct > 0)) || Math.abs(L.reduce((t, x) => t + x.pct, 0) - 100) > 1e-6) bad('The take profit levels must add up to 100% of the order.');
+    if (L.some((x, i) => i && (isLong ? x.px <= L[i - 1].px : x.px >= L[i - 1].px))) bad('Take profit levels must go from the nearest to the farthest (TP1 nearest).');
+    return L;
+  }
+  // POST /api/trade/order { cid, market, side, type: market|limit|stop-market|stop-limit|chase, sz, px?, trigger?, tif?, reduceOnly?,
+  // tp?, sl?, tps?, chase?, slip? }
   // info (Copy Trading capture, server/trade/copyfan.js; optional): gets psz, the position before this order (signed), once checked
   async function placeOrder(a, b0, info) {
     const b = b0 && typeof b0 === 'object' ? b0 : {};
@@ -558,32 +681,70 @@ function create(deps) {
     const cid = String(b.cid || '');
     if (!ids.isOrder(cid) || cid.startsWith(POS)) bad('The order is missing its id. Refresh the page and try again.');
     const side = b.side === 'buy' || b.side === 'sell' ? b.side : bad('Choose Buy / Long or Sell / Short.');
-    const type = ['market', 'limit', 'stop-market'].includes(b.type) ? b.type : bad('Choose Market, Limit or Stop Market.');
+    const type = ['market', 'limit', 'stop-market', 'stop-limit', 'chase'].includes(b.type) ? b.type : bad('Choose Market, Limit or Stop Market.');
     const tif = b.tif == null || b.tif === '' ? 'gtc' : TIF_IN[b.tif] ? b.tif : bad('Choose a valid time in force.');
-    if (type !== 'limit' && tif !== 'gtc') bad('IOC and Post Only work with limit orders only.');
+    if (type === 'stop-limit' ? tif === 'post-only' : type !== 'limit' && tif !== 'gtc') bad('IOC and Post Only work with limit orders only.');
     const reduceOnly = b.reduceOnly === true;
     const sz0 = typeof b.sz === 'number' || (typeof b.sz === 'string' && b.sz.trim() !== '') ? +b.sz : NaN; if (!(sz0 > 0) || !Number.isFinite(sz0)) bad('Enter a size above zero.');
-    const px = type === 'limit' ? priceIn(b.px, 'limit price') || bad('Enter a limit price.') : null;
-    const trig = type === 'stop-market' ? priceIn(b.trigger, 'trigger price') || bad('Enter a trigger price.') : null;
+    let px = type === 'limit' || type === 'stop-limit' ? priceIn(b.px, 'limit price') || bad('Enter a limit price.') : null;
+    const trig = type === 'stop-market' || type === 'stop-limit' ? priceIn(b.trigger, 'trigger price') || bad('Enter a trigger price.') : null;
     const tp = priceIn(b.tp, 'take profit price'); const sl = priceIn(b.sl, 'stop loss price');
-    if ((tp != null || sl != null) && reduceOnly) bad('A reduce-only order cannot carry a take profit or stop loss.');
+    const tps = Array.isArray(b.tps) && b.tps.length ? levelsIn(b.tps, side === 'buy') : null;
+    const chase = type === 'chase' ? chaseIn(b.chase) : null;
+    const slip = b.slip == null || b.slip === '' ? null : +b.slip;
+    if (slip != null && !(slip >= 0.1 && slip <= 10)) bad('Max slippage must be between 0.1% and 10%.');
+    if ((tp != null || sl != null || tps) && reduceOnly) bad('A reduce-only order cannot carry a take profit or stop loss.');
+    if (tp != null && tps) bad('Choose one take profit or take profit levels, not both.');
     const L = await live(a);
     // an order already made with this cid is returned as it is (a repeated click or a retry), before any checks; one that is no
     // longer open comes back from the engine as DUPLICATE_CLIENT_ORDER_ID below and is read by its id
     const dup = L.open.find((x) => x.clientOrderId === cid);
     if (dup) return { order: orderOut(a, dup), fills: [], dup: true };
     const eff = effective(a, L.acc); gate(eff, reduceOnly ? 'reduce' : 'open');
+    // what this account's engine terms allow
+    const { caps, slip: slipBound } = metaOf(a);
+    if (type === 'stop-limit' && !caps.orderTypes.includes(type)) bad(NO_STOPLIMIT, 409);
+    if (b.trail != null && b.trail !== '' && b.trail !== false) bad(caps.trailingStop ? ENTRY_TRAIL : NO_TRAIL, 409);
+    if (b.beAfterTp1 === true || (b.trailAfterTp1 != null && b.trailAfterTp1 !== false) || (tps && !caps.tpLevels)) bad(NO_LEVELS, 409);
+    if (chase && !caps.chase) bad(NO_CHASE, 409);
+    if (slip != null && (type !== 'market' || !(slipBound > 0))) bad(NO_SLIP, 409);
+    if (chase && (tp != null || sl != null || tps)) bad('A chase order cannot carry a take profit or stop loss on this account. Set them on the position once it fills.', 409);
+    if (tps && sl == null) bad('Add a stop loss price: the take profit levels share it on this account.');
+    if (tps) { await loadLevels(a, L.open); if (L.open.some((x) => x.instrumentId === ins.pteId && (Array.isArray(x.bracketTakeProfits) || levelOf(a, x)))) bad(`${ins.label} already has take profit levels. Cancel them first, or use one take profit.`, 409); }
+    // a chase order rests at the best bid (buy) / ask (sell) and may move by its max distance: that far price is what the engine is
+    // given as its limit, and a buy is checked at it
+    let chaseLimit = null;
+    if (chase) {
+      await M().ticker(ins.id, 'account').catch(() => null);
+      const q = M().quote(ins.id) || {}; const best = num(side === 'buy' ? q.bid : q.ask) || num(q.mid);
+      if (!(best > 0)) bad(`There is no live order book for ${ins.label} right now. Try again in a moment.`, 409);
+      chaseLimit = +onGrid(best * (1 + (side === 'buy' ? 1 : -1) * chase.max / 100), ins.tick);
+      px = side === 'buy' ? chaseLimit : best;
+    }
     const k = await checks({ a, acc: L.acc, open: L.open, ins, side, sz: sz0, px: px || trig, reduceOnly, countNew: true });
     if (info && typeof info === 'object') info.psz = k.psz;
     const qty = onGrid(k.sz, ins.step, 'down');
     if (!(+qty > 0) || (ins.minQty && +qty < ins.minQty - 1e-12)) bad(`The smallest size for ${ins.label} is ${ins.minQty || ins.step}.`);
     if (tp != null || sl != null) tpslSides(side === 'buy', px || trig || k.refPx, tp, sl);
-    if (trig != null) { const m = num(k.q.mark) || k.refPx; if (side === 'buy' ? trig <= m : trig >= m) bad(`A stop market ${side} triggers ${side === 'buy' ? 'above' : 'below'} the current price. Move the trigger price.`); }
-    const body = { clientOrderId: cid, instrumentId: ins.pteId, side: side === 'buy' ? 'BUY' : 'SELL', type: type === 'market' ? 'MARKET' : type === 'limit' ? 'LIMIT' : 'STOP_MARKET', qty };
-    if (px != null) body.limitPrice = onGrid(px, ins.tick); if (trig != null) body.stopPrice = onGrid(trig, ins.tick);
-    if (type === 'limit' && tif !== 'gtc') body.tif = TIF_IN[tif];
+    if (tps) tpslSides(side === 'buy', px || trig || k.refPx, tps[0].px, null);
+    if (trig != null) { const m = num(k.q.mark) || k.refPx; if (side === 'buy' ? trig <= m : trig >= m) bad(`A stop ${type === 'stop-limit' ? 'limit' : 'market'} ${side} triggers ${side === 'buy' ? 'above' : 'below'} the current price. Move the trigger price.`); }
+    const body = { clientOrderId: cid, instrumentId: ins.pteId, side: side === 'buy' ? 'BUY' : 'SELL', type: type.toUpperCase().replace('-', '_'), qty };
+    if (px != null && !chase) body.limitPrice = onGrid(px, ins.tick); if (trig != null) body.stopPrice = onGrid(trig, ins.tick);
+    if ((type === 'limit' || type === 'stop-limit') && tif !== 'gtc') body.tif = TIF_IN[tif];
+    if (chase) { body.tif = 'POST_ONLY'; body.chase = { bookSide: side === 'buy' ? 'BID' : 'ASK', priceLimit: onGrid(chaseLimit, ins.tick), stepTicks: CHASE.stepTicks, intervalMs: CHASE.intervalMs, durationMs: chase.ttl * 1000 }; }
+    // the trader's own bound, never wider than the account's
+    if (slip != null) body.slippageRate = String(r6(Math.min(slip / 100, slipBound)));
     if (reduceOnly) body.reduceOnly = true;
     if (tp != null || sl != null) { body.bracket = {}; if (tp != null) body.bracket.takeProfitPrice = onGrid(tp, ins.tick); if (sl != null) body.bracket.stopLossPrice = onGrid(sl, ins.tick); }
+    if (tps) {
+      // each level's size on the market's step; the last takes what is left, so they add up to the order
+      let rest = +qty; const d = decs(ins.step);
+      body.bracket.takeProfits = tps.map((x, i) => {
+        const q = i === tps.length - 1 ? rest.toFixed(d) : onGrid(+qty * x.pct / 100, ins.step, 'down'); rest = r10(rest - +q);
+        if (!(+q > 0) || (ins.minQty && +q < ins.minQty - 1e-12)) bad(`Take profit ${i + 1} is below the smallest size for ${ins.label}. Raise its share or the order size.`);
+        return { price: onGrid(x.px, ins.tick), qty: q };
+      });
+    }
     let r;
     try { r = await send(a, 'POST', '/orders', body); } catch (e) {
       if (e instanceof C().HttpError && (e.code === 'DUPLICATE_CLIENT_ORDER_ID' || e.uncertain)) {
@@ -599,8 +760,9 @@ function create(deps) {
         if (e.uncertain) return uncertain(a, 'order', cid);
       }
       if (e instanceof C().HttpError && (e.code === 'CLOSE_ONLY_MODE' || e.code === 'TRADING_HALTED')) await RS().refresh(true).catch(() => {});
-      return refusal(e, { label: ins.label, pteId: ins.pteId });
+      return refusal(e, { label: ins.label, pteId: ins.pteId, slip: !!body.slippageRate });
     }
+    if (tps) LEVELS.set(a.ext_id + '|' + cid, body.bracket.takeProfits);
     if (r && r.pending) {
       const x = { clientOrderId: cid, instrumentId: ins.pteId, side: body.side, type: body.type, qty, filledQty: '0', limitPrice: body.limitPrice, stopPrice: body.stopPrice, reduceOnly, status: 'OPEN', reason: 'Waiting for the trading engine', tif: body.tif || null };
       return { order: orderOut(a, x), fills: [], pending: true };
@@ -629,7 +791,10 @@ function create(deps) {
   }
 
   // a waiting TP / SL (an entry's bracket that has not filled) exists only on the entry
-  const waitingLeg = (open, id) => { const l = ids.orderLeg(id); return !!l && l.leg !== 'entry' && !open.some((x) => x.clientOrderId === id) && open.some((x) => x.clientOrderId === l.base); };
+  const waitingLeg = (open, id) => {
+    const n = /^(.+):tp[1-3]$/.exec(id); const l = n ? { base: n[1], leg: 'tp' } : ids.orderLeg(id);
+    return !!l && l.leg !== 'entry' && !open.some((x) => x.clientOrderId === id) && open.some((x) => x.clientOrderId === l.base);
+  };
   const WAITING_MSG = 'This take profit or stop loss waits for its entry order. Cancel the entry order, or set it again on the position once the entry fills.';
 
   // POST /api/trade/cancel { id }
@@ -657,7 +822,7 @@ function create(deps) {
           if (String(x.instrumentId) !== m) continue;
           const id = String(x.clientOrderId);
           // a TP / SL leg is remembered as cancelling (a resize right after must not count it); other orders show until they go
-          try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); n++; if ((ids.orderLeg(id) || {}).leg === 'tp' || (ids.orderLeg(id) || {}).leg === 'sl') markCancelling(id); } catch (e) {
+          try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); n++; if (legOf(x).leg !== 'entry') markCancelling(id); } catch (e) {
             if (e instanceof C().HttpError && ['UNKNOWN_ORDER', 'CANCEL_PENDING'].includes(e.code)) continue;
             stop = e; return;
           }
@@ -668,23 +833,46 @@ function create(deps) {
     return { cancelled: n };
   }
 
-  // POST /api/trade/leverage: the leverage is set by the account's rules on this engine (caps.leverageChange false); the answer is
-  // the leverage that applies, so a client that still sends it is never stuck
+  // POST /api/trade/leverage { market, lev } -> { market, lev }. An account whose engine terms do not allow a change answers
+  // { fixed: true } with the leverage that applies, so a client that still sends it is never stuck.
   async function setLeverage(a, b0) {
     const b = b0 && typeof b0 === 'object' ? b0 : {}; const ins = await insOf(typeof b.market === 'string' ? b.market : '');
     await cfg(); await loadTerms(a);
     const cap = capOf(a, ins); if (!(cap > 0)) bad(`${ins.label} cannot be traded on this account.`, 403);
-    return { market: ins.id, lev: cap, fixed: true };
+    const L = await live(a);
+    if (!metaOf(a).caps.leverageChange) return { market: ins.id, lev: cap, fixed: true };
+    const lev = +b.lev; if (!(Number.isInteger(lev) && lev >= 1 && lev <= cap)) bad(`Choose a whole leverage from 1 to ${cap} for ${ins.label}.`);
+    gate(effective(a, L.acc), 'open');
+    if (E().statusNow(ins.id) === 'halted') POL.marketGate('halted');
+    if (lev === levNow(a, ins)) return { market: ins.id, lev };
+    const body = { requestId: 'fslev-' + require('crypto').randomBytes(9).toString('hex'), instrumentId: ins.pteId, leverage: lev };
+    let pending = false;
+    try { const r = await send(a, 'POST', '/leverage', body); pending = !!(r && r.pending); } catch (e) {
+      if (e instanceof C().HttpError && e.uncertain) pending = true;
+      else if (e instanceof C().HttpError && e.code === 'INSUFFICIENT_MARGIN') bad(`Not enough free margin to use ${lev}x on ${ins.label} with your open positions and orders.`, 409);
+      else return refusal(e, { label: ins.label, pteId: ins.pteId });
+    }
+    // not confirmed yet: the account shows it once it is applied
+    for (const t0 = Date.now(); pending;) {
+      const acc = await get(a, '').catch(() => null); if (acc && num((acc.workingLeverage || {})[ins.pteId]) === lev) break;
+      if (Date.now() - t0 >= o.syncWaitMs) return uncertain(a, 'leverage', ins.id);
+      await o.sleep(o.pollMs);
+    }
+    metaOf(a).working[ins.pteId] = lev;
+    return { market: ins.id, lev };
   }
 
   // GET /api/trade/limits for this account (engine.limits shape)
   async function limits(a, market) {
     const ins = await insOf(String(market || '')); const c = await cfg(); const fi = feedIns(ins.id); await loadTerms(a);
+    if (a.status !== 'provisioning' && a.ext_id && !META.has(a.ext_id)) await live(a).catch(() => {});
     // a market we do not price: its volume and open interest come from the engine's ticker, read now if ours is old
     if (!fi) await M().ticker(ins.id, 'account').catch(() => null);
     const th = fi ? E().thinOf(fi) || ((termOf(a, ins) || {}).thin ? 'volume' : null) : engineThin(a, ins) ? 'volume' : null;
     const out = { market: ins.id, maxLev: capOf(a, ins), marketMaxLev: ins.maxLev, thin: th || null, thinMaxLev: th ? Math.max(1, Math.floor(c.thinMaxLev) || 1) : null, thinOiPct: th ? c.thinOiPct : null,
       execDelayMs: null, depthWindowMs: null, oiPct: null, oiCap: null, oiCapUsd: null, engine: 'pte' };
+    // the account's market order slippage bound: the ticket offers a tighter one of the trader's own
+    if (metaOf(a).slip > 0) out.maxSlipPct = metaOf(a).slip;
     const markets = (await E().controls()).markets; const src = oiOf(ins, fi, null, markets); out.oiSource = src.src;
     if (src.src === 'fixed') { out.oiCapUsd = Math.round(src.capUsd); return out; }
     const frac = POL.oiFrac(a.rules, ins.id, markets, thinOi(a, ins, fi, null, c));
@@ -704,6 +892,11 @@ function create(deps) {
     const L = await live(a);
     if (waitingLeg(L.open, id)) bad(WAITING_MSG, 409);
     const x = L.open.find((r) => r.clientOrderId === id); if (!x) bad(ORDER_NF, 404);
+    await loadLevels(a, L.open);
+    if (isTrailRow(x)) bad(TRAIL_FIXED, 409);
+    if (x.type === 'CHASE') bad(CHASE_FIXED, 409);
+    if (x.type === 'STOP_LIMIT' && x.triggered) bad('This stop limit order has triggered and cannot be changed. Cancel it and place a new one.', 409);
+    if (levelOf(a, x) || (legOf(x).leg === 'sl' && L.open.some((y) => legOf(y).base === legOf(x).base && levelOf(a, y)))) bad(LEVELS_FIXED, 409);
     const r0 = orderOut(a, x, openIdsOf(L.open)); const leg = r0.type === 'tp' || r0.type === 'sl'; const reduce = leg || r0.reduceOnly;
     gate(effective(a, L.acc), reduce ? 'reduce' : 'open');
     const ins = await insOf(r0.market);
@@ -713,7 +906,7 @@ function create(deps) {
       if (sz !== undefined || px !== undefined) bad(`Only the trigger price of a ${r0.type === 'tp' ? 'take profit' : 'stop loss'} can be changed.`);
       body[num(x.stopPrice) != null ? 'stopPrice' : 'limitPrice'] = onGrid(trig, ins.tick);
     } else {
-      if (px !== undefined) { if (x.type !== 'LIMIT') bad('This order has no limit price to move.'); body.limitPrice = onGrid(px, ins.tick); }
+      if (px !== undefined) { if (x.type !== 'LIMIT' && x.type !== 'STOP_LIMIT') bad('This order has no limit price to move.'); body.limitPrice = onGrid(px, ins.tick); }
       if (trig !== undefined) { if (num(x.stopPrice) == null) bad('This order has no trigger price to move.'); body.stopPrice = onGrid(trig, ins.tick); }
       if (sz !== undefined) { body.qty = onGrid(sz, ins.step, 'down'); if (!(+body.qty > 0)) bad(`The smallest size for ${ins.label} is ${ins.minQty || ins.step}.`); }
       // a bigger or moved order that can add exposure passes the same gates as a new one (its own size counted once)
@@ -764,7 +957,7 @@ function create(deps) {
   // the position's own legs in one market (position OCO legs and filled brackets' legs, on the closing side), newest first
   function posLegs(open, pteId, posQty) {
     const openIds = openIdsOf(open); const side = posQty > 0 ? 'SELL' : 'BUY'; const all = { tp: [], sl: [] };
-    for (const x of open) { if (x.instrumentId === pteId && !isCancelling(String(x.clientOrderId)) && isPosLeg(x, openIds) && String(x.side).toUpperCase() === side) all[ids.orderLeg(x.clientOrderId).leg].push(x); }
+    for (const x of open) { if (x.instrumentId === pteId && !isCancelling(String(x.clientOrderId)) && isPosLeg(x, openIds) && String(x.side).toUpperCase() === side) all[legOf(x).leg].push(x); }
     return all;
   }
   const trigOf = (x) => (x ? (num(x.stopPrice) != null ? num(x.stopPrice) : num(x.limitPrice)) : null);
@@ -777,7 +970,7 @@ function create(deps) {
       try { await send(a, 'DELETE', '/orders/' + encodeURIComponent(id)); markCancelling(id); } catch (e) {
         if (e instanceof C().HttpError && e.code === 'UNKNOWN_ORDER') continue;
         if (e instanceof C().HttpError && e.code === 'CANCEL_PENDING') { markCancelling(id); continue; }
-        left.push({ id, leg: (ids.orderLeg(id) || {}).leg || null, trig: trigOf(x), code: (e && e.code) || 'ERROR' });
+        left.push({ id, leg: legOf(x).leg, trig: trigOf(x), code: (e && e.code) || 'ERROR' });
       }
     }
     return left;
@@ -815,6 +1008,28 @@ function create(deps) {
     return true;
   }
 
+  // ---------- trailing stops ----------
+  // the engine's trailing stop for a position: reduce-only, its own order; its id ends ':sl' so it reads as the position's stop loss
+  async function placeTrail(a, ins, side, qty, trailing) {
+    const cid = POS + 'tr' + require('crypto').randomBytes(8).toString('hex') + ':sl';
+    const body = { clientOrderId: cid, instrumentId: ins.pteId, side, type: 'TRAILING_STOP', qty, reduceOnly: true, trailing };
+    const seen = async () => { for (const t0 = Date.now(); ;) { const L = await live(a).catch(() => null); if (L && L.open.some((x) => x.clientOrderId === cid)) return true; if (Date.now() - t0 >= o.syncWaitMs) return false; await o.sleep(o.pollMs); } };
+    let r;
+    try { r = await send(a, 'POST', '/orders', body); } catch (e) { if (e instanceof C().HttpError && e.uncertain) return seen(); throw e; }
+    return r && r.pending ? seen() : true;
+  }
+  // { by: 'px' | 'pct', value } from a request -> the engine's trailing object, checked as our engine checks it
+  function trailIn(v, ins, mark) {
+    if (typeof v !== 'object' || Array.isArray(v)) bad('Enter a trailing distance.');
+    const by = v.by === 'px' ? 'px' : v.by === 'pct' ? 'pct' : bad('Choose a trailing distance in percent or USD.');
+    const val = priceIn(v.value, 'trailing distance') || bad('Enter a trailing distance above zero.');
+    if (v.activation != null && v.activation !== '') bad('An activation price is not available on this account.', 409);
+    const pct = by === 'pct' ? val : mark > 0 ? val / mark * 100 : null;
+    if (pct == null || pct < 0.1 - 1e-9 || pct > 50 + 1e-9) bad('The trailing distance must be between 0.1% and 50%.');
+    return by === 'pct' ? { rate: String(r6(val / 100)) } : { distance: onGrid(val, ins.tick) };
+  }
+  const trailingOf = (x) => { const t = x.trailing || {}; return t.distance != null ? { distance: String(t.distance) } : { rate: String(t.rate) }; };
+
   // Position TP / SL follows the position's size. The engine sizes a position OCO when it is placed and a bracket's legs by the
   // entry's own fills; an add (a market order, a resting limit filling later) left them at the old size while the screen showed them
   // for the whole position. After every fill that changes a position (placeOrder, and the ingester for fills that come later) the
@@ -840,10 +1055,28 @@ function create(deps) {
         const pq = num(p.qty); const qty = onGrid(Math.abs(pq), ins.step, 'down'); const tol = (num(ins.step) || 1e-9) / 2;
         const all = posLegs(L.open, pteId, pq);
         if (!all.tp.length && !all.sl.length) return { changed: false, skip: 'none' };
+        // take profit levels do not grow, and the engine keeps their shared stop on the whole position
+        await loadLevels(a, L.open);
+        if (all.tp.some((x) => levelOf(a, x))) return { changed: false, skip: 'levels' };
         const cov = (k) => all[k].reduce((s0, x) => s0 + remOf(x), 0);
+        // A trailing stop keeps its place: replacing it would start it again from today's mark, further away. An add gets a second
+        // trailing stop of the same distance for the added size (a new one trails no closer than the first).
+        let added = false;
+        const trails = all.sl.filter(isTrailRow);
+        if (trails.length) {
+          const more = +onGrid(Math.max(0, +qty - cov('sl')), ins.step, 'down');
+          if (more > tol) {
+            const t = trails.slice().sort((x, y) => (num(x.createdTsUs) || 0) - (num(y.createdTsUs) || 0))[0];
+            let ok = false; let code = 'UNCONFIRMED';
+            try { ok = await placeTrail(a, ins, String(t.side).toUpperCase(), onGrid(more, ins.step, 'down'), trailingOf(t)); } catch (e) { if (!(e instanceof C().HttpError)) throw e; code = e.code || 'ERROR'; }
+            if (!ok) await warn(a, 'resize_failed', ins, { why, code, before: { qty: Math.abs(pq), sl: all.sl.map(remOf) } }, 'Trailing Stop Covers Part Of Your Position', `Your ${ins.label} position grew, but we could not add a trailing stop for the added size. Open SkyX and set the trailing stop again.`);
+            else added = true;
+          }
+          all.sl = all.sl.filter((x) => !isTrailRow(x));
+        }
         const short = ['tp', 'sl'].filter((k) => all[k].length && cov(k) < +qty - tol);
         const over = ['tp', 'sl'].filter((k) => all[k].length === 1 && cov(k) > +qty + tol);
-        if (!short.length && !over.length) return { changed: false };
+        if (!short.length && !over.length) return { changed: added };
         if (!(+qty > 0)) return { changed: false, skip: 'size' };
         const raw = (x) => (x ? (num(x.stopPrice) != null ? String(x.stopPrice) : String(x.limitPrice)) : null);
         const slPx = raw(all.sl[0]); const tpPx = raw(all.tp[0]);
@@ -945,22 +1178,35 @@ function create(deps) {
   async function setTpSlNow(a, b, ins) {
     const has = (k) => Object.prototype.hasOwnProperty.call(b, k) && b[k] !== undefined;
     const tp = has('tp') ? priceIn(b.tp, 'take profit price') : undefined; const sl = has('sl') ? priceIn(b.sl, 'stop loss price') : undefined;
-    if (tp === undefined && sl === undefined) bad('Enter a take profit or a stop loss price.');
+    const wantTrail = b.trail != null && b.trail !== '' && b.trail !== false;
+    if (tp === undefined && sl === undefined && !wantTrail) bad('Enter a take profit or a stop loss price.');
+    if (wantTrail && sl != null) bad(BOTH_SL);
     const L = await live(a);
     gate(effective(a, L.acc), 'reduce');
+    if (wantTrail && !metaOf(a).caps.trailingStop) bad(NO_TRAIL, 409);
     const p = (Array.isArray(L.acc.positions) ? L.acc.positions : []).find((x) => x.instrumentId === ins.pteId && num(x.qty));
     if (!p) bad('There is no open position in that market.', 404);
-    if ((tp != null || sl != null) && E().statusNow(ins.id) === 'halted') POL.marketGate('halted');
+    if ((tp != null || sl != null || wantTrail) && E().statusNow(ins.id) === 'halted') POL.marketGate('halted');
+    const q = M().quote(ins.id) || {}; const ref = num(q.mark) || num(p.markPrice);
+    const trailing = wantTrail ? trailIn(b.trail, ins, ref) : null;
     // the position's legs: position OCO legs and the legs of filled brackets (isPosLeg); more than one of a kind (a bracket and an
     // OCO, or two brackets) are replaced below by one OCO for the whole position, so a save never leaves a second pair behind
     const all = posLegs(L.open, ins.pteId, num(p.qty));
-    const cur = { tp: all.tp[0] || null, sl: all.sl[0] || null };
-    const want = { tp: tp !== undefined ? tp : trigOf(cur.tp), sl: sl !== undefined ? sl : trigOf(cur.sl) };
+    await loadLevels(a, L.open);
+    const trails = all.sl.filter(isTrailRow); const fixed = all.sl.filter((x) => !isTrailRow(x));
+    // a trailing stop stays as it is unless the stop loss is being changed
+    const keepTrail = trails.length > 0 && sl === undefined && !trailing;
+    const cur = { tp: all.tp[0] || null, sl: fixed[0] || null };
+    const want = { tp: tp !== undefined ? tp : trigOf(cur.tp), sl: trailing || keepTrail ? null : sl !== undefined ? sl : trigOf(cur.sl) };
     const qty = onGrid(Math.abs(num(p.qty)), ins.step, 'down'); const isLong = num(p.qty) > 0;
-    const q = M().quote(ins.id) || {}; const ref = num(q.mark) || num(p.markPrice);
     if (ref) tpslSides(isLong, ref, tp != null ? tp : null, sl != null ? sl : null);
-    const sameLegs = all.tp.length <= 1 && all.sl.length <= 1 && ['tp', 'sl'].every((k) => !!cur[k] === (want[k] != null)) && ['tp', 'sl'].every((k) => !cur[k] || Math.abs(remOf(cur[k]) - +qty) < 1e-12);
-    const legsOld = all.tp.concat(all.sl);
+    const levels = all.tp.some((x) => levelOf(a, x));
+    if (levels && tp === undefined) {
+      if (trailing || (sl !== undefined && sl !== trigOf(cur.sl))) bad(LEVELS_SHARED, 409);
+      return { ok: true, market: ins.id, tp: null, sl: trigOf(cur.sl) };
+    }
+    const sameLegs = !levels && !trailing && (keepTrail ? !fixed.length : !trails.length) && all.tp.length <= 1 && fixed.length <= 1 && ['tp', 'sl'].every((k) => !!cur[k] === (want[k] != null)) && ['tp', 'sl'].every((k) => !cur[k] || Math.abs(remOf(cur[k]) - +qty) < 1e-12);
+    const legsOld = all.tp.concat(keepTrail ? fixed : all.sl);
     let left = [];
     try {
       if (sameLegs) {
@@ -969,9 +1215,10 @@ function create(deps) {
           await send(a, 'PATCH', '/orders/' + encodeURIComponent(x.clientOrderId), { [num(x.stopPrice) != null ? 'stopPrice' : 'limitPrice']: onGrid(want[k], ins.tick) });
         }
       } else {
+        // not confirmed: the old legs stay (never cancel the stop the position has before the new one is known to exist)
+        if (trailing && !(await placeTrail(a, ins, isLong ? 'SELL' : 'BUY', qty, trailing))) return uncertain(a, 'tpsl', ins.id);
         if (want.tp != null || want.sl != null) {
           const ok = await placeOco(a, ins, qty, want.sl != null ? onGrid(want.sl, ins.tick) : null, want.tp != null ? onGrid(want.tp, ins.tick) : null);
-          // not confirmed: the old legs stay (never cancel the stop the position has before the new one is known to exist)
           if (!ok) return uncertain(a, 'tpsl', ins.id);
         }
         left = await cancelLegs(a, legsOld);
@@ -998,7 +1245,7 @@ function create(deps) {
     const fills = (Array.isArray(F) ? F : []).filter((f) => f && f.instrumentId === ins.pteId).sort((x, y) => (num(y.sequence) || 0) - (num(x.sequence) || 0))
       .map((f) => { const x = byId.get(f.orderId); return { s: (String(f.side).toUpperCase() === 'BUY' ? 1 : -1) * (num(f.qty) || 0), cid: x ? String(x.clientOrderId || '') : '' }; });
     const open = (Array.isArray(O) ? O : []).filter((x) => x && x.status === 'OPEN' && x.instrumentId === ins.pteId)
-      .map((x) => ({ id: String(x.clientOrderId || ''), reduceOnly: !!x.reduceOnly, leg: (ids.orderLeg(String(x.clientOrderId || '')) || {}).leg || 'entry' }));
+      .map((x) => ({ id: String(x.clientOrderId || ''), reduceOnly: !!x.reduceOnly, leg: legOf(x).leg }));
     return { market: ins.id, pos: p ? num(p.qty) : 0, fills, open, step: ins.step, minQty: ins.minQty || null };
   }
 
@@ -1032,7 +1279,7 @@ function create(deps) {
     return out.slice(0, n);
   }
   function fillOut(f, byOrder) {
-    const x = byOrder.get(f.orderId); const l = x ? ids.orderLeg(x.clientOrderId) : null; const realized = num(f.realizedPnl) || 0; const buy = String(f.side).toUpperCase() === 'BUY';
+    const x = byOrder.get(f.orderId); const l = x ? legOf(x) : null; const realized = num(f.realizedPnl) || 0; const buy = String(f.side).toUpperCase() === 'BUY';
     const kind = l && l.leg !== 'entry' ? l.leg : x && x.reduceOnly ? 'close' : 'trade';
     return { id: f.sequence, order: x ? x.clientOrderId : f.orderId, market: oursOf(f.instrumentId), side: buy ? 'buy' : 'sell', px: num(f.avgPrice), sz: num(f.qty), fee: num(f.fee) || 0, liquidity: String(f.liquidity || '').toLowerCase() === 'maker' ? 'maker' : 'taker',
       kind, realized, slipBps: null, at: iso(f.tsUs), direction: realized ? (buy ? 'Close Short' : 'Close Long') : (buy ? 'Open Long' : 'Open Short'), posBefore: null, flipped: false, entryPrice: null, closedSize: null, leverage: null };
@@ -1187,7 +1434,7 @@ function create(deps) {
   }
 
   return {
-    CAPS, POS, handles, state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: guard(setLeverage),
+    CAPS, POS, handles, touch: (id) => touch(id), state: guard(state), listRow, placeOrder: touching(guard(placeOrder)), closePosition: touching(guard(closePosition)), cancel: touching(guard(cancel)), cancelAll: touching(guard(cancelAll)), setLeverage: touching(guard(setLeverage)),
     limits: guard(limits), modifyOrder: touching(guard(modifyOrder)), setPositionTpSl: touching(guard(setPositionTpSl)), history: guard(history), equity: guard(equity), syncTpSl, afterFills, trimOpen, remark, events: bus, _cancellingSize: () => cancelling.size,
     markets, ticker, book, trades, candles, sparkBars, stream, effective, copyPositions: guard(copyPositions), copyBook: guard(copyBook), copyOpenMarkets: guard(copyOpenMarkets), asCopy
   };

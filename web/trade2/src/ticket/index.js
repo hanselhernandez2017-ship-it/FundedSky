@@ -124,7 +124,8 @@ function mountTicket(el, ctx, opts) {
     if (input('tif')) input('tif').value = caps.tif.includes(prefs().tif) ? prefs().tif : 'gtc';
     if (input('tpsl')) input('tpsl').checked = st.tpsl;
     if (input('trail')) { input('trail').checked = st.trail; input('trunit').value = memo.trunit; }
-    if (input('be1')) { input('be1').checked = st.be1; input('tr1').checked = st.tr1; input('tr1u').value = memo.tr1u; } else st.lv = 1;
+    if (input('be1')) { input('be1').checked = st.be1; input('tr1').checked = st.tr1; input('tr1u').value = memo.tr1u; }
+    if (!q('.tk-lvls')) st.lv = 1;
     qa('[data-in="punit"]').forEach((x) => { x.value = memo.punit; });
     if (input('chd')) { input('chd').value = memo.chd; input('cht').value = memo.cht; }
     st.slipEdit = false;
@@ -275,7 +276,8 @@ function mountTicket(el, ctx, opts) {
     const dir = long ? 1 : -1;
     const slip = stopSlip(m, book);
     const funding = tick ? tick.funding || 0 : 0;
-    let tpslOk = !ro && !(opposite && has && !isRisk(st.unit) && unitQty(typed, ref, m) <= pos.size);
+    /* a chase order carries no TP / SL on some accounts (caps.noChaseTpSl) */
+    let tpslOk = !ro && !(t === 'chase' && caps.noChaseTpSl) && !(opposite && has && !isRisk(st.unit) && unitQty(typed, ref, m) <= pos.size);
     /* the price this order is expected to fill at: the walked book for a market order, the limit, or a stop's trigger plus slippage */
     const entryFor = (n) => {
       if (t === 'market') { const w = n && book ? walkBook(long ? book.asks : book.bids, n) : null; return w && w.avg ? w.avg : mark; }
@@ -431,7 +433,7 @@ function mountTicket(el, ctx, opts) {
       else if (pct != null && (pct < 0.1 - 1e-9 || pct > 50 + 1e-9)) trBad = 'The trailing distance must be between 0.1% and 50%' + (by === 'px' && d.ref > 0 ? ' of the price (' + fmtPrice(d.ref * 0.001, m) + ' to ' + fmtPrice(d.ref * 0.5, m) + ')' : '') + '.';
       else trail = { by, value: v };
     }
-    return { L, sizes, missing, bad, trail, trBad, be: !!st.be1 };
+    return { L, sizes, missing, bad, trail, trBad, be: !!st.be1 && !!input('be1') };
   }
 
   function wrongSide(d, kind) {
@@ -473,6 +475,7 @@ function mountTicket(el, ctx, opts) {
     const closeAll = d.closeOnly && !d.has && d.t === 'market';
     if (closeAll) return { ...out, label: 'Reduce Only · Close ' + fmtSize(d.pos.size, m) + ' ' + m.base, off: false, act: 'closeall' };
     if (!d.has) return { ...out, label: d.risk ? 'Enter An Amount To Risk' : 'Enter A Size' };
+    if (d.risk && d.t === 'chase' && caps.noChaseTpSl) return { ...out, label: 'Switch Size To Coin Or USD', help: { size: 'Risk sizing needs a Stop Loss, which a chase order cannot carry on this account.' } };
     if (d.risk && !d.tpslOk) return { ...out, label: 'Switch Size To Coin Or USD', help: { size: 'Risk sizing only works for orders that open or add to a position.' } };
     if (d.risk && !d.riskStop) return { ...out, label: 'Add A Stop Loss', help: { size: 'Sizing by risk needs a Stop Loss price.' } };
     if (d.risk && !d.qty && wrongSide(d, 'sl')) return { ...out, label: 'Fix Stop Loss To Continue', help: { sl: wrongSide(d, 'sl') } };
@@ -506,6 +509,7 @@ function mountTicket(el, ctx, opts) {
       if (d.lvls.missing) return { ...out, label: 'Enter TP Prices' };
       if (d.lvls.bad) return { ...out, label: 'Fix Take Profit Levels To Continue', help: { lvls: d.lvls.bad } };
       if (d.lvls.trBad) return { ...out, label: 'Fix Trailing After TP1 To Continue', help: { tr1: d.lvls.trBad } };
+      if (caps.levelsNeedSl && d.sl == null) return { ...out, label: 'Add A Stop Loss', help: { sl: 'Add a stop loss price: the take profit levels share it on this account.' } };
     }
     if (d.trail && d.tpslOk && st.tpsl) {
       if (!d.trail.T) return { ...out, label: 'Enter A Trailing Distance' };
@@ -631,14 +635,15 @@ function mountTicket(el, ctx, opts) {
       h.hidden = !r.help[k];
     });
 
-    /* chase: which of its two fields is wrong, and what it will do */
+    /* chase: which of its two fields is wrong, and what it will do (nothing of it under another order type) */
+    if (d.t !== 'chase' && input('chd')) { q('[data-help="chase"]').hidden = true; q('[data-k="chasenote"]').hidden = true; }
     if (d.t === 'chase' && input('chd')) {
       for (const k of ['chd', 'cht']) q('[data-f="' + k + '"]').classList.toggle('bad', !!r.help.chase && d.ch.k === k);
       const h = q('[data-help="chase"]');
       setText(h, r.help.chase || '');
       h.hidden = !r.help.chase;
       const note = !r.help.chase && d.chasePx && !d.ch.bad
-        ? 'Rests at the best ' + (d.long ? 'bid' : 'ask') + ' (now ' + fmtPrice(d.chasePx, m) + ') and moves ' + (d.long ? 'up' : 'down') + ' with it, never taking. Stops past ' + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + ' or after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min.'
+        ? 'Rests at the best ' + (d.long ? 'bid' : 'ask') + ' (now ' + fmtPrice(d.chasePx, m) + ') and moves ' + (d.long ? 'up' : 'down') + ' with it, never taking. ' + (caps.chaseHolds ? 'Never moves past ' : 'Stops past ') + fmtPrice(d.long ? d.chasePx * (1 + d.ch.maxPct / 100) : d.chasePx * (1 - d.ch.maxPct / 100), m) + ' or after ' + num(d.ch.ttlSec / 60, 1).replace(/\.0$/, '') + ' min.'
         : '';
       put('chasenote', note);
       q('[data-k="chasenote"]').hidden = !note;
@@ -784,7 +789,8 @@ function mountTicket(el, ctx, opts) {
     ck.disabled = !d.tpslOk;
     ck.checked = st.tpsl && d.tpslOk;
     const no = q('[data-help="tpslno"]');
-    const why = st.tpsl && !d.tpslOk ? 'TP / SL applies to orders that open or add to a position.' : '';
+    const why = d.t === 'chase' && caps.noChaseTpSl ? 'A chase order cannot carry TP / SL on this account. Set it on the position once it fills.'
+      : st.tpsl && !d.tpslOk ? 'TP / SL applies to orders that open or add to a position.' : '';
     setText(no, why);
     no.hidden = !why;
     const open = st.tpsl && d.tpslOk;

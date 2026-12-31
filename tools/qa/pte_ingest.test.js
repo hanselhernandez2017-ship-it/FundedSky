@@ -414,17 +414,20 @@ test('funded EOD_TRAILING account: rules line, trail high and high_water follow 
   ta = await row(J.taId);
   assert.equal(Number(ta.balance), 50746.18); assert.equal(ta.rules.lines.max, 50246.18); assert.equal(ta.rules.trail.high, 53246.18);
   fs = await db.one('SELECT floor FROM accounts WHERE id=$1', [J.fsId]); assert.equal(Number(fs.floor), 50246.18, 'room is $500, not $3,746');
-  // a balance adjustment moves the engine's peak by its amount; a lower day roll never moves it down
+  // a COUNT_AS_PROFIT adjustment is not a capital change: the peak and the line stay (guide: only capital changes shift them)
   await I.apply(J.ext, [ev(6, 'BALANCE_ADJUSTED', { adjustmentId: 'qa-adj', amount: '100', mode: 'COUNT_AS_PROFIT', balanceAfter: '50846.18', limitBaseAfter: '50000', initialBalanceAfter: '50000' })]);
+  assert.equal((await row(J.taId)).rules.lines.max, 50246.18);
+  // a capital change (KEEP_LIMITS, initialBalance moves) moves the engine's peak by its amount; a lower day roll never moves it down
+  await I.apply(J.ext, [ev(7, 'BALANCE_ADJUSTED', { adjustmentId: 'qa-adj2', amount: '100', mode: 'KEEP_LIMITS', balanceAfter: '50946.18', limitBaseAfter: '50000', initialBalanceAfter: '50100' })]);
   assert.equal((await row(J.taId)).rules.lines.max, 50346.18);
-  await I.apply(J.ext, [ev(7, 'DAY_ROLLED', { tradingDay: 3, startOfDayBalance: '50846.18', startOfDayEquity: '50846.18' })]);
+  await I.apply(J.ext, [ev(8, 'DAY_ROLLED', { tradingDay: 3, startOfDayBalance: '50946.18', startOfDayEquity: '50946.18' })]);
   assert.equal((await row(J.taId)).rules.lines.max, 50346.18);
   // the engine's own line on a breach wins over ours
-  await I.apply(J.ext, [ev(8, 'RULE_BREACHED', { rule: 'TRAILING_DRAWDOWN', value: '50300', limit: '50346.2', provisional: false })]);
+  await I.apply(J.ext, [ev(9, 'RULE_BREACHED', { rule: 'TRAILING_DRAWDOWN', value: '50300', limit: '50346.2', provisional: false })]);
   ta = await row(J.taId); assert.equal(ta.rules.lines.max, 50346.2);
   // events that change nothing leave the rules row alone
   const before = JSON.stringify(ta.rules);
-  await I.apply(J.ext, [ev(9, 'ORDER_ACCEPTED', { orderId: 'o1', order: { clientOrderId: 'c1' } })]);
+  await I.apply(J.ext, [ev(10, 'ORDER_ACCEPTED', { orderId: 'o1', order: { clientOrderId: 'c1' } })]);
   assert.equal(JSON.stringify((await row(J.taId)).rules), before);
   I._lead(false);
 });

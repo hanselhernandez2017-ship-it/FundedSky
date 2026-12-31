@@ -82,6 +82,7 @@ function editable(field, text, can, label) {
 /* A triggered stop-limit is already a limit order, so only its price and size can change. */
 export function editFields(r) {
   const out = [];
+  if (r.noEdit) return out;
   if (hasPrice(r)) out.push('price');
   /* a trailing stop moves by itself: its trigger is not edited */
   if (isTrigger(r) && !r.triggered && !r.trail) out.push('triggerPrice');
@@ -151,11 +152,11 @@ export function columns(ctx, tab, perms, narrow, tight) {
   const marketSide = col('market', 'Market', (r) => r.market, (r) => '<span class="tb-mstack">' + marketBtn(r) + sidePill(r.side === 'buy', sideWord(r.side)) + '</span>', { left: true, stick: true });
   const typeStack = col('type', 'Type', (r) => r.type, (r) => stacked(esc(typeOf(r)), r.wholePosition ? pill('Position') : ''), { left: true });
   /* a chase order's price is moved by the engine, never by hand */
-  const orderPrice = (r) => (hasPrice(r) ? (r.chase ? span(price(r.price, M(r))) : editable('price', price(r.price, M(r)), perms.canClose, 'price')) : span('Market', 'mu'));
+  const orderPrice = (r) => (hasPrice(r) ? (r.chase ? span(price(r.price, M(r))) : editable('price', price(r.price, M(r)), perms.canClose && !r.noEdit, 'price')) : span('Market', 'mu'));
   const priceTpsl = (r, sep) => (r.tp || r.sl || r.slTrail || (r.tps && r.tps.length) ? two(orderPrice(r), num(attached(r, M(r), sep), 'tb-attach')) : orderPrice(r));
-  const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : r.leg ? num(size(r.size, M(r))) : editable('size', size(r.size, M(r)), perms.canClose, 'size'));
+  const orderSize = (r) => (r.wholePosition ? span('Entire Position', 'mu') : r.leg ? num(size(r.size, M(r))) : editable('size', size(r.size, M(r)), perms.canClose && !r.noEdit, 'size'));
   /* a trailing stop's trigger moves by itself: shown, never edited */
-  const orderTrigger = (r) => (r.trail && !r.triggered ? num(triggerText(r, M(r))) + ' <span class="mu">' + esc('Trail ' + trailDist(r.trail, M(r))) + '</span>' : isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
+  const orderTrigger = (r) => (r.trail && !r.triggered ? num(triggerText(r, M(r))) + ' <span class="mu">' + esc('Trail ' + trailDist(r.trail, M(r))) + '</span>' : isTrigger(r) && !r.triggered ? editable('triggerPrice', triggerText(r, M(r)), perms.canClose && !r.noEdit, 'trigger price') : num(r.triggered ? 'Triggered' : DASH, 'mu'));
   const reduce = col('reduce', 'Reduce Only', null, (r) => (r.reduceOnly ? 'Yes' : 'No'), { left: true });
   const cancel = col('act', '', null, (r) => (perms.canCancel && !r.noCancel ? '<button class="tb-link tb-red" data-act="cancel">Cancel</button>' : ''), { stickR: true });
   if (tab === 'orders' && narrow) return [

@@ -372,7 +372,7 @@ async function shiftDay(t, st, at, amount) {
 const setBal = (st, v) => { const n = num(v); if (n !== null) { st.set.balance = r8(n); st.ta.balance = st.set.balance; } };
 const statusNow = (st) => st.set.status || st.ta.status;
 const LIVE = ['active', 'paused', 'provisioning'];
-const RULE = { DAILY_LOSS: 'dll', MAX_DRAWDOWN: 'maxLoss', TRAILING_DRAWDOWN: 'maxLoss', MAINTENANCE_MARGIN: 'margin' };
+const RULE = { DAILY_LOSS: 'dll', MAX_DRAWDOWN: 'maxLoss', TRAILING_DRAWDOWN: 'maxLoss', CLOSED_BALANCE_DRAWDOWN: 'maxLoss', MAINTENANCE_MARGIN: 'margin' };
 // Our sentence for a breach (the engine sends numbers, not text), in the words rules.perpsCheck uses
 function breachMsg(ruleName, rb) {
   const rule = RULE[ruleName] || 'other';
@@ -424,11 +424,16 @@ async function staffReason(t, st, action, mode) {
 //   STATIC        initialBalance - room
 //   EOD_TRAILING  peak - room, never above initialBalance + trailingLockProfit when that is set; peak = the highest startOfDayBalance
 //                 at DAY_ROLLED; a balance adjustment moves it by its amount; a payout never moves it (KEEP_FLOOR)
-//   CLOSED_BALANCE_TRAILING  min(initialBalance, peak - room); peak = the highest balance after a fill that reduced a position (the
-//                 guide: sampled at every position reduction after fees); a payout never moves it (always KEEP_FLOOR)
+//   CLOSED_BALANCE_TRAILING  min(initialBalance, max(previous floor, peak - room)); peak = the highest balance after a fill that
+//                 reduced a position (the guide: sampled at every position reduction after fees); a payout never moves it
 //   TRAILING      as EOD_TRAILING but the engine's peak follows equity intraday; we only see balances, so this line can lag
 //                 (configFor never sends TRAILING)
-// A non-provisional RULE_BREACHED / TRADING_PAUSED on MAX_DRAWDOWN / TRAILING_DRAWDOWN carries the line the engine judged: it wins.
+// A non-provisional RULE_BREACHED / TRADING_PAUSED on MAX_DRAWDOWN / TRAILING_DRAWDOWN / CLOSED_BALANCE_DRAWDOWN carries the line the
+// engine judged: it wins.
+// Balance adjustments in the fallback: a capital change (KEEP_LIMITS, SCALE_LIMITS: the event's initialBalanceAfter differs from ours)
+// moves initial, peak and the attained CLOSED_BALANCE_TRAILING floor by its amount (SCALE_LIMITS also the limit base, which can only
+// raise that floor: floor = min(initial, max(previous floor, peak - room))); COUNT_AS_PROFIT (our payout debit and its reversal) moves
+// none of them, so a payout never moves the line (owner Dec 29 2026). The engine's snapshot, when there is one, decides anyway.
 // RULES_APPLIED (a live rule change, POST /rules): its data.config holds the new terms, so the fallback takes the new drawdown type,
 //   rate / amount and lock from it (the peak and starting balance stay); its own snapshot, when it has one, still decides the line.
 // RISK_UPDATED needs nothing of its own: its snapshot is applied here like every other event's, so the event switch's
@@ -436,22 +441,35 @@ async function staffReason(t, st, action, mode) {
 // Trailing: rules.trail high (CLOSED_BALANCE_TRAILING: the snapshot's peakClosedBalance; TRAILING: peakEquity; EOD_TRAILING and no
 // snapshot: our peak; never below ours when the engine's history is partial, historyComplete false), lock (the level the line stops
 // at) and locked (when, from risk.trailingLocked when the engine says, else when our line reached the lock).
-// State: rules.pte = { initial, limitBase, peak, rate, amount, type, lockProfit }. Output: rules.lines.max (+ rules.trail on a trailing
-// line), rules.risk, and trade_accounts.high_water, which tradeapi.rulesOut, payquote and bridge.mirror (accounts.floor / peak_eod) read.
-const ENGINE_DD = ['MAX_DRAWDOWN', 'TRAILING_DRAWDOWN'];
-const TRAILS = ['TRAILING', 'EOD_TRAILING', 'CLOSED_BALANCE_TRAILING'];
+// State: rules.pte = { initial, limitBase, peak, rate, amount, type, lockProfit, floor }. Output: rules.lines.max (+ rules.trail on a
+// trailing line), rules.risk, and trade_accounts.high_water, which tradeapi.rulesOut, payquote and bridge.mirror (accounts.floor /
+// peak_eod) read.
+const ENGINE_DD = ['MAX_DRAWDOWN', 'TRAILING_DRAWDOWN', 'CLOSED_BALANCE_DRAWDOWN'];
+const CBT = 'CLOSED_BALANCE_TRAILING';
+const TRAILS = ['TRAILING', 'EOD_TRAILING', CBT];
 const RISK = require('./risk');
 function lineState(st) {
   const R0 = st.set.rules || st.ta.rules; const S = R0 && typeof R0 === 'object' ? R0 : null; if (!S || S.mode !== 'perps') return null;
   const c = st.ta.ext_cfg && typeof st.ta.ext_cfg === 'object' ? st.ta.ext_cfg : {}; const start = num(st.ta.start_balance);
-  const P = Object.assign({ initial: start, limitBase: start, peak: start, rate: num(c.maxDrawdownRate), amount: num(c.maxDrawdownAmount), type: c.drawdownType || 'STATIC', lockProfit: num(c.trailingLockProfit) }, S.pte && typeof S.pte === 'object' ? S.pte : {});
+  const P = Object.assign({ initial: start, limitBase: start, peak: start, rate: num(c.maxDrawdownRate), amount: num(c.maxDrawdownAmount), type: c.drawdownType || 'STATIC', lockProfit: num(c.trailingLockProfit), floor: null }, S.pte && typeof S.pte === 'object' ? S.pte : {});
   return { S, P };
 }
+// the max loss amount (null: no max loss rule)
+function lossRoom(P) {
+  if (P.amount != null && P.amount > 0) return P.amount;
+  return P.rate > 0 && P.limitBase > 0 ? P.rate * P.limitBase : null;
+}
+// CLOSED_BALANCE_TRAILING: min(initial, max(previous floor, peak - limit)); the first floor is initial - limit
+function cbtFloor(P) {
+  const room = lossRoom(P); if (room === null || P.initial === null) return null;
+  const prev = P.floor !== null && P.floor !== undefined ? P.floor : P.initial - room;
+  return r8(Math.min(P.initial, Math.max(prev, P.peak - room)));
+}
 function engineLine(P) {
-  const room = num(P.amount) > 0 ? num(P.amount) : P.rate > 0 && P.limitBase > 0 ? P.rate * P.limitBase : null;
+  const room = lossRoom(P);
   if (!(room > 0) || P.initial === null) return null;
   if (!TRAILS.includes(P.type)) return r8(P.initial - room);
-  if (P.type === 'CLOSED_BALANCE_TRAILING') return r8(Math.min(P.initial, P.peak - room));
+  if (P.type === CBT) return P.floor !== null && P.floor !== undefined ? r8(P.floor) : cbtFloor(P);
   const f = P.peak - room; return r8(P.lockProfit !== null ? Math.min(f, P.initial + P.lockProfit) : f);
 }
 // JSON with sorted keys: jsonb hands objects back in its own key order, so a plain JSON.stringify would see a change every time
@@ -470,6 +488,7 @@ function trackLine(st, ev, at) {
       const c = d.config && typeof d.config === 'object' ? d.config : null; const ib = num(d.initialBalance);
       if (ib !== null) { P.initial = ib; P.limitBase = ib; P.peak = ib; }
       if (c) { P.rate = num(c.maxDrawdownRate); P.amount = num(c.maxDrawdownAmount); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit); }
+      P.floor = null; if (P.type === CBT) P.floor = cbtFloor(P);
       break;
     }
     case 'DAY_ROLLED': { const b = num(d.startOfDayBalance); if (b !== null && (P.type === 'TRAILING' || P.type === 'EOD_TRAILING') && b > P.peak) P.peak = b; break; }
@@ -477,19 +496,30 @@ function trackLine(st, ev, at) {
       const b = num(d.balanceAfter); const q = num(d.qty); const after = num(d.positionQtyAfter);
       const before = q !== null && after !== null ? r8(after - (d.side === 'BUY' ? q : -q)) : null;
       const reduced = before !== null && before !== 0 && (Math.abs(after) < Math.abs(before) || Math.sign(after) !== Math.sign(before));
-      if (b !== null && b > P.peak && (P.type === 'TRAILING' || (P.type === 'CLOSED_BALANCE_TRAILING' && reduced))) P.peak = b;
+      if (b !== null && b > P.peak && (P.type === 'TRAILING' || (P.type === CBT && reduced))) P.peak = b;
+      if (P.type === CBT && reduced) P.floor = cbtFloor(P);
       break;
     }
     case 'BALANCE_ADJUSTED': {
-      const amt = num(d.amount); if (amt !== null) P.peak = r8(P.peak + amt);
+      const amt = num(d.amount); const ib = num(d.initialBalanceAfter);
+      // a capital change moves the starting balance (KEEP_LIMITS, SCALE_LIMITS); COUNT_AS_PROFIT, and its reversal, does not
+      // (a reversal without mode or initialBalanceAfter: a payout's own adjustments are COUNT_AS_PROFIT, anything else is assumed capital)
+      const capital = amt !== null && (ib !== null ? Math.abs(ib - P.initial) > 1e-9 : d.mode ? d.mode !== 'COUNT_AS_PROFIT' : !payoutOfAdjustment(d.adjustmentId));
+      if (capital) {
+        P.peak = r8(P.peak + amt); P.initial = ib !== null ? ib : r8(P.initial + amt);
+        if (P.type === CBT && P.floor !== null && P.floor !== undefined) P.floor = r8(P.floor + amt);
+      }
       if (num(d.limitBaseAfter) !== null) P.limitBase = num(d.limitBaseAfter);
-      if (num(d.initialBalanceAfter) !== null) P.initial = num(d.initialBalanceAfter);
+      if (capital && P.type === CBT) P.floor = cbtFloor(P);
       break;
     }
     case 'RULES_APPLIED': {
       const c = d.config && typeof d.config === 'object' && !Array.isArray(d.config) ? d.config : null; if (!c) { if (S.pte && !fresh) return; break; }
       P.rate = num(c.maxDrawdownRate); P.amount = num(c.maxDrawdownAmount); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit);
-      // the snapshot's own limits follow the new terms (daily loss, max loss, target, minimum days: server/pte/rulesedit.js termsFix)
+      // a closed-balance floor carries over (it only ratchets); any other line is worked out again from the new terms
+      if (P.type !== CBT) P.floor = null;
+      // the snapshot's own limits follow the new terms too (daily loss, max loss, target, minimum days: server/pte/rulesedit.js
+      // termsFix), against the limit base and starting balance as they stand after any capital change
       terms = require('./rulesedit').termsFix(S, c, P.limitBase, P.initial);
       break;
     }
@@ -1125,5 +1155,5 @@ function _lead(v) { leader = !!v; running = !!v; }
 function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); unknownTypes.clear(); leader = false; running = false; }
 
 module.exports = { start, stop, kick, status, events, apply, catchUp, repair, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
-  onRiskUpdated, dayTotals, payoutOfAdjustment, configDiff, _evHooks: evHooks, _unknownTypes: unknownTypes,
+  onRiskUpdated, dayTotals, payoutOfAdjustment, configDiff, _line: { lineState, trackLine, engineLine }, _evHooks: evHooks, _unknownTypes: unknownTypes,
   _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _followNow: followNow, _refusedWait: refusedWait, _tick: tick, _refused: refused, _followed: followed };

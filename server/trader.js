@@ -225,6 +225,11 @@ function acctView(cat, a, C) {
   }
   // every two-step account, breached ones too (their plan name and phase still show; the dashboard hides the phase path itself)
   if (R.isTwoStep(cat, a)) x.two = twoView(cat, a, r, C);
+  // Funded on the engine (owner Dec 31 2026): the funded account is a new engine account, shown as the evaluation promoted.
+  // promo on the funded account: the evaluation it came from; promoTo on that evaluation (closed, frozen): its funded account.
+  // Only when both ran on the engine (kv pte.funded on), so accounts funded on our engine look as they always have.
+  if (a.kind === 'funded' && a.engine === 'pte' && a.parent_id) { const pa = (accts || []).find((y) => y.id === a.parent_id); if (pa && pa.engine === 'pte') { const ps = pa.passed_at || (pa.steps || {}).passed; x.promo = { from: pa.id, passed: ps ? dayOf(ps) : '' }; } }
+  if (a.kind === 'evaluation' && a.phase === 'closed' && a.engine === 'pte') { const ch = (accts || []).find((y) => y.parent_id === a.id && y.kind === 'funded' && y.engine === 'pte'); if (ch) x.promoTo = ch.id; }
   if (C.tas && C.tas[a.id] && R.isPerps(cat, a)) perpsOverlay(cat, a, x, r, q, C.tas[a.id], C);
   return x;
 }
@@ -296,7 +301,7 @@ async function boot(user, sessToken, host) {
   const compsAll = ((await content.all()).competitions || []);
   const ACC = []; const HIST = [];
   const tas = {}; const tpos = {}; try { (await db.all('SELECT * FROM trade_accounts WHERE user_id=$1 AND fs_account IS NOT NULL', [uid])).forEach((t) => { tas[t.fs_account] = t; }); (await db.all('SELECT p.* FROM trade_positions p JOIN trade_accounts t ON t.id=p.acct_id WHERE t.user_id=$1', [uid])).forEach((p) => { (tpos[p.acct_id] = tpos[p.acct_id] || []).push(p); }); } catch (e) { console.error('trade accounts', e.message); }
-  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); }
+  const plocks = {}; try { const ids = Object.values(tas).filter((t) => t.engine !== 'pte').map((t) => t.id); if (ids.length) (await db.all('SELECT * FROM trade_personal WHERE acct_id = ANY($1::bigint[])', [ids])).forEach((p) => { plocks[p.acct_id] = p; }); } catch (e) { console.error('trader personal locks', e.message); } try { Object.assign(plocks, await require('./pte/personal').lockRows(Object.values(tas).filter((t) => t.engine === 'pte').map((t) => t.id))); } catch (e) { console.error('trader engine locks', e.message); }
   // engine (PTE) accounts: live equity and open positions from the engine (short cache; unreadable -> not live, see liveEquity)
   const plive = await require('./pte/live').many(Object.values(tas)).catch(() => ({}));
   await require('./trade/bridge').preload(accts); // perps payout quotes (rules.payoutQuote) read what this loads

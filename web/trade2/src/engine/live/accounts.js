@@ -33,11 +33,14 @@ export const serverId = (id) => (id == null ? null : String(id).replace(/^T/i, '
 const CAPS = { orderTypes: ['market', 'limit'], tif: ['gtc'], marginModes: ['cross'] };
 
 /* the capability fields that differ by account; a field the server leaves out (or sends empty) keeps today's value.
-   trailingStop, tpLevels, chase: our own engine has them (an account without `caps`); an engine (PTE) account only when its caps say so. */
+   trailingStop, tpLevels, chase: our own engine has them (an account without `caps`); an engine (PTE) account only when its caps say so.
+   no* / levelsNeedSl / chaseHolds: where such an account differs from our own engine (all false without `caps`). Every key is always
+   set: the capabilities object is changed in place when the account changes. */
 export function toCaps(caps) {
   const c = caps || {};
   const list = (k) => (Array.isArray(c[k]) && c[k].length ? c[k].slice() : CAPS[k].slice());
-  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true, tpLevels: caps ? c.tpLevels === true : true, chase: caps ? c.chase === true : true };
+  return { orderTypes: list('orderTypes'), tif: list('tif'), marginModes: list('marginModes'), leverageChange: c.leverageChange !== false, trailingStop: caps ? c.trailingStop === true : true, tpLevels: caps ? c.tpLevels === true : true, chase: caps ? c.chase === true : true,
+    noEntryTrail: c.noEntryTrail === true, noTrailActivation: c.noTrailActivation === true, noAfterTp1: c.noAfterTp1 === true, levelsNeedSl: c.levelsNeedSl === true, noChaseTpSl: c.noChaseTpSl === true, chaseHolds: c.chaseHolds === true };
 }
 
 /* TP1's options from the server ({ be, trail: { by, value } }) -> { breakEven, trail } */
@@ -196,14 +199,14 @@ export function toOrder(o, accountId, extra = {}) {
     size: sizeOf(o),
     filled: n(o.filled) || 0,
     price: n(o.px),
-    triggerPrice: isTpSl || o.type === 'stop-market' ? n(o.trig) : null,
+    triggerPrice: isTpSl || o.type === 'stop-market' || o.type === 'stop-limit' ? n(o.trig) : null,
     tif: o.tif || 'gtc',
     reduceOnly: !!o.reduceOnly,
     /* a TP / SL with no size of its own closes the whole position */
     ...(isTpSl && o.sz == null ? { wholePosition: true } : {}),
     tp: null,
     sl: null,
-    triggered: isTpSl && n(o.filled) > 0,
+    triggered: (isTpSl && n(o.filled) > 0) || (o.type === 'stop-limit' && !!o.triggered),
     /* a stop loss whose trigger the engine moves (trailing stop); triggerPrice is where it is now */
     trail: o.type === 'sl' ? toTrail(o.trail) : null,
     /* a take profit level of an entry order: { no (1-3), pct (share of the entry) }; then: TP1's break-even / trailing after it fills */
@@ -250,7 +253,10 @@ export function toBook(st, accountId) {
   }
   /* an engine account cannot drop one bracket leg before the entry fills: a waiting TP / SL has no Cancel */
   const engine = !!(st.acct && st.acct.engine === 'pte');
-  const orders = rows.map((o) => toOrder(o, accountId, engine && o.status === 'waiting' && (o.type === 'tp' || o.type === 'sl') ? { noCancel: true } : {}));
+  /* nor can it change a chase order, a stop limit that has triggered, a take profit level, or the stop loss that levels share */
+  const levelled = new Set(engine ? open.filter((o) => o.type === 'tp' && o.leg && o.status === 'open').map((o) => o.market) : []);
+  const orders = rows.map((o) => toOrder(o, accountId, engine && o.status === 'waiting' && (o.type === 'tp' || o.type === 'sl') ? { noCancel: true }
+    : engine && (o.chase || (o.type === 'stop-limit' && o.triggered) || (o.type === 'tp' && o.leg && o.status === 'open')) ? { noEdit: true } : {}));
   const idx = new Map(orders.map((o) => [o.id, o]));
   for (const k of kids) {
     const parent = idx.get(String(k.parent));
@@ -268,7 +274,7 @@ export function toBook(st, accountId) {
   const tpsl = [];
   for (const [k, o] of own) {
     const p = pos.get(o.market);
-    tpsl.push(toOrder(o, accountId, { id: k, size: Math.abs(n(p.sz)), wholePosition: true, serverId: String(o.id) }));
+    tpsl.push(toOrder(o, accountId, { id: k, size: Math.abs(n(p.sz)), wholePosition: true, serverId: String(o.id), ...(o.type === 'sl' && levelled.has(o.market) ? { noEdit: true } : {}) }));
   }
   /* each position's open take profit levels (from any entry order), nearest first: { id, no, price, size, filled } */
   const lv = new Map();
