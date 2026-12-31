@@ -5,6 +5,8 @@
 //   packs.useCard   the Balance Card ($500 boost) on an engine 'pte' account      id fs-card-<user_cards.id>   mode kv pte.cardMode
 //   packs refund    a refunded order takes that boost back (a reversal)           id fs-card-<id>:back, reverses fs-card-<id>
 //   admin.js        staff credit / debit (Back Office Adjust Balance)             id fs-adj-<audit id>         mode kv pte.staffAdjustMode
+//   pte/payouts.js  a payout's debit and, on a deny or cancel, its reversal       id fs-pay-<id>, fs-pay-<id>:back   COUNT_AS_PROFIT
+//                   (kind 'payout'; the mode is payouts.PAYOUT_MODE, never a setting: a payout must not move the max loss line)
 //
 // Modes (FIN + RISK decision still open, plan section 5 item 9): kv pte.cardMode is 'KEEP_LIMITS' (default) or 'SCALE_LIMITS';
 // kv pte.staffAdjustMode is 'KEEP_LIMITS' (default), 'SCALE_LIMITS' or 'COUNT_AS_PROFIT'. A bare string or { mode } is read; anything
