@@ -374,6 +374,7 @@ function ruleProblems(req) {
   const needs = r.action === 'APPLY_NOW' || r.action === 'NEXT_DAY';
   if (needs && !isObj(r.config)) out.push(r.action + ' needs the full config');
   if (!needs && r.config !== undefined) out.push(r.action + ' takes no config');
+  if (r.action === 'CANCEL_CHANGE' && !/^[A-Za-z0-9._:-]{1,64}$/.test(String(r.scheduledRequestId || ''))) out.push('CANCEL_CHANGE needs the scheduledRequestId of the pending change');
   if (isObj(r.config)) out.push(...CFG.validate(r.config, { final: true }));
   for (const k of Object.keys(r)) if (!['requestId', 'expectedVersion', 'action', 'reason', 'config', 'scheduledRequestId', 'migrateTerms', 'prospectiveThresholds'].includes(k)) out.push('unknown field ' + k);
   return out;

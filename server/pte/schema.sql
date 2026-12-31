@@ -185,3 +185,31 @@ CREATE TABLE IF NOT EXISTS pte_controls (
 ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS defers INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE pte_controls ADD COLUMN IF NOT EXISTS sent_at TIMESTAMPTZ;
 CREATE INDEX IF NOT EXISTS pte_controls_due ON pte_controls(next_at) WHERE status = 'queued';
+
+-- Staff rule changes on engine accounts (server/pte/rulesedit.js, Back Office › Trading Engine › Account Controls › Change Rules).
+-- One row per previewed command: body is exactly what POST /v1/accounts/{id}/rules gets (requestId fs-rules-<id>, the engine's
+-- neutral reason), so Apply and every retry after an uncertain answer send the same id and body (the engine replays, never twice).
+-- reason is the staff member's own words (ours only; never sent). The RULES_* journal events move status on (rulesedit.onEvent).
+--   status  previewed (the engine would accept it) | refused (the preview said no) | expired (not applied in time) | sending |
+--           uncertain (sent, no clear answer: Apply again repeats it) | scheduled (next UTC day) | applied | rejected | cancelled
+CREATE TABLE IF NOT EXISTS pte_rule_edits (
+  id BIGSERIAL PRIMARY KEY,
+  acct_id BIGINT NOT NULL REFERENCES trade_accounts(id) ON DELETE CASCADE,
+  request_id TEXT NOT NULL UNIQUE,
+  op TEXT NOT NULL CHECK (op IN ('change', 'cancel', 'pause', 'resume', 'halt', 'unhalt')),
+  body JSONB NOT NULL,
+  before JSONB,                                     -- the engine's currentConfig when previewed
+  changes JSONB NOT NULL DEFAULT '[]'::jsonb,       -- [{ n, from, to }] in staff words (audit, Back Office)
+  reason TEXT NOT NULL,
+  staff_id INTEGER,
+  preview JSONB,                                    -- provision.previewRules answer
+  status TEXT NOT NULL CHECK (status IN ('previewed', 'refused', 'expired', 'sending', 'uncertain', 'scheduled', 'applied', 'rejected', 'cancelled')),
+  result JSONB,                                     -- { code, detail, automatic, seq, commandId }
+  rules_version INTEGER,
+  effective_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at TIMESTAMPTZ,
+  decided_at TIMESTAMPTZ,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS pte_rule_edits_acct ON pte_rule_edits(acct_id, id DESC);

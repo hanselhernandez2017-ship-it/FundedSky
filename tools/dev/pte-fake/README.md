@@ -19,6 +19,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `market.js` | book, ticker, trades, candles |
 | `ws.js` | `/v1/ws`, `/_fake/gap`, `/_fake/ws-error` |
 | `reports.js` | `effectiveConfig`, `/stats`, `/daily`, `/rules/history`, `/_fake/rules` |
+| `rulecmd.js` | `POST /v1/accounts/{id}/rules` and `/rules/preview`: versions, the one scheduled change, pause / resume, market halts |
 | `hooks.js` | `/v1/webhook*`, `/_fake/webhook`, `/_fake/webhook/replay`, `/_fake/webhook/general` |
 
 Webhooks carry lifecycle, rule (`RULE_*`, `RULES_*`), payout, balance, trading control and personal limit events, plus `DAY_ROLLED` only after
@@ -78,8 +79,17 @@ Do not treat these as facts about the real engine:
   `server/`): fee by fee group unless `feePolicy.markets` overrides it; cap = min(account, CSV instrument max, program group, and
   `thinMaxLeverage` on a market in either thin list). `GET /v1/accounts/{id}/trading-terms` reports both.
 - `effectiveConfig` is the active terms (`a.current`, kept apart from `config`, the original terms) with the guide's defaults
-  expanded; blocks not sent are null. `rulesVersion` is always 1. `POST /rules/preview` judges only the version, the config checks
-  above, and a leverage change with open positions (`RULES_NOT_APPLICABLE`). There is no `POST /rules`.
+  expanded; blocks not sent are null. `config` stays the terms at creation once a rule change has replaced them.
+- Rule changes (`rulecmd.js`; `/rules/preview` takes the same body and changes nothing): `rulesVersion` starts at 1 and each accepted
+  action, and the decision on a scheduled change, adds 1. `APPLY_NOW` / `NEXT_DAY` (one pending change, applied or rejected with
+  `automatic: true` just before `DAY_ROLLED`, so only on `/_fake/roll`), `CANCEL_CHANGE`, `PAUSE_TRADING` / `RESUME_TRADING` (orders
+  refused `TRADING_PAUSED`; open orders cancelled except a reduce-only stop on an open position). A market with
+  `orderPolicy.markets[].halted` refuses every order in it (`TRADING_HALTED`) and its orders are cancelled `account_market_halt`.
+  Refused: 409 `RULES_VERSION_CONFLICT`, `RULES_PENDING`, `RULES_NOT_FOUND`, `RULES_REQUEST_CONFLICT` (the id with another body);
+  422 `RULES_NOT_APPLICABLE` (not ACTIVE, an operator's change, open orders unless only halts change, open positions unless only loss
+  thresholds / targets / minimum days / daily loss action change, a static max loss or daily limit already reached). An ordinary
+  refusal is a sequence-0 `RULES_REJECTED` and leaves the version; an identical retry is a sequence-0 `RULES_REPLAYED` (a refused one
+  gets its error again). The real engine checks more (history, migrateTerms, fresh prices, payouts).
 - `DAY_ROLLED.data.previousDay` (daily totals version 2) is summed from the journal since the last roll; `payoutDebits` uses
   `PAYOUT_APPROVED.amount`.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,

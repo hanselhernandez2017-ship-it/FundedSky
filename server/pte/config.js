@@ -168,7 +168,7 @@ function configFor(S, opts) {
     if ((Number.isFinite(hi) && hi > start) || (Number.isFinite(line) && Math.abs(line - (start - num(S.maxLoss))) > 0.005)) unsupported.push({ rule: 'trailingState', ours: `high ${hi}, line ${line}`, engine: 'a new account always starts its trail at initialBalance', action: 'Do not move an account that has already trailed.', block: true });
     unsupported.push({ rule: 'payoutVsDailyLoss', ours: 'a payout is never a daily gain or loss', engine: 'a KEEP_LIMITS debit; "dailyLossBase may change after a correction or payout"', action: 'Confirm a payout debit never counts toward the daily loss (a 5% payout on a 3% limit would fail the account).' });
   }
-  if (isObj(S.ovr) && Object.keys(S.ovr).length) unsupported.push({ rule: 'riskOverride', ours: 'staff rule overrides on this account (already in the numbers above)', engine: 'later changes need POST /rules (full currentConfig, rulesVersion, limited with open positions)', action: 'Not wired yet: staff rule edits on engine accounts (gap report row H).' });
+  if (isObj(S.ovr) && Object.keys(S.ovr).length) unsupported.push({ rule: 'riskOverride', ours: 'staff rule overrides on this account (already in the numbers above)', engine: 'later changes need POST /rules (full currentConfig, rulesVersion, limited with open positions)', action: 'Sent at creation only. Later changes on the engine account: Back Office, Trading Engine, Account Controls, Change Rules (server/pte/rulesedit.js: preview, then POST /rules with the rules version).' });
 
   // ---- kept by FundedSky on purpose ----
   if (funded) {

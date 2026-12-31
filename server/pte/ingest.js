@@ -463,6 +463,7 @@ function trackLine(st, ev, at) {
   // ACCOUNT_CREATED starts this account's journal: a snapshot kept before it came with a copied rules snapshot (another account's)
   const born = ev.type === 'ACCOUNT_CREATED';
   const kept = !born && S.risk && typeof S.risk === 'object' ? S.risk : null;
+  let terms = null;
   const snap = RISK.of(ev.risk); const fresh = snap && RISK.newer(Object.assign({}, snap, { seq: snap.seq !== null ? snap.seq : seqOf(ev) }), kept) ? snap : null;
   switch (ev.type) {
     case 'ACCOUNT_CREATED': {
@@ -488,6 +489,8 @@ function trackLine(st, ev, at) {
     case 'RULES_APPLIED': {
       const c = d.config && typeof d.config === 'object' && !Array.isArray(d.config) ? d.config : null; if (!c) { if (S.pte && !fresh) return; break; }
       P.rate = num(c.maxDrawdownRate); P.amount = num(c.maxDrawdownAmount); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit);
+      // the snapshot's own limits follow the new terms (daily loss, max loss, target, minimum days: server/pte/rulesedit.js termsFix)
+      terms = require('./rulesedit').termsFix(S, c, P.limitBase, P.initial);
       break;
     }
     case 'RULE_BREACHED': case 'TRADING_PAUSED': if (ENGINE_DD.includes(d.rule) && !d.provisional && num(d.limit) !== null) fixed = num(d.limit); break;
@@ -496,7 +499,8 @@ function trackLine(st, ev, at) {
   const rk = fresh || kept;
   const line = fixed !== null ? fixed : rk && rk.max !== null && rk.max !== undefined ? num(rk.max) : engineLine(P);
   const L = Object.assign({}, S.lines && typeof S.lines === 'object' ? S.lines : {}); if (line !== null) L.max = line;
-  const out = Object.assign({}, S, { pte: P, lines: L });
+  if (terms && terms.lineTarget !== undefined) L.target = terms.lineTarget;
+  const out = Object.assign({}, S, terms ? terms.fields : {}, { pte: P, lines: L });
   if (born) delete out.risk;
   if (fresh) { const keep = RISK.stored(Object.assign({}, fresh, { seq: fresh.seq !== null ? fresh.seq : seqOf(ev) })); if (riskBody(keep) !== riskBody(kept)) out.risk = keep; }
   const trail = TRAILS.includes(P.type);

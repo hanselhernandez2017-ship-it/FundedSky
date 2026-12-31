@@ -384,6 +384,9 @@ class State extends EventEmitter {
     if (a.status === 'CLOSED') no('ACCOUNT_CLOSED');
     if (a.status !== 'ACTIVE') no('ACCOUNT_LOCKED');
     if (a.paused) no('TRADING_PAUSED');
+    // POST /rules (rulecmd.js): the platform's PAUSE_TRADING, and a market halted on this account (exits included)
+    if (a.platformPaused) no('TRADING_PAUSED');
+    if (a.config && a.config.orderPolicy && Array.isArray(a.config.orderPolicy.markets) && a.config.orderPolicy.markets.some((m) => m && m.instrumentId === inst.instrumentId && m.halted === true)) no('TRADING_HALTED');
     if (inst.status !== 'TRADING') no('INSTRUMENT_NOT_TRADABLE');
     if (inst.feed !== 'LIVE') no('FEED_NOT_LIVE');
     const m = this.modes(a, inst.instrumentId);
@@ -640,7 +643,7 @@ class State extends EventEmitter {
       maxLossLevel: dec(floor), peakEquity: dec(a.peakEq), peakClosedBalance: dec(a.peakClosed), targetAmount: dec(target),
       targetProgress: target === null ? null : dec(a.balance - a.baseline), trailingLocked: locked, tradingDays: a.days.size, tradingState: state,
       reasons: a.paused ? ['daily_loss'] : [], resumeAtUs: null, asOfUs: nowUs(), sequence: sequence || a.journal.length, trackingSinceUs: a.createdTsUs,
-      tradingDay: a.tradingDay, historyComplete: true, rulesVersion: 1, startOfDayQuality: 'OBSERVED', targetBlockers: [],
+      tradingDay: a.tradingDay, historyComplete: true, rulesVersion: a.rulesVersion || 1, startOfDayQuality: 'OBSERVED', targetBlockers: [],
     };
   }
 
@@ -718,6 +721,8 @@ class State extends EventEmitter {
     a.dayStart = Math.max(a.balance, this.equity(a));
     a.sodBalance = a.balance; a.sodEquity = this.equity(a);
     if (a.config.drawdownType === 'EOD_TRAILING') a.peak = Math.max(a.peak, a.balance);
+    // a scheduled rule change (rulecmd.js) is applied or rejected before DAY_ROLLED
+    if (this.beforeRoll) this.beforeRoll(a);
     this.push(a, 'DAY_ROLLED', { tradingDay: a.tradingDay, startOfDayEquity: dec(this.equity(a)), startOfDayBalance: dec(a.balance), previousDay: this.dayTotals(a, a.tradingDay - 1) });
     this.checkRules(a);
   }
