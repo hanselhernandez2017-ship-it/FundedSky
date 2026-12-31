@@ -26,11 +26,24 @@ module.exports = function rest(route, state) {
     const mark = state.mark(instrumentId);
     return { instrumentId, qty: dec(p.qty), entryPrice: dec(p.entry), markPrice: dec(mark), unrealizedPnl: dec((mark - p.entry) * p.qty) };
   });
+  // v1 effectiveConfig: the terms with the documented defaults expanded (guide "Default rules"); blocks we did not get stay null
+  const effective = (c) => {
+    const t = c.tradingProfile;
+    return Object.assign({ drawdownType: 'STATIC', dailyLossAction: c.dailyLossRate || c.dailyLossAmount ? 'FAIL_ACCOUNT' : null, minTradingDays: 0, inactivityDays: 0, newsBlackoutSeconds: 0,
+      stalePriceGuard: false, advancedTrading: false, breachExecution: 'BOOK', fundingMode: 'VENUE', marginMode: 'CROSS', payoutsEnabled: false, uncappedTrailing: false,
+      orderPolicy: null, programPolicy: null, entryPolicy: null, behaviorPolicy: null, feePolicy: null, fundedPayout: null, competitionWindow: null, rulesVersion: 1 }, c, {
+      schedule: Object.assign({ timezone: 'UTC', dayStartMinute: 0, weekdaysOnly: false, flatByMinute: null }, c.schedule || {}),
+      tradingProfile: t ? Object.assign({ thinMaxLeverage: 3, thinVolumeThresholdUsd: null, thinSnapshotUs: null, volumeThinInstrumentIds: [] }, t) : null,
+      usesOrderPolicy: c.orderPolicy !== undefined,
+      defaultPolicies: { orderPolicy: { maxOpenOrders: 200 }, programPolicy: { profitTargetBasis: 'BALANCE', drawdownAction: 'FAIL_ACCOUNT', maxPhaseDays: 0 }, entryPolicy: {} },
+    });
+  };
   const accountView = (a) => ({
     accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
     createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
+    currentConfig: a.current || a.config, effectiveConfig: effective(a.current || a.config), rulesVersion: 1, scheduledRules: null, platformPaused: false, operatorPaused: false,
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -79,6 +92,40 @@ module.exports = function rest(route, state) {
       .slice(0, int(q, 'limit', 100, 500)).map(accountView));
   });
   route('GET', '/v1/accounts/{id}', ALL, (c) => ok(accountView(account(c))));
+  route('GET', '/v1/accounts/{id}/trading-terms', ALL, (c) => {
+    const a = account(c);
+    return ok({ terms: state.instruments.map((i) => { const f = state.feeRates(a, i.instrumentId); const max = state.levCap(a, i);
+      return { instrumentId: i.instrumentId, makerFeeRate: dec(f.maker), takerFeeRate: dec(f.taker), feeSource: f.source, maxLeverage: max, workingLeverage: max, thinMarket: state.thin(a, i.instrumentId) }; }) });
+  });
+  // the thin-market screen: volume under the threshold, or no fresh reading, is thin (guide "Screening thin markets by turnover")
+  route('POST', '/v1/trading-profiles/resolve', PLATFORM, (c) => {
+    const b = c.body || {};
+    for (const k of Object.keys(b)) if (!['thinVolumeThresholdUsd', 'thinMaxLeverage', 'thinInstrumentIds'].includes(k)) throw bad('unknown field ' + k);
+    if (typeof b.thinVolumeThresholdUsd !== 'string' || !/^\d+(\.\d{1,8})?$/.test(b.thinVolumeThresholdUsd) || !(Number(b.thinVolumeThresholdUsd) > 0)) throw bad('thinVolumeThresholdUsd must be a positive decimal string');
+    if (b.thinMaxLeverage !== undefined && !(Number.isInteger(b.thinMaxLeverage) && b.thinMaxLeverage >= 1 && b.thinMaxLeverage <= 10)) throw bad('thinMaxLeverage must be 1 to 10');
+    const manual = b.thinInstrumentIds === undefined ? [] : b.thinInstrumentIds;
+    if (!Array.isArray(manual) || new Set(manual).size !== manual.length) throw bad('thinInstrumentIds must be distinct ids');
+    const th = Number(b.thinVolumeThresholdUsd); const minute = Math.floor(Date.now() / 60000) * 60000;
+    const markets = state.instruments.map((i) => { const v = state.volumes.has(i.instrumentId) ? state.volumes.get(i.instrumentId) : 5e7; const fresh = v !== null;
+      return { instrumentId: i.instrumentId, volumeUsd: fresh ? dec(v) : null, lastMinuteUs: fresh ? (minute - 60000) * 1000 : null, status: fresh ? 'FRESH' : 'MISSING', thinMarket: !fresh || v < th || manual.includes(i.instrumentId) }; });
+    const volumeThin = markets.filter((m) => m.status !== 'FRESH' || Number(m.volumeUsd) < th).map((m) => m.instrumentId);
+    return ok({ tradingProfile: { version: 'EVALUATION_V1', thinInstrumentIds: manual, thinMaxLeverage: b.thinMaxLeverage || 3, thinVolumeThresholdUsd: b.thinVolumeThresholdUsd, thinSnapshotUs: minute * 1000, volumeThinInstrumentIds: volumeThin }, markets });
+  });
+  // a rule change simulated on a copy: no journal entry, no version (guide "Preview a rule change"). The fake judges version, config and
+  // open positions only; /_fake/next can fault it like any other path
+  route('POST', '/v1/accounts/{id}/rules/preview', PLATFORM, (c) => {
+    const a = account(c); const b = c.body || {};
+    for (const k of Object.keys(b)) if (!['requestId', 'expectedVersion', 'action', 'reason', 'config', 'scheduledRequestId', 'migrateTerms', 'prospectiveThresholds'].includes(k)) throw bad('unknown field ' + k);
+    for (const k of ['requestId', 'expectedVersion', 'action', 'reason']) if (b[k] === undefined) throw bad(k + ' is required');
+    if (!['APPLY_NOW', 'NEXT_DAY', 'CANCEL_CHANGE', 'PAUSE_TRADING', 'RESUME_TRADING'].includes(b.action)) throw bad('unknown action');
+    if (b.config !== undefined) { const invalid = (m) => new Fail(422, 'INVALID_CONFIG', m); state.checkV1(b.config, invalid); }
+    const data = { requestId: String(b.requestId), applicable: true, outcome: b.action === 'NEXT_DAY' ? 'RULES_SCHEDULED' : 'RULES_APPLIED', rulesVersion: 1 };
+    const no = (code, detail) => Object.assign(data, { applicable: false, outcome: 'RULES_REJECTED', code, detail });
+    if (b.expectedVersion !== 1) no('RULES_VERSION_CONFLICT', 'expectedVersion ' + b.expectedVersion + ' is not the current version 1');
+    else if (b.action === 'APPLY_NOW' && a.positions.size && b.config && b.config.maxLeverage !== a.config.maxLeverage) no('RULES_NOT_APPLICABLE', 'open positions: only loss thresholds, targets and minimum days can change');
+    if (data.applicable && b.action === 'NEXT_DAY') data.effectiveUs = (Math.floor(Date.now() / 86400000) + 1) * 86400000 * 1000;
+    return ok({ event: { eventId: state.id('ev'), tenantId: state.tenantId, accountId: a.accountId, sequence: 0, tsUs: Date.now() * 1000, type: 'RULES_PREVIEW', data } });
+  });
   route('GET', '/v1/accounts/{id}/positions', ALL, (c) => ok(positions(account(c))));
   route('GET', '/v1/accounts/{id}/fills', ALL, (c) => {
     const before = int(c.query, 'beforeSeq', Infinity);
@@ -154,6 +201,8 @@ module.exports = function rest(route, state) {
   /* ---------- test controls ---------- */
   const targets = (body) => (body.accountId ? [state.requireAccount(body.accountId)] : [...state.accounts.values()].filter((a) => a.status === 'ACTIVE'));
   const fake = (path, fn) => route('POST', '/_fake/' + path, null, (c) => ok(fn(c.body || {}) || { ok: true }));
+  // { instrumentId, volumeUsd }: 24h volume for the thin screen; volumeUsd null = no fresh candles (thin); omit volumeUsd to restore the default
+  fake('volume', (b) => { if (b.volumeUsd === undefined) state.volumes.delete(String(b.instrumentId)); else state.volumes.set(String(b.instrumentId), b.volumeUsd === null ? null : Number(b.volumeUsd)); });
   fake('reset', () => state.reset());
   // { refuse: ['source', ...] } answers 400 when a candle request carries any of those params; { status: 500 } fails every candle
   // read; {} puts both back. state.candleReads counts candle requests.

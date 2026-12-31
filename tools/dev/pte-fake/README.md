@@ -36,6 +36,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `/_fake/next` | `{status, method?, path?, commit?, code?, retryAfter?}`: one fault for the next matching REST request (not market data or webhooks). `status` is 202, 429, 500 or `"drop"`. `commit:false` means the command never ran; the default runs it and then fails the reply |
 | `/_fake/service` | `{mode}`: `"gateway"` answers like production on Dec 28 (`/health` 404, `/ready` a plain-text 200), `"down"` both 503, anything else JSON 200 |
 | `/_fake/webhook/general` | `{tenant?, accountId?, mode?, instrumentId?, sequence?}`: one general `TRADING_MODE_SET` delivery (webhook only). `tenant`: `"omit"` (default, as production sent them), `"null"`, `"other"`, `"same"` |
+| `/_fake/volume` | `{instrumentId, volumeUsd}`: 24h USD volume for `POST /v1/trading-profiles/resolve` (default 50,000,000); `volumeUsd: null` = no fresh candles (thin); omit `volumeUsd` to restore the default |
 | `/_fake/reset` | wipe accounts, tokens and prices; sockets are closed. Webhook settings stay |
 
 ## What `state.js` gives the other files
@@ -57,5 +58,15 @@ Do not treat these as facts about the real engine:
   sends `iconUrl` as a relative path; its exact shape is not in the spec). That path needs a token like any v1 read and answers a
   coloured disc with the symbol (SVG). `/static/icons/<SYM>.svg` answers the same with no token. `state.iconReads` records
   `{ path, auth }` for each icon request. `/_fake/instrument` passes `iconUrl` (or another logo field) through as given.
+- Platform API v1 (Dec 31 2026): `AccountConfig` takes the v1 keys and `purchaseId` (one account per purchase and phase, else 409
+  `ALREADY_EXISTS`). Checked: enums, `MARK` needs `stalePriceGuard`, `EVALUATION_V1` needs `maxLeverage` 10 and `thinInstrumentIds`,
+  threshold and snapshot together, `orderPolicy` ranges, `CLOSED_BALANCE_TRAILING` needs a limit and no `trailingLockProfit`. The real
+  gateway checks more.
+- `EVALUATION_V1` fees and leverage come from `evaluation-v1.csv` next to this file (the engine team's table, read here and never from
+  `server/`): fee by fee group unless `feePolicy.markets` overrides it; cap = min(account, CSV instrument max, program group, and
+  `thinMaxLeverage` on a market in either thin list). `GET /v1/accounts/{id}/trading-terms` reports both.
+- `effectiveConfig` is the active terms (`a.current`, kept apart from `config`, the original terms) with the guide's defaults
+  expanded; blocks not sent are null. `rulesVersion` is always 1. `POST /rules/preview` judges only the version, the config checks
+  above, and a leverage change with open positions (`RULES_NOT_APPLICABLE`). There is no `POST /rules`.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,
   `weekdaysOnly`, `maxDepthShare`, stats and daily reports.

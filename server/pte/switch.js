@@ -9,9 +9,10 @@
 //   all    every new prop account bought through an order.
 // Rules, in order (pick):
 //   0. A funded account always opens on our engine, also when its evaluation was on the engine and whatever the mode (owner decision 6,
-//      plan section 5; server/pte/config.js fundedTrailingMaxLoss): our funded max loss trails the highest CLOSED balance and locks at the
-//      start (server/legal/funded.txt, Terms), and the engine cannot do that yet (QA: an engine funded account stayed active below our
-//      line until a day roll). Any snapshot whose engine config has a rule marked block (config.js) stays on our engine too.
+//      plan section 5; owner Dec 29 and Dec 31 2026: funded stays on our engine until the owner says). Platform API v1 can trail the
+//      closed balance (CLOSED_BALANCE_TRAILING; config.js builds it), but config.js blocks it with fundedOnEngine (kv pte.funded, off)
+//      and payoutFloor (a payout adjustment would lower the line). Any snapshot whose engine config has a rule marked block (config.js)
+//      stays on our engine too.
 //      Lifting this is the owner's call once the engine can trail the closed balance.
 //   1. A Phase 2 account (parent_id) inherits the engine of the account it comes from, whatever the mode: one journey stays
 //      on one engine from purchase to the pass, and turning the mode off (rollback) never strands a PTE journey half way.
