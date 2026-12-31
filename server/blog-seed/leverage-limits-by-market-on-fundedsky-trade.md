@@ -15,14 +15,16 @@ On SkyX the most leverage you can use depends on the market you trade, not on th
 
 | Market type | Maximum leverage |
 |---|---|
-| BTC and ETH | 10x |
-| The top 10 crypto markets (other than BTC and ETH) | 5x |
-| Other crypto | 3x |
-| Stocks and indices | 4x |
-| Metals and energy | 8x |
+| BTC and ETH | Up to 10x |
+| The top 10 crypto markets (other than BTC and ETH) | Up to 5x |
+| Other crypto | Up to 3x |
+| Stocks and indices | Up to 4x |
+| Metals and energy | Up to 8x |
 | Forex | Off |
 
 Forex markets are not available. If a market is not on the list for its type, SkyX does not let you open a position in it.
+
+Up to these limits; some markets are lower. SkyX shows each market's maximum in the order ticket.
 
 ## What a Cap Means in Practice
 
