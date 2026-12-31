@@ -63,7 +63,7 @@ function body(cat, pay) {
   out.push('<h2>Leverage and Market Limits</h2><p>The most leverage you can use depends on the market. Prices come from Hyperliquid market data, and every account is simulated on SkyX.</p>'
     + table(['Market', 'Maximum Leverage'], [['BTC and ETH', L('btc_eth')], ['Top 10 Crypto Markets', L('top10')], ['Other Crypto', L('crypto')], ['Stocks and Indices', L('equity')], ['Metals and Energy', L('metals_energy')], ['Forex', L('fx')]])
     + `<p>Up to these limits; some markets are lower. SkyX shows each market's maximum in the order ticket.</p>`
-    + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest. Thin markets are limited to 3x leverage and a smaller position size.</p>`);
+    + `<p>Your positions in a market are also capped at ${pct(ev.oiPct)} of that market's open interest. Thin markets are limited to at most 3x leverage (lower on some markets) and a smaller position size.</p>`);
   // the split, the 90% Split add-on's split and the between-payouts rule as the engine reads them (rules.js perpsSet: split90 from the
   // funded set, else 90, never below the plain split; newDay unless false); bestDayPct stored as a fraction (a percent is accepted)
   const PP = require('./rules').PERPS_PAY; const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : null);

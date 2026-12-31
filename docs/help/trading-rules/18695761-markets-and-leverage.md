@@ -22,7 +22,7 @@ SkyX offers simulated perpetual futures priced from Hyperliquid market data. Not
 
 Up to these limits; some markets are lower. SkyX shows each market's maximum in the order ticket.
 
-- Thin markets are limited to 3x. See [Halted and Thin Markets](new:halted-and-thin-markets).
+- Thin markets are limited to at most 3x, and lower on some markets. See [Halted and Thin Markets](new:halted-and-thin-markets).
 - The list of markets can change. SkyX shows what is available.
 
 ## Need Help?
