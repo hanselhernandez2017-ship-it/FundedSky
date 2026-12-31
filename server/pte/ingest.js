@@ -37,6 +37,8 @@
 //   BALANCE_ADJUSTED  balance = balanceAfter, today's start shifted by the amount (never a daily gain/loss), 'adjusted' outbox row.
 //   PAYOUT_*          ext_status; PAYOUT_APPROVED sets the balance and shifts today's start (a payout is never a daily loss);
 //                     server/pte/payouts.js onEvent(t, ta, ev) (lane 13) runs inside the same transaction when it exists.
+//   v1 types          RISK_UPDATED, RULES_*, PERSONAL_LIMITS_*, FUNDING_SKIPPED, PAYOUT_PAID / PAYOUT_CANCELED, DAY_ROLLED previousDay,
+//                     a journal RISK_FLAG and unknown types: see "v1 event types" below (audited, handed to the owning lane's module).
 //   Trader-facing reasons: the engine only knows "FundedSky staff action (staff:<id>)", so a pause or close takes the reason staff
 //   typed from our own audit row (pte.account.trading / pte.account.close, server/pte/adminapi.js), else a plain default.
 //   Outbox rows are the kinds bridge.handle already delivers, each with an audit row 'trade.<kind>' (as engine.js writes them); then
@@ -45,7 +47,8 @@
 // Sequence-0 items (outside any account journal; from the inbox or the stream): platform TRADING_MODE_SET (empty accountId) -> kv
 //   pte.trading + audit + server/pte/restrict.js note() (the market's status for every engine account); one naming an account: not ours -> passed over (inbox error 'account is not ours'), ours -> audit only;
 //   RISK_FLAG -> pte_flags (flag_id = String(engine flag id), as adminapi reviews it; alert only), DAILY_REPORT -> kv
-//   pte.daily_report, PING and the rest -> nothing.
+//   pte.daily_report, PING -> kv pte.webhook.ping, RULES_* / PERSONAL_LIMITS_* naming one of our accounts -> audit once by event id,
+//   the rest -> nothing (a new type is logged once).
 // Single runner: server/lease.js key pte.ingest (Railway can run two instances during a deploy). Only the holder streams, sweeps
 //   and applies; kick() on another instance does nothing (the holder's sweep picks the row up). Two holders for a moment still
 //   cannot apply an event twice: the cursor is checked under the row lock.
@@ -522,9 +525,11 @@ async function applyOne(t, st, ev, next) {
       // the engine rolls at 00:00 UTC; a second roll on one calendar day (a manual roll on the fake) still gets its own row
       if (old && day <= old.day) day = nextDay(old.day);
       if (old) {
+        const E = dayTotals(d.previousDay);
         const c = await t.one('UPDATE trade_days SET end_equity=$3 WHERE acct_id=$1 AND day=$2 RETURNING *', [ta.id, old.day, r8(eq !== null ? eq : bal)]);
         st.outs.push({ kind: 'day_closed', key: 'day_closed:' + ta.id + ':' + old.day, seq: ev.sequence, at,
-          data: { day: old.day, startEquity: Number(c.start_equity), endEquity: Number(c.end_equity), balance: bal !== null ? bal : Number(ta.balance), realized: Number(c.realized), fees: Number(c.fees), funding: Number(c.funding), trades: c.trades, volume: Number(c.volume), tradingDay: num(d.tradingDay), next: { day, startEquity: r8(startEq) } } });
+          data: { day: old.day, startEquity: Number(c.start_equity), endEquity: Number(c.end_equity), balance: bal !== null ? bal : Number(ta.balance), realized: Number(c.realized), fees: Number(c.fees), funding: Number(c.funding), trades: c.trades, volume: Number(c.volume), tradingDay: num(d.tradingDay), next: { day, startEquity: r8(startEq) }, engine: E } });
+        checkDayTotals(st, ev, c, E);
       }
       st.day = await t.one('INSERT INTO trade_days(acct_id,day,start_equity) VALUES($1,$2,$3) ON CONFLICT (acct_id,day) DO UPDATE SET start_equity=EXCLUDED.start_equity RETURNING *', [ta.id, day, r8(startEq)]);
       st.set.day_start_equity = r8(startEq); ta.day_start_equity = st.set.day_start_equity;
@@ -587,8 +592,9 @@ async function applyOne(t, st, ev, next) {
       await shiftDay(t, st, at, amt);
       const key = ids.valid(d.adjustmentId) ? d.adjustmentId : 'seq' + ev.sequence;
       st.outs.push({ kind: 'adjusted', key: 'adjusted:pte:' + ta.id + ':' + key, seq: ev.sequence, at,
-        data: { amount: amt, reason: clip(d.reason, 300) || 'Adjustment', key, mode: clip(d.mode, 40) || null, reverses: d.reverses || null, shiftDay: true, balanceBefore: r8(before), balanceAfter: Number(ta.balance) } });
-      return;
+        data: Object.assign({ amount: amt, reason: clip(d.reason, 300) || 'Adjustment', key, mode: clip(d.mode, 40) || null, reverses: d.reverses || null, shiftDay: true, balanceBefore: r8(before), balanceAfter: Number(ta.balance) }, payoutOfAdjustment(d.adjustmentId) ? { payout: payoutOfAdjustment(d.adjustmentId) } : {}) });
+      // payouts taken by balance adjustment (DECISIONS Dec 31): server/pte/payouts.js onEvent sees the engine's confirmation here
+      return payoutHook(t, st, ev);
     }
     case 'PAYOUT_REQUESTED':
       st.set.ext_status = 'PAYOUT_REVIEW';
@@ -613,8 +619,29 @@ async function applyOne(t, st, ev, next) {
       st.audits.push(['trade.pte_deficit', { deficit: num(d.deficit), seq: ev.sequence }]);
       st.after.push(() => deps.alert(`:warning: PTE recorded a deficit of ${usd(num(d.deficit) || 0)} on ${ev.accountId} (T${ta.id}).`));
       return;
+    case 'RISK_UPDATED':
+      return onRiskUpdated(t, st, ev, at);
+    case 'RULES_SCHEDULED': case 'RULES_APPLIED': case 'RULES_CANCELLED': case 'RULES_REJECTED': case 'RULES_REPLAYED':
+      st.audits.push(['trade.pte_rules', rulesMeta(ev)]);
+      return handOff(t, st, ev, 'rules');
+    case 'PERSONAL_LIMITS_CHANGED': case 'PERSONAL_LIMITS_REJECTED': case 'PERSONAL_LIMITS_UPDATED': case 'PERSONAL_LIMITS_REPLAYED':
+      st.audits.push(['trade.pte_personal', personalMeta(ev)]);
+      return handOff(t, st, ev, 'personal');
+    case 'FUNDING_SKIPPED':
+      st.audits.push(['trade.pte_funding_skipped', fundingSkippedMeta(ev)]);
+      return;
+    case 'PAYOUT_PAID': case 'PAYOUT_CANCELED':
+      return payoutUnexpected(t, st, ev, at);
+    case 'RISK_FLAG': {
+      // normally sequence 0 (handleZero); one in the journal is saved the same way
+      const why = await saveFlag(t, ev);
+      if (why) st.audits.push(['trade.pte_bad_event', { type: 'RISK_FLAG', seq: ev.sequence, why }]);
+      return;
+    }
     default:
-      // orders, cancels, triggers, marks, PHASE_STARTED, LIQUIDATED (named on its fill) and types added later: cursor only
+      // orders, cancels, triggers, marks, PHASE_STARTED, LIQUIDATED (named on its fill): cursor only. Types added later: cursor only,
+      // logged once per type (status().unknownTypes)
+      if (!QUIET.has(ev.type)) noteUnknown(ev, 'journal');
       return;
   }
 }
@@ -627,6 +654,152 @@ function badEvent(st, ev, why) {
   st.audits.push(['trade.pte_bad_event', { type: clip(ev.type, 60), seq: ev.sequence, why }]);
   st.after.push(() => deps.alert(`:warning: PTE ingest passed over ${ev.type} #${ev.sequence} on ${ev.accountId}: ${why}. Check the account against the engine.`));
 }
+// ---------- v1 event types (Platform API v1, gap report row D) ----------
+// Journal events the v1 engine added. None of them changes the account's status. Each is audited on T<id> (staff can answer a
+// trader later); the ones another lane owns are handed to that lane's module when it exists (handOff, evHooks):
+//   RISK_UPDATED        onRiskUpdated(t, st, ev, at): a risk change with no business event; ev.risk is the RiskSnapshot (replace
+//                       the whole object by sequence; keep the prior one when absent). Lane A fills it; until then cursor only.
+//   RULES_SCHEDULED / RULES_APPLIED / RULES_CANCELLED / RULES_REJECTED / RULES_REPLAYED
+//                       audit 'trade.pte_rules' (the decision and the changed config keys, scalar values before -> after; never the
+//                       whole config), then evHooks.rules() onEvent(t, ta, ev) (server/pte/rulesedit.js, staff rule edits) when it
+//                       exists. No trader email here: the staff rule edit lane decides what a change tells the trader.
+//   PERSONAL_LIMITS_CHANGED / _REJECTED / _UPDATED / _REPLAYED
+//                       audit 'trade.pte_personal' (version, current, pending, pause), then evHooks.personal() onEvent(t, ta, ev)
+//                       (server/pte/personal.js, personal risk controls) when it exists.
+//   FUNDING_SKIPPED     no balance change (skipped hours are never charged later): audit 'trade.pte_funding_skipped'.
+//   PAYOUT_PAID / PAYOUT_CANCELED  the engine's separate settlement profile (FUNDEDSKY_V1), which we do not use (DECISIONS Dec 31).
+//                       PAID mirrors the debit the engine made (balanceAfter; today's start moves with it, never a daily loss);
+//                       CANCELED takes nothing. Both leave payout review, are audited 'trade.pte_payout_unexpected' and alerted.
+//   BALANCE_ADJUSTED    (applyOne) also goes to payouts.onEvent, for payouts taken by balance adjustment; a payout's adjustment id
+//                       (fs-pay-<id> or fs-pay-<id>:<suffix>) is marked payout: <id> in the 'adjusted' outbox data.
+//   DAY_ROLLED          (applyOne) data.previousDay (daily totals v2) goes into the 'day_closed' data as engine; when complete and
+//                       our tally of that day differs (realized, fees, funding by more than a cent, or the fill count):
+//                       audit 'trade.pte_day_mismatch' and an alert. Our trade_days row is not rewritten.
+//   RISK_FLAG           in the journal (normally sequence 0): saved to pte_flags as handleZero does.
+//   other types         cursor only; a type not in QUIET is logged once per process and counted (status().unknownTypes).
+const isPlain = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const usIso = (v) => { const n = Number(v); return Number.isSafeInteger(n) && n > 0 ? new Date(Math.floor(n / 1000)).toISOString() : null; };
+const optionalMod = (name) => { try { require.resolve(name); } catch (e) { return null; } return require(name); };
+// Replaceable in tests (ingest._evHooks)
+const evHooks = { rules: () => optionalMod('./rulesedit'), personal: () => optionalMod('./personal') };
+async function handOff(t, st, ev, which) {
+  const M = evHooks[which] ? evHooks[which]() : null;
+  if (M && typeof M.onEvent === 'function') await M.onEvent(t, st.ta, ev);
+}
+
+// RISK_UPDATED: lane A (risk snapshot) applies ev.risk here, or for every event in applyTx and leaves this empty.
+async function onRiskUpdated(t, st, ev, at) {
+  return undefined;
+}
+
+// Config keys that differ between two flat configs: { key: [before, after] } for scalars, 'changed' for objects. At most 40 keys.
+function configDiff(a, b) {
+  if (!isPlain(a) || !isPlain(b)) return null;
+  const scalar = (v) => v === null || v === undefined || ['string', 'number', 'boolean'].includes(typeof v);
+  const out = {};
+  for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].slice(0, 200)) {
+    if (JSON.stringify(a[k]) === JSON.stringify(b[k])) continue;
+    const v = (x) => (x === undefined ? null : typeof x === 'string' ? clip(x, 80) : x);
+    out[clip(k, 60)] = scalar(a[k]) && scalar(b[k]) ? [v(a[k]), v(b[k])] : 'changed';
+    if (Object.keys(out).length >= 40) break;
+  }
+  return out;
+}
+function rulesMeta(ev) {
+  const d = dataOf(ev);
+  return { type: clip(ev.type, 40), requestId: clip(d.requestId, 64) || null, action: clip(d.action, 30) || null, rulesVersion: num(d.rulesVersion), expectedVersion: num(d.expectedVersion),
+    scheduledRequestId: clip(d.scheduledRequestId, 64) || null, effectiveAt: usIso(d.effectiveUs), actor: clip(d.actor, 64) || null, byOperator: !!d.byOperator, automatic: !!d.automatic,
+    migrateTerms: !!d.migrateTerms, code: clip(d.code, 60) || null, detail: clip(d.detail, 300) || null, reason: clip(d.reason, 300) || null,
+    outcome: clip(d.outcome, 40) || null, originalSequence: num(d.originalSequence), changed: configDiff(d.previousConfig, d.config), event: clip(ev.eventId, 120) || null, seq: seqOf(ev) };
+}
+function limitsOf(x) {
+  if (!isPlain(x)) return null;
+  return { dailyLossAmount: num(x.dailyLossAmount), dailyProfitAmount: num(x.dailyProfitAmount), maxTradesPerDay: num(x.maxTradesPerDay), lockUntil: usIso(x.lockUntilUs), confirmOrderAmount: num(x.confirmOrderAmount) };
+}
+function personalMeta(ev) {
+  const d = dataOf(ev); const s = isPlain(d.state) ? d.state : {};
+  return { type: clip(ev.type, 40), requestId: clip(d.requestId, 64) || null, actor: clip(d.actor || s.actor, 64) || null, code: clip(d.code, 60) || null, detail: clip(d.detail, 300) || null,
+    reason: clip(d.reason, 300) || null, version: num(s.version), current: limitsOf(s.current), pending: limitsOf(s.pending), effectiveAt: usIso(s.effectiveUs),
+    pausedUntil: usIso(s.pausedUntilUs), pauseReason: clip(s.pauseReason, 120) || null, tradesToday: num(s.tradesToday),
+    outcome: clip(d.outcome, 40) || null, originalSequence: num(d.originalSequence), event: clip(ev.eventId, 120) || null, seq: seqOf(ev) };
+}
+function fundingSkippedMeta(ev) {
+  const d = dataOf(ev); const a = Number(d.fundingTsUs); const b = Number(d.throughTsUs);
+  const hours = Number.isSafeInteger(a) && Number.isSafeInteger(b) && b >= a ? Math.floor((b - a) / 3600e6) + 1 : null;
+  return { instrumentId: typeof d.instrumentId === 'string' ? (deps.ourId(d.instrumentId) || clip(d.instrumentId, 40)) : null, from: usIso(d.fundingTsUs), through: usIso(d.throughTsUs), hours, reason: clip(d.reason, 60) || null, seq: ev.sequence };
+}
+async function payoutUnexpected(t, st, ev, at) {
+  const d = dataOf(ev); const ta = st.ta; const before = Number(ta.balance); const paid = ev.type === 'PAYOUT_PAID';
+  if (['PAYOUT_REVIEW', 'AWAITING_PAYMENT'].includes(st.set.ext_status || ta.ext_status)) st.set.ext_status = 'ACTIVE';
+  if (paid && num(d.balanceAfter) !== null) { setBal(st, d.balanceAfter); await shiftDay(t, st, at, r8(Number(ta.balance) - before)); }
+  const pid = clip(d.payoutId, 64) || '(none)';
+  st.audits.push(['trade.pte_payout_unexpected', { type: ev.type, payoutId: pid, paymentId: clip(d.paymentId, 64) || null, amount: num(d.amount), profit: num(d.profit), balanceBefore: r8(before), balanceAfter: paid ? num(d.balanceAfter) : null, reason: clip(d.reason, 300) || null, seq: ev.sequence }]);
+  const taken = paid ? (num(d.balanceAfter) !== null ? 'The engine took ' + usd(Math.max(0, before - Number(ta.balance))) + ' off the simulated balance; our copy follows it.' : 'The engine says it debited the gross; it sent no balance.') : 'Nothing was deducted.';
+  st.after.push(() => deps.alert(`:rotating_light: The trading engine reports ${ev.type} for payout ${pid} on ${ev.accountId} (T${ta.id}). FundedSky does not use the engine's payout settlement, so nobody here asked for this. ${taken} Check it.`));
+  return payoutHook(t, st, ev);
+}
+// fs-pay-<id> or fs-pay-<id>:<suffix> (a payout's own balance adjustment, such as the credit back ':back') -> the payouts.id, else null
+function payoutOfAdjustment(id) {
+  const m = typeof id === 'string' && ids.valid(id) ? /^(fs-pay-[1-9][0-9]{0,15})(?::[A-Za-z0-9._-]{1,40})?$/.exec(id) : null;
+  return m ? ids.parsePayout(m[1]) : null;
+}
+// DAY_ROLLED.data.previousDay (DayTotals) -> numbers, or null when absent (daily totals version 1)
+const TOTALS = ['fills', 'closedTrades', 'realizedPnl', 'fees', 'grossProfit', 'grossLoss', 'funding', 'netPnl', 'netPnlWithFunding', 'closingBalance', 'balanceAdjustments', 'payoutDebits', 'balanceChange'];
+function dayTotals(p) {
+  if (!isPlain(p)) return null;
+  const o = { tradingDay: num(p.tradingDay), complete: p.complete !== false };
+  for (const k of TOTALS) o[k] = num(p[k]);
+  return o;
+}
+// Our tally of the day just closed (trade_days row c) against the engine's; a difference is audited and alerted, never rewritten
+function checkDayTotals(st, ev, c, E) {
+  if (!E || !E.complete || !c) return;
+  const pairs = [['realized', 'realizedPnl', 0.01], ['fees', 'fees', 0.01], ['funding', 'funding', 0.01], ['trades', 'fills', 0]];
+  const diffs = {};
+  for (const [ours, theirs, tol] of pairs) { const a = num(c[ours]); const b = E[theirs]; if (a !== null && b !== null && Math.abs(a - b) > tol + 1e-9) diffs[ours] = { ours: r8(a), engine: r8(b) }; }
+  if (!Object.keys(diffs).length) return;
+  st.audits.push(['trade.pte_day_mismatch', { day: String(c.day), tradingDay: E.tradingDay, diffs, seq: ev.sequence }]);
+  st.after.push(() => deps.alert(`:warning: PTE day totals differ on ${ev.accountId} (T${st.ta.id}) for ${String(c.day)}: ${Object.entries(diffs).map(([k, v]) => k + ' ours ' + v.ours + ', engine ' + v.engine).join('; ')}. Check the account against the engine.`));
+}
+// A RISK_FLAG (no published schema: read defensively) -> pte_flags. flag_id is the engine's own flag id as text (Back Office reviews
+// by it). The flag may be data or data.flag; the account is the event's, else data.accountId, else the first of data.accounts
+// (strings or { accountId }). -> null when saved (or already there), else why not. q: a transaction or db.
+async function saveFlag(q, ev) {
+  const d = dataOf(ev); const f = isPlain(d.flag) ? d.flag : d;
+  const raw = f.id != null ? f.id : f.flagId;
+  if (raw == null || raw === '' || !['string', 'number'].includes(typeof raw)) return 'flag without an id';
+  const accts = Array.isArray(f.accounts) ? f.accounts.map((x) => (typeof x === 'string' ? x : isPlain(x) && typeof x.accountId === 'string' ? x.accountId : null)).filter(Boolean) : [];
+  const ext = [ev.accountId, f.accountId, accts[0]].find((x) => typeof x === 'string' && x.trim()) || null;
+  const ta = ext && ids.valid(ext) ? await q.one('SELECT id FROM trade_accounts WHERE ext_id=$1', [ext]) : null;
+  const kind = [f.detector, f.kind, f.type].find((x) => typeof x === 'string' && x) || '';
+  const body = JSON.stringify(d);
+  await q.q('INSERT INTO pte_flags(flag_id, ext_acct, acct_id, kind, data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (flag_id) DO NOTHING',
+    [clip(String(raw), 200), ext ? clip(ext, 64) : null, ta ? ta.id : null, clip(kind, 60), body.length <= 20000 ? body : JSON.stringify({ truncated: true, keys: Object.keys(d).slice(0, 50) })]);
+  return null;
+}
+// Types we know and leave at cursor only (journal), or handle elsewhere (sequence 0)
+const QUIET = new Set(['ORDER_ACCEPTED', 'ORDER_REJECTED', 'ORDER_TRIGGERED', 'ORDER_CANCELED', 'ORDER_REPLACED', 'REPLACE_REJECTED', 'CANCEL_REJECTED', 'CANCEL_REQUESTED',
+  'COMMAND_REJECTED', 'MARK_APPLIED', 'PHASE_STARTED', 'LIQUIDATED', 'TRAILING_STOP_UPDATED', 'LEVERAGE_CHANGED', 'CHASE_REPRICED', 'PAYOUT_PREVIEW', 'PAYOUT_REPLAYED',
+  'RULES_PREVIEW', 'PING', 'DAILY_REPORT']);
+const unknownTypes = new Map(); // type -> { n, first, where }
+function noteUnknown(ev, where) {
+  const ty = clip(ev && ev.type, 60).replace(/[^A-Za-z0-9_.:-]/g, '?') || '?';
+  const u = unknownTypes.get(ty);
+  if (u) { u.n++; return; }
+  if (unknownTypes.size >= 100) return;
+  unknownTypes.set(ty, { n: 1, first: new Date().toISOString(), where });
+  opts.log('[pte ingest] event type ' + ty + ' is not handled (' + where + ', seq ' + seqOf(ev) + '): passed over; logged once');
+}
+// A sequence-0 RULES_* / PERSONAL_LIMITS_* item (a refusal or a replay outside the journal) on one of our accounts: audit once by event id
+async function zeroAccountAudit(ev, action, meta) {
+  const acct = typeof ev.accountId === 'string' ? ev.accountId.trim() : '';
+  const ta = acct && ids.valid(acct) ? await db.one('SELECT id, fs_account FROM trade_accounts WHERE ext_id=$1', [acct]) : null;
+  if (!ta) return 'account is not ours';
+  await db.q(`INSERT INTO audit(actor_id,action,target,meta) SELECT NULL,$1,$2,$3 WHERE $4::text IS NULL OR NOT EXISTS (SELECT 1 FROM audit WHERE action=$1 AND target=$2 AND meta->>'event'=$4)`,
+    [action, 'T' + ta.id, JSON.stringify(Object.assign({ fsAccount: ta.fs_account || null, source: 'pte' }, meta)), meta.event || null]);
+  return null;
+}
+
 // The entry price before a fill (trade history Open / Close): the last mirrored fill of that market, moved by its own size.
 // A stock, index or commodity is looked up under its old id too (AAPL-PERP before XYZ-AAPL-PERP, instruments.aliases), so a
 // position opened before the id changed still gets its entry.
@@ -667,19 +840,36 @@ async function handleZero(ev) {
       break;
     }
     case 'RISK_FLAG': {
-      // flag_id is the engine's own flag id as text: Back Office reviews by it (POST /v1/risk/flags/{id}/review)
-      const raw = d.id != null ? d.id : d.flagId;
-      if (raw == null || raw === '' || typeof raw === 'object') { out = { done: true, error: 'flag without an id' }; break; }
-      const ext = typeof ev.accountId === 'string' && ev.accountId ? ev.accountId : typeof d.accountId === 'string' ? d.accountId : Array.isArray(d.accounts) && typeof d.accounts[0] === 'string' ? d.accounts[0] : null;
-      const ta = ext && ids.valid(ext) ? await db.one('SELECT id FROM trade_accounts WHERE ext_id=$1', [ext]) : null;
-      await db.q('INSERT INTO pte_flags(flag_id, ext_acct, acct_id, kind, data) VALUES($1,$2,$3,$4,$5) ON CONFLICT (flag_id) DO NOTHING', [clip(String(raw), 200), ext ? clip(ext, 64) : null, ta ? ta.id : null, clip(d.detector || d.kind || '', 60), JSON.stringify(d)]);
+      // flag_id is the engine's own flag id as text: Back Office reviews by it (POST /v1/risk/flags/{id}/review). No published
+      // schema: saveFlag reads it defensively.
+      const why = await saveFlag(db, ev);
+      if (why) out = { done: true, error: why };
       break;
     }
-    case 'DAILY_REPORT':
-      await db.q("INSERT INTO kv(k,v) VALUES('pte.daily_report',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: tsOf(ev).toISOString(), event: id || null, data: d })]);
+    case 'DAILY_REPORT': {
+      // No published schema: kept as sent, unless it is very large (then its keys and reportUrl only)
+      const body = JSON.stringify(d);
+      const data = body.length <= 65536 ? d : { truncated: true, keys: Object.keys(d).slice(0, 50), reportUrl: typeof d.reportUrl === 'string' ? clip(d.reportUrl, 500) : null };
+      await db.q("INSERT INTO kv(k,v) VALUES('pte.daily_report',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: tsOf(ev).toISOString(), event: id || null, data })]);
       break;
+    }
+    case 'PING':
+      // Back Office Send Test: the last signed PING that reached us
+      await db.q("INSERT INTO kv(k,v) VALUES('pte.webhook.ping',$1) ON CONFLICT (k) DO UPDATE SET v=$1, updated_at=now()", [JSON.stringify({ at: tsOf(ev).toISOString(), receivedAt: new Date().toISOString(), event: id || null })]);
+      break;
+    case 'RULES_SCHEDULED': case 'RULES_APPLIED': case 'RULES_CANCELLED': case 'RULES_REJECTED': case 'RULES_REPLAYED': {
+      const why = await zeroAccountAudit(ev, 'trade.pte_rules', rulesMeta(ev));
+      if (why) out = { done: true, error: why };
+      break;
+    }
+    case 'PERSONAL_LIMITS_CHANGED': case 'PERSONAL_LIMITS_REJECTED': case 'PERSONAL_LIMITS_UPDATED': case 'PERSONAL_LIMITS_REPLAYED': {
+      const why = await zeroAccountAudit(ev, 'trade.pte_personal', personalMeta(ev));
+      if (why) out = { done: true, error: why };
+      break;
+    }
     default:
-      // PING, account-scoped refusals outside the journal (sequence 0), types added later
+      // account-scoped refusals outside the journal (sequence 0) and types added later: nothing; a new type is logged once
+      if (!QUIET.has(ev.type)) noteUnknown(ev, 'sequence 0');
       break;
   }
   if (id) { seenZero.set(id, Date.now()); if (seenZero.size > 5000) seenZero.delete(seenZero.keys().next().value); }
@@ -874,12 +1064,14 @@ function status() {
     running, leader, stream: stream ? stream.status() : [], followed: followed.size,
     refused: [...refused].map(([id, r]) => ({ id, code: r.code, retryAt: new Date(r.nextAt).toISOString(), tries: r.n })),
     failing: [...Q].filter(([, s]) => s.fails).map(([id, s]) => ({ id, tries: s.fails, error: s.lastError })),
-    held: [...Q].filter(([, s]) => s.pending.size).map(([id, s]) => ({ id, events: s.pending.size }))
+    held: [...Q].filter(([, s]) => s.pending.size).map(([id, s]) => ({ id, events: s.pending.size })),
+    unknownTypes: [...unknownTypes].map(([type, u]) => ({ type, events: u.n, first: u.first, where: u.where }))
   };
 }
 // Tests: act as the runner without a lease or a stream (apply, catchUp, sweepInbox, kick)
 function _lead(v) { leader = !!v; running = !!v; }
-function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); leader = false; running = false; }
+function _reset() { resign('reset'); for (const s of Q.values()) clearTimeout(s.timer); Q.clear(); seenZero.clear(); unknownTypes.clear(); leader = false; running = false; }
 
 module.exports = { start, stop, kick, status, events, apply, catchUp, repair, sweepInbox, handleZero, push, run, configure, breachMsg, LEASE_KEY, opts,
+  onRiskUpdated, dayTotals, payoutOfAdjustment, configDiff, _evHooks: evHooks, _unknownTypes: unknownTypes,
   _lead, _reset, _queues: Q, _followAll: followAll, _onStreamEvent: onStreamEvent, _onWarn: onWarn, _retryRefused: retryRefused, _followNow: followNow, _refusedWait: refusedWait, _tick: tick, _refused: refused, _followed: followed };

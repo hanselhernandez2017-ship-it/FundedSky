@@ -116,6 +116,9 @@ test('register-webhook: admin only, saves the secret, never returns it, audits p
   const r = await api('admin', 'POST', '/pte/register-webhook', { confirm: true });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.secretSaved, true);
   assert.ok(!('secret' in r.body));
+  // v1: the registration opts in to per-account DAY_ROLLED webhooks, read back from GET /v1/webhook and audited
+  assert.equal(r.body.dayRolled, true, 'dayRolled opt-in read back');
+  assert.equal((await lastAudit('pte.webhook.register')).meta.dayRolled, true);
   const a = await lastAudit('pte.webhook.register'); assert.ok(['set', 'replaced'].includes(a.meta.webhookSecret) || a.meta.rotated, JSON.stringify(a.meta));
   const row = await db.one("SELECT config FROM integrations WHERE id='pte'"); assert.equal(typeof row.config.webhookSecret, 'string'); assert.ok(row.config.webhookSecret.length > 10);
   // again: the engine keeps its secret and we keep ours
@@ -125,6 +128,7 @@ test('register-webhook: admin only, saves the secret, never returns it, audits p
   const r3 = await api('admin', 'POST', '/pte/register-webhook', { confirm: true, rotate: true });
   assert.equal(r3.status, 200); assert.equal(r3.body.rotated, true);
   const s = await api('admin', 'GET', '/pte/status'); assert.equal(s.body.secretSaved, true); assert.equal(s.body.engine.webhook.data.hasSecret, true);
+  assert.equal(s.body.engine.webhook.data.dayRolled, true, 'status shows the daily resets opt-in');
   assert.ok(!JSON.stringify(s.body).match(/"secret"/));
 });
 
