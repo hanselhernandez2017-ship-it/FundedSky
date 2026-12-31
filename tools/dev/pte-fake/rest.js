@@ -92,10 +92,16 @@ module.exports = function rest(route, state) {
       .slice(0, int(q, 'limit', 100, 500)).map(accountView));
   });
   route('GET', '/v1/accounts/{id}', ALL, (c) => ok(accountView(account(c))));
+  // per-market terms; /_fake/terms overrides one instrument ({instrumentId, maxLeverage, makerFeeRate, takerFeeRate, thinMarket,
+  // omit}) or turns the route off ({off: true}, then 404 as an engine without it)
   route('GET', '/v1/accounts/{id}/trading-terms', ALL, (c) => {
-    const a = account(c);
-    return ok({ terms: state.instruments.map((i) => { const f = state.feeRates(a, i.instrumentId); const max = state.levCap(a, i);
-      return { instrumentId: i.instrumentId, makerFeeRate: dec(f.maker), takerFeeRate: dec(f.taker), feeSource: f.source, maxLeverage: max, workingLeverage: max, thinMarket: state.thin(a, i.instrumentId) }; }) });
+    const a = account(c); const T = state.terms || {}; const cfg = accountView(a).config || {};
+    if (T.off) throw new Fail(404, 'NOT_FOUND', 'no route');
+    state.termReads = (state.termReads || 0) + 1;
+    return ok({ rulesVersion: 1, instrumentRevision: 1, terms: state.instruments.filter((i) => !((T.by || {})[i.instrumentId] || {}).omit).map((i) => {
+      const x = (T.by || {})[i.instrumentId] || {}; const f = state.feeRates ? state.feeRates(a, i.instrumentId) : null; const max = x.maxLeverage || (state.levCap ? state.levCap(a, i) : Math.min(i.maxLeverage, Number(cfg.maxLeverage) || i.maxLeverage));
+      return { instrumentId: i.instrumentId, makerFeeRate: x.makerFeeRate || (f ? dec(f.maker) : (cfg.makerFeeRate || '0.00015')), takerFeeRate: x.takerFeeRate || (f ? dec(f.taker) : (cfg.takerFeeRate || '0.00045')), feePerContract: null, feeSource: f ? f.source : 'ACCOUNT', instrumentMaxLeverage: i.maxLeverage, accountMaxLeverage: Number(cfg.maxLeverage) || i.maxLeverage, profileMaxLeverage: null, thinMarket: !!x.thinMarket || (state.thin ? !!state.thin(a, i.instrumentId) : false), maxLeverage: max, workingLeverage: max, accountCloseOnly: false, marketSessionOpen: true, calendarVersion: null, accountHalted: false };
+    }) });
   });
   // the thin-market screen: volume under the threshold, or no fresh reading, is thin (guide "Screening thin markets by turnover")
   route('POST', '/v1/trading-profiles/resolve', PLATFORM, (c) => {
@@ -209,6 +215,8 @@ module.exports = function rest(route, state) {
   fake('candles', (b) => { state.candleRefuse = Array.isArray(b.refuse) ? b.refuse.map(String) : null; state.candleStatus = Number(b.status) || 0; state.candleReads = 0; });
   // { instrumentId, base, quote?, kind?, listStatus?, tickSize?, stepSize?, minQty?, maxLeverage?, price?, logoUrl? (or logo, iconUrl,
   // icon, image, imageUrl: sent as given) }: add an instrument as listed
+  fake('oi', (b) => { state.oi = state.oi || {}; state.oi[b.instrumentId] = { usd: b.usd, status: b.status || 'LIVE' }; });
+  fake('terms', (b) => { state.terms = state.terms || { by: {} }; if (b.off != null) state.terms.off = !!b.off; if (b.instrumentId) state.terms.by[b.instrumentId] = b; });
   fake('instrument', (b) => { const p = Number(b.price) || 100; state.instruments.push(Object.assign({ instrumentId: String(b.instrumentId), base: b.base, quote: b.quote, kind: b.kind, listStatus: b.listStatus, tickSize: b.tickSize || '0.01', stepSize: b.stepSize || '0.01', minQty: b.minQty || '0.01', maxLeverage: b.maxLeverage || 20, price: p, open: p, high: p, low: p, depth: null, feed: 'LIVE', status: 'TRADING' }, Object.fromEntries(LOGO_FIELDS.filter((k) => b[k] != null).map((k) => [k, b[k]])))); });
   fake('mark', (b) => ({ instrumentId: b.instrumentId, mark: dec(state.setMark(b.instrumentId, Number(b.price))) }));
   fake('walk', (b) => state.walk(Math.min(Number(b.steps) || 1, 10000)));

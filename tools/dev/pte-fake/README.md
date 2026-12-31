@@ -27,6 +27,8 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `/_fake/mark` | `{instrumentId, price}`: move the mark; triggers orders and rule checks |
 | `/_fake/walk` | `{steps}`: seeded random walk |
 | `/_fake/depth` | `{instrumentId, qty}`: cap each fill (partial fill, remainder canceled); `null` removes it |
+| `/_fake/oi` | `{instrumentId, usd, status?}`: the ticker's open interest (`LIVE` by default; `STALE`, `MISSING`). None set: `MISSING` |
+| `/_fake/terms` | `{instrumentId, maxLeverage?, makerFeeRate?, takerFeeRate?, thinMarket?, omit?}` overrides one row of `trading-terms`; `{off: true}` makes the route 404 |
 | `/_fake/feed` | `{instrumentId, feedState}`: `LIVE`, `STALE`, `HALTED`, ... |
 | `/_fake/roll` | `{accountId?}`: day roll (all active accounts without an id). There is no automatic roll |
 | `/_fake/funding` | `{instrumentId, rate, accountId?}` |

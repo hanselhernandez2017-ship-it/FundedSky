@@ -59,6 +59,12 @@ function createMarket(state) {
     return { openTime, open: px(id, o), high: px(id, h), low: px(id, l), close: px(id, c), volume: q(volume), trades: source === 'mark' ? 0 : Math.ceil(volume * 3) };
   }
 
+  // state.oi[id] (/_fake/oi): { usd, status }; none set: MISSING, as the engine says before a first reading
+  function oiOf(id) {
+    const x = (state.oi || {})[id] || { status: 'MISSING' }; const live = x.status === 'LIVE';
+    return { openInterestUsd: live ? String(x.usd) : null, openInterestVenue: live ? 'HYPERLIQUID' : null, openInterestTsUs: live ? Date.now() * 1000 : null, openInterestStatus: x.status || 'MISSING' };
+  }
+
   const m = {
     check(sub) {
       if (!find(sub.instrumentId)) return 'unknown instrument';
@@ -82,6 +88,7 @@ function createMarket(state) {
         bid: px(id, p - t), bidQty: '1.500', ask: px(id, p + t), askQty: '1.500', feedState: feed(id), ts: Date.now(),
         open24h: px(id, open), high24h: px(id, Math.max(open, ...seen.map((b) => b.h))), low24h: px(id, Math.min(open, ...seen.map((b) => b.l))),
         volume24h: q(1000 + noise(id + 'vol') * 9000), change24h: (p / open - 1).toFixed(6),
+        ...oiOf(id),
       };
     },
     // newest first, as the REST route returns them

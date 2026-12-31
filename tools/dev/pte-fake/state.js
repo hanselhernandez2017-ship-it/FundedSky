@@ -103,6 +103,7 @@ class State extends EventEmitter {
     this.flags = [];
     this.faults = [];
     this.iconReads = [];
+    this.oi = {}; this.terms = { by: {} }; this.termReads = 0;
     this.apiRequests = 0;
     this.n = 0;
     this.seed = Number(this.opts.seed) >>> 0;

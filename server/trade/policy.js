@@ -107,11 +107,11 @@ function fixedOiUsd(marketId, markets) {
 }
 
 // Where an engine market's open-interest cap comes from (server/pte/tradeapi.js oiOf), in this order: 'feed' (our Hyperliquid feed's
-// quote fq has open interest), 'engine' (the engine's quote eq has it), else 'fixed' (fixedOiUsd). -> { src, quote, capUsd } for
+// quote fq has open interest), 'engine' (the engine's quote eq has a LIVE reading, zero included), else 'fixed' (fixedOiUsd). -> { src, quote, capUsd } for
 // preOrder: quote carries the open interest used (oi null for fixed, with the engine's prices kept), capUsd only for fixed.
 function oiSource(marketId, fq, eq, markets) {
   if (fq && +fq.oi > 0) return { src: 'feed', quote: fq, capUsd: null };
-  if (eq && +eq.oi > 0) return { src: 'engine', quote: eq, capUsd: null };
+  if (eq && (+eq.oi > 0 || eq.oiLive)) return { src: 'engine', quote: eq, capUsd: null };
   return { src: 'fixed', quote: Object.assign({}, eq || {}, { oi: null }), capUsd: fixedOiUsd(marketId, markets) };
 }
 

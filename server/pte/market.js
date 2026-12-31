@@ -227,9 +227,11 @@ function create(deps) {
     let est = 'open'; try { est = o.engineStatus ? o.engineStatus(ins.pteId) : 'open'; } catch (e) { est = 'open'; }
     const SR = { open: 0, close_only: 1, halted: 2 }; const st = (SR[est] || 0) > (SR[bst] || 0) ? est : bst;
     const vol = num(t.volume24h); const board = st === 'halted' && !w; const byEngine = board && bst !== 'halted';
-    // oi: the engine's open interest in contracts when its ticker carries one (the spec has none today; read tolerantly), else null
-    const oi = num(t.openInterest) || num(t.oi) || null;
-    return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, oi: oi > 0 ? oi : null,
+    // open interest (Platform API v1): openInterestUsd is already dollars and counts only while openInterestStatus is LIVE and our
+    // copy of the ticker is fresh ("0" is a real reading). oi is the same figure in contracts at the mark, the unit of our caps.
+    const usdOi = t.openInterestStatus === 'LIVE' && Date.now() - d.tkAt <= o.staleMs ? num(t.openInterestUsd) : null;
+    const oiLive = usdOi != null && usdOi >= 0 && mark > 0;
+    return { id, mid, mark, oracle: num(t.index) || mark, funding: num(t.fundingRate) || 0, prevDayPx: num(t.open24h), dayNtlVlm: vol && mark ? vol * mark : 0, dayUsd: vol != null && mark > 0 ? vol * mark : null, oi: oiLive ? usdOi / mark : null, oiUsd: oiLive ? usdOi : null, oiLive,
       bid: num(t.bid) || mid, ask: num(t.ask) || mid, halted: !!w || st === 'halted', haltWhy: w || (byEngine ? 'halted by the trading engine' : board ? 'halted by FundedSky' : ''), midAt: d.tkAt, status: st };
   }
   function mids() { const out = {}; for (const [id, d] of M) { if (!list.has(id) || !d.tk) continue; const m = midOf(d.tk); if (m != null) out[id] = m; } return out; }
@@ -244,14 +246,14 @@ function create(deps) {
 
   // the old ids of a market (Trade 2 moves stars, alerts, drawings and links saved under them: boot.js adoptAliases)
   const aka = (id) => PI.aliases(id).slice(1).filter((x) => !list.has(x));
-  // Fees: an engine account pays the engine's one maker / taker rate for every market (its AccountConfig, set from trade.cfg's crypto
-  // pair: owner, Dec 28 2026), so the row shows that pair for stocks too; our engine's stocks pair (engine.feesFor) does not apply.
+  // Fees: the row shows the engine's one maker / taker pair (trade.cfg's crypto pair) for every market; for a signed-in engine
+  // account tradeapi.js levRow replaces fees and leverage with that account's own per-market terms (GET .../trading-terms).
   function marketRow(ins, c) {
     const q = quote(ins.id); const t = data(ins.id).tk || {}; const C = c || {};
     let mine = null; try { mine = o.ours ? o.ours(ins.id) : null; } catch (e) { mine = null; }
     const maxLev = mine && mine.maxLev > 0 ? Math.min(ins.maxLev, mine.maxLev) : ins.maxLev;
     return { id: ins.id, label: ins.label, sym: ins.sym, name: ins.name, cat: ins.cat, szDec: ins.szDec, maxLev, thin: !!(mine && mine.thin), mid: q.mid, prev: q.prevDayPx, vol: Math.round(q.dayNtlVlm), funding: q.funding, halted: q.halted, status: q.status,
-      mark: q.mark, oracle: q.oracle, oi: q.oi, openInterest: q.oi > 0 && q.mark > 0 ? Math.round(q.oi * q.mark) : null, high24: num(t.high24h), low24: num(t.low24h),
+      mark: q.mark, oracle: q.oracle, oi: q.oi, openInterest: q.oiLive ? Math.round(q.oiUsd) : null, high24: num(t.high24h), low24: num(t.low24h),
       pxDec: ins.pxDec, tick: ins.tick, sizeStep: ins.step, minNotional: C.minNotional != null ? C.minNotional : 10, takerFee: (C.takerBps != null ? C.takerBps : 4.5) / 1e4, makerFee: (C.makerBps != null ? C.makerBps : 1.5) / 1e4,
       mmr: ins.mmr != null ? ins.mmr : 1 / (2 * ins.maxLev), hours: INS.hoursOf(ins), ...(o.logos.url(ins.id) ? { logo: o.logos.url(ins.id) } : {}), ...(aka(ins.id).length ? { aka: aka(ins.id) } : {}) };
   }
