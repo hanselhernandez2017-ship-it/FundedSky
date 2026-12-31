@@ -526,6 +526,7 @@ function create(deps) {
       const px = num(res.px) != null ? num(res.px) : num(p.px);
       if (type === 'limit') body.px = px;
       if (type === 'stop-market') body.trigger = num(res.trig) != null ? num(res.trig) : num(p.trigger);
+      if (type === 'stop-limit') { body.px = px; body.trigger = num(res.trig) != null ? num(res.trig) : num(p.trigger); }
       if (p.tif && type === 'limit') body.tif = p.tif;
       // a leader's chase order (our engine: a limit with a chase column, so res.type is 'limit') is copied as a chase with the same
       // limits: each follower's own order rests at the best price of the same book and follows it; the leader's moves are made by
@@ -538,6 +539,7 @@ function create(deps) {
         // TP / SL legs ride only on an order that opens (LEGS: dropped again when a flip is retried as its closing part)
         for (const k of ['tp', 'sl']) if (p[k] != null && p[k] !== '') body[k] = p[k];
         if ((f.row.engine || 'fs') === 'fs') { for (const k of ['tps', 'beAfterTp1', 'trailAfterTp1', 'trail']) if (p[k] != null && p[k] !== '' && p[k] !== false) body[k] = p[k]; }
+        else if (Array.isArray(p.tps) && p.tps.length) body.tps = p.tps;
       }
       const s = { label, sym, step, px: type === 'limit' ? px : null };
       try {

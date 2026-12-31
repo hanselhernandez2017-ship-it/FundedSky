@@ -118,6 +118,8 @@ export function tpslForm(ctx, accountId, pos) {
     /* trailing stop (our engine only): it takes the place of the SL price; the engine moves it, so it is set again, never moved */
     const canTrail = !!ctx.engine.capabilities.trailingStop;
     const was = pos.slTrail || null;
+    /* an account whose trailing stop takes no activation price (engine accounts) */
+    const canAct = !ctx.engine.capabilities.noTrailActivation;
     let trailOn = canTrail && !!was;
     let trBy = was ? was.by : 'pct';
 
@@ -148,13 +150,14 @@ export function tpslForm(ctx, accountId, pos) {
     el.innerHTML = '<form class="tb-form" novalidate>'
       + '<div class="tb-note"><span>Entire Position · Triggers On Mark</span></div><div class="tb-units" role="group" aria-label="Show target as">' + [['roi', 'ROI %'], ['chg', 'Change %'], ['pnl', 'PnL $']].map(([v, l]) => '<button type="button" class="tb-chip" data-unit="' + v + '">' + l + '</button>').join('') + '</div>'
       /* take profit levels on this position: a take profit saved here replaces them (newest wins) */
-      + (pos.tps && pos.tps.length ? '<p class="tb-trnote">Take profit levels: ' + esc(pos.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + size(x.size - (x.filled || 0), m) + ' ' + m.base + ')').join(' \u00b7 ')) + '. A take profit saved here replaces them; Remove Both removes them too.</p>' : '')
+      + (pos.tps && pos.tps.length ? '<p class="tb-trnote">Take profit levels: ' + esc(pos.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + size(x.size - (x.filled || 0), m) + ' ' + m.base + ')').join(' \u00b7 ')) + '. A take profit saved here replaces them; Remove Both removes them too.' + (ctx.engine.capabilities.levelsNeedSl ? ' Their shared stop loss cannot be changed on its own on this account.' : '') + '</p>' : '')
       + '<div class="tb-sum"><span>Entry Price</span><b class="num">' + price(pos.entryPrice, m) + '</b><span>Mark Price</span><b class="num" data-mark>' + price(mark, m) + '</b></div>'
       + pair('tp', 'TP Price', 'Gain', pos.tp) + '<div data-slpair>' + pair('sl', 'SL Price', 'Loss', pos.sl) + '</div>'
       + (canTrail ? '<label class="tb-ck"><input type="checkbox" data-trail' + (trailOn ? ' checked' : '') + '><span>Trailing Stop</span></label>'
         + '<div class="tb-trail" data-trbox' + (trailOn ? '' : ' hidden') + '><div class="tb-pair"><label class="tb-in"><span>Trail By</span><input class="num" data-tr="v" inputmode="decimal" autocomplete="off" value="' + (was ? esc(String(was.value)) : '') + '"></label>'
         + '<div class="tb-units tb-units2" role="group" aria-label="Trailing distance in">' + [['pct', '%'], ['px', 'USD']].map(([v, l]) => '<button type="button" class="tb-chip" data-trby="' + v + '">' + l + '</button>').join('') + '</div></div>'
-        + '<label class="tb-in"><span>Activation (Optional)</span><input class="num" data-tr="act" data-sep inputmode="decimal" autocomplete="off" value="' + (was && was.activation ? grouped(fixed(was.activation, m.priceDecimals)) : '') + '"></label>'
+        + (canAct ? '<label class="tb-in"><span>Activation (Optional)</span><input class="num" data-tr="act" data-sep inputmode="decimal" autocomplete="off" value="' + (was && was.activation ? grouped(fixed(was.activation, m.priceDecimals)) : '') + '"></label>'
+          : '<p class="tb-trnote">An activation price is not available on this account: the stop starts trailing at once.</p>')
         + '<p class="tb-err" data-err="trail" role="alert" hidden></p><p class="tb-trnote" data-trnote></p></div>' : '')
       + '<div class="tb-sum"><span>Expected Profit</span><b class="num" data-exp="tp"></b><span>Expected Loss</span><b class="num" data-exp="sl"></b></div>'
       + '<p class="tb-err" data-server role="alert" hidden></p>'
@@ -183,7 +186,7 @@ export function tpslForm(ctx, accountId, pos) {
     function trailNow() {
       if (!trailOn) return null;
       const v = parseNum(trq('v').value);
-      const act = parseNum(trq('act').value);
+      const act = trq('act') ? parseNum(trq('act').value) : null;
       if (v == null) return { T: null, start: null, bad: '' };
       if (!(v > 0) || !isFinite(v)) return { T: null, start: null, bad: 'Enter a trailing distance above zero.' };
       const pct = trBy === 'pct' ? v : v / mark * 100;
@@ -223,7 +226,7 @@ export function tpslForm(ctx, accountId, pos) {
         setText(err, msg);
         err.hidden = !msg;
         trq('v').closest('.tb-in').classList.toggle('bad', !!msg && !/activation/.test(msg));
-        trq('act').closest('.tb-in').classList.toggle('bad', !!msg && /activation/.test(msg));
+        if (trq('act')) trq('act').closest('.tb-in').classList.toggle('bad', !!msg && /activation/.test(msg));
         if (msg || (tr && !tr.T)) bad = true;
         if (trailOn) found.sl = tr && tr.T && !tr.bad ? tr.start : null;
         setText(q('[data-trnote]'), trailOn ? trailLine(tr) : '');

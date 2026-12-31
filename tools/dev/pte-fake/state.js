@@ -280,6 +280,7 @@ class State extends EventEmitter {
       accountId: body.accountId, traderId: body.traderId, signature, config: c, status: 'ACTIVE', statusReason: '',
       initialBalance: initial, limitBase: initial, baseline: initial, balance: initial, createdTsUs: nowUs(), updatedTsUs: nowUs(),
       journal: [], positions: new Map(), orders: new Map(), fills: [], payouts: [], adjustments: new Map(), equityPoints: [],
+      managed: new Set(), working: new Map(), levRequests: new Set(),
       mode: 'OPEN', dayStart: initial, peak: initial, tradingDay: 1, days: new Set(), paused: false,
       sodBalance: initial, sodEquity: initial, peakClosed: initial, peakEq: initial,
     };
@@ -392,25 +393,52 @@ class State extends EventEmitter {
   }
 
   placeOrder(a, body) {
-    fields(body, ['clientOrderId', 'instrumentId', 'side', 'type', 'qty'], ['tif', 'limitPrice', 'stopPrice', 'reduceOnly', 'bracket']);
+    fields(body, ['clientOrderId', 'instrumentId', 'side', 'type', 'qty'], ['tif', 'limitPrice', 'stopPrice', 'reduceOnly', 'bracket', 'trailing', 'slippageRate', 'chase']);
     const cid = ident(body.clientOrderId, 'clientOrderId');
     const { side, type } = body;
     if (!['BUY', 'SELL'].includes(side)) throw bad('side must be BUY or SELL');
-    if (!['MARKET', 'LIMIT', 'STOP_MARKET', 'TAKE_PROFIT_MARKET'].includes(type)) throw bad('unknown order type');
-    const tif = body.tif || (type === 'LIMIT' ? 'GTC' : 'IOC');
+    if (!['MARKET', 'LIMIT', 'STOP_MARKET', 'TAKE_PROFIT_MARKET', 'STOP_LIMIT', 'TRAILING_STOP', 'CHASE'].includes(type)) throw bad('unknown order type');
+    const tif = body.tif || (type === 'LIMIT' || type === 'STOP_LIMIT' ? 'GTC' : type === 'CHASE' ? 'POST_ONLY' : 'IOC');
     if (!['GTC', 'IOC', 'FOK', 'POST_ONLY'].includes(tif)) throw bad('unknown tif');
-    if (type !== 'LIMIT' && body.tif && tif !== 'IOC') throw bad('only limit orders allow ' + tif);
+    if (type === 'STOP_LIMIT') { if (!['GTC', 'IOC'].includes(tif)) throw bad('STOP_LIMIT accepts GTC or IOC'); }
+    else if (type === 'CHASE') { if (tif !== 'POST_ONLY') throw bad('CHASE is POST_ONLY only'); }
+    else if (type !== 'LIMIT' && body.tif && tif !== 'IOC') throw bad('only limit orders allow ' + tif);
     const qty = num(body.qty, 'qty');
-    const limitPrice = type === 'LIMIT' ? num(body.limitPrice, 'limitPrice') : null;
-    const stopPrice = /_MARKET$/.test(type) ? num(body.stopPrice, 'stopPrice') : null;
+    const limitPrice = type === 'LIMIT' || type === 'STOP_LIMIT' ? num(body.limitPrice, 'limitPrice') : null;
+    const stopPrice = /_MARKET$/.test(type) || type === 'STOP_LIMIT' ? num(body.stopPrice, 'stopPrice') : null;
     const reduceOnly = !!body.reduceOnly;
+    let trailing = null;
+    if (body.trailing !== undefined || type === 'TRAILING_STOP') {
+      const t = body.trailing || {};
+      fields(t, [], ['rate', 'distance', 'activationPrice']);
+      if (type !== 'TRAILING_STOP' || !reduceOnly || (t.rate === undefined) === (t.distance === undefined)) throw bad('TRAILING_STOP requires reduceOnly and exactly one of rate or distance');
+      trailing = {};
+      if (t.rate !== undefined) { trailing.rate = num(t.rate, 'trailing.rate'); if (trailing.rate < 0.001 || trailing.rate > 0.5) throw bad('trailing.rate must be 0.001 to 0.50'); }
+      if (t.distance !== undefined) trailing.distance = num(t.distance, 'trailing.distance');
+      if (t.activationPrice !== undefined) trailing.activationPrice = num(t.activationPrice, 'trailing.activationPrice');
+    }
+    let slippage = null;
+    if (body.slippageRate !== undefined) {
+      slippage = num(body.slippageRate, 'slippageRate');
+      const max = a.config.orderPolicy && a.config.orderPolicy.marketSlippageRate;
+      if (type !== 'MARKET' || !(slippage > 0 && slippage < 1) || (max && slippage > Number(max))) throw bad('slippageRate: MARKET only, within the account limit');
+    }
+    let chase = null;
+    if (body.chase !== undefined || type === 'CHASE') {
+      const c = body.chase || {};
+      fields(c, ['bookSide', 'priceLimit', 'stepTicks', 'intervalMs', 'durationMs'], []);
+      if (type !== 'CHASE' || limitPrice !== null || body.stopPrice !== undefined || body.bracket !== undefined) throw bad('invalid chase');
+      if (!['BID', 'ASK'].includes(c.bookSide) || !(c.stepTicks >= 1 && c.stepTicks <= 10000) || !(c.intervalMs >= 100 && c.intervalMs <= 60000) || !(c.durationMs >= 1000 && c.durationMs <= 86400000) || c.intervalMs > c.durationMs) throw bad('invalid chase');
+      chase = { ...c };
+    }
     let bracket = null;
     if (body.bracket !== undefined) {
-      fields(body.bracket, [], ['stopLossPrice', 'takeProfitPrice']);
+      fields(body.bracket, [], ['stopLossPrice', 'takeProfitPrice', 'takeProfits']);
       bracket = {};
       if (body.bracket.stopLossPrice !== undefined) bracket.sl = num(body.bracket.stopLossPrice, 'stopLossPrice');
       if (body.bracket.takeProfitPrice !== undefined) bracket.tp = num(body.bracket.takeProfitPrice, 'takeProfitPrice');
-      if (reduceOnly || (bracket.sl === undefined && bracket.tp === undefined) || cid.length > 61) throw bad('invalid bracket');
+      if (body.bracket.takeProfits !== undefined) bracket.tps = this.targets(body.bracket, qty, cid);
+      if (reduceOnly || (bracket.sl === undefined && bracket.tp === undefined && !bracket.tps) || cid.length > 61) throw bad('invalid bracket');
     }
     const inst = this.instrument(body.instrumentId);
     this.usedIds(a, cid);
@@ -419,18 +447,28 @@ class State extends EventEmitter {
     this.checkQty(a, inst, qty, cid);
     if (limitPrice !== null) this.checkTick(a, inst, limitPrice, cid);
     if (stopPrice !== null) this.checkTick(a, inst, stopPrice, cid);
-    if (bracket) for (const p of Object.values(bracket)) this.checkTick(a, inst, p, cid);
-    if (this.openOrders(a).length >= 50) no('MAX_OPEN_ORDERS');
-    if (stopPrice !== null && this.triggered(type, side, inst.price, stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
+    if (bracket) for (const p of [bracket.sl, bracket.tp, ...(bracket.tps || []).map((t) => t.price)]) if (p !== undefined) this.checkTick(a, inst, p, cid);
+    this.permit(a, type, bracket, no);
+    if (bracket && bracket.tps && this.openOrders(a).some((o) => o.instrumentId === inst.instrumentId && ((o.bracket && o.bracket.tps) || a.managed.has(o.ocoGroup)))) no('INVALID_ORDER');
+    const slots = bracket ? (bracket.sl !== undefined) + (bracket.tp !== undefined) + (bracket.tps ? bracket.tps.length : 0) : 0;
+    const policy = a.config.orderPolicy;
+    if (this.openOrders(a).length + (policy ? this.reserved(a) + slots : 0) >= (policy && policy.maxOpenOrders || 50)) no('MAX_OPEN_ORDERS');
+    if (stopPrice !== null && this.triggered(type === 'STOP_LIMIT' ? 'STOP_MARKET' : type, side, inst.price, stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
+    if (slippage !== null && !reduceOnly) {
+      const q = this.quote(inst.instrumentId); const worst = side === 'BUY' ? q.ask : q.bid;
+      if (Math.abs(worst - inst.price) / inst.price > slippage || (inst.depth !== null && inst.depth < qty)) no('DEPTH_EXCEEDED');
+    }
     const held = a.positions.get(inst.instrumentId);
     const signed = side === 'BUY' ? qty : -qty;
     if (reduceOnly) {
       if (!held || Math.sign(held.qty) === Math.sign(signed)) no('REDUCE_ONLY_REJECTED');
     } else {
-      this.checkExposure(a, inst, signed, limitPrice || stopPrice || inst.price, no);
+      this.checkExposure(a, inst, signed, limitPrice || stopPrice || (chase ? Number(chase.priceLimit) : inst.price), no);
     }
-    const order = this.newOrder(a, { clientOrderId: cid, instrumentId: inst.instrumentId, side, type, tif, qty, limitPrice, stopPrice,
-      reduceOnly, bracket, bracketWire: body.bracket });
+    // a chase order rests at the best price of the side it follows, within its limit
+    const rest = chase ? this.chasePrice(inst.instrumentId, side, chase) : limitPrice;
+    const order = this.newOrder(a, { clientOrderId: cid, instrumentId: inst.instrumentId, side, type, tif, qty, limitPrice: rest, stopPrice,
+      reduceOnly, bracket, bracketWire: body.bracket, trailing, chase, slippageRate: slippage });
     this.later(() => this.activate(a, order));
     return { status: 201, body: { orderId: order.orderId, clientOrderId: cid, event: order.accepted } };
   }
@@ -441,7 +479,79 @@ class State extends EventEmitter {
     for (const [id, p] of a.positions) if (id !== inst.instrumentId) total += Math.abs(p.qty) * this.mark(id);
     const c = a.config;
     if (c.maxPositionNotional && total > Number(c.maxPositionNotional)) no('MAX_POSITION');
-    if (total / this.levCap(a, inst) > this.equity(a)) no('INSUFFICIENT_MARGIN');
+    let margin = total;
+    for (const [id, p] of a.positions) if (id !== inst.instrumentId) margin -= Math.abs(p.qty) * this.mark(id);
+    margin /= this.workingLev(a, inst);
+    for (const [id, p] of a.positions) if (id !== inst.instrumentId) margin += Math.abs(p.qty) * this.mark(id) / this.workingLev(a, this.instrument(id));
+    if (margin > this.equity(a)) no('INSUFFICIENT_MARGIN');
+  }
+
+  /* ---------- v1 optional orders and working leverage ---------- */
+  workingLev(a, inst) { const w = a.working.get(inst.instrumentId); return w ? Math.min(w, this.levCap(a, inst)) : this.levCap(a, inst); }
+
+  // advancedTrading and the orderPolicy allowlist (the refusal code is an assumption)
+  permit(a, type, bracket, no) {
+    const c = a.config; const list = c.orderPolicy && c.orderPolicy.allowedOrderTypes;
+    if ((['STOP_LIMIT', 'TRAILING_STOP', 'CHASE'].includes(type) || (bracket && bracket.tps)) && c.advancedTrading !== true) no('INVALID_ORDER');
+    if (list && !list.includes(type)) no('INVALID_ORDER');
+  }
+
+  // protective places held for open entries whose legs do not exist yet
+  reserved(a) {
+    let n = 0;
+    for (const o of this.openOrders(a)) {
+      if (!o.bracket || o.reduceOnly) continue;
+      const have = this.openOrders(a).filter((x) => x.ocoGroup === o.clientOrderId && x !== o).length;
+      n += Math.max(0, (o.bracket.sl !== undefined) + (o.bracket.tp !== undefined) + (o.bracket.tps ? o.bracket.tps.length : 0) - have);
+    }
+    return n;
+  }
+
+  // takeProfits: 1 to 3 distinct levels with a shared stop (required here: an assumption), sizes within qty
+  targets(body, qty, cid) {
+    const T = body.takeProfits;
+    if (!Array.isArray(T) || !T.length || T.length > 3 || body.takeProfitPrice !== undefined || body.stopLossPrice === undefined || cid.length > 48) throw bad('invalid takeProfits');
+    const out = T.map((t) => { fields(t, ['price', 'qty'], []); return { price: num(t.price, 'takeProfits.price'), qty: num(t.qty, 'takeProfits.qty') }; });
+    if (new Set(out.map((t) => t.price)).size !== out.length || out.some((t) => !(t.qty > 0)) || out.reduce((s, t) => s + t.qty, 0) > qty + 1e-9) throw bad('invalid takeProfits');
+    return out;
+  }
+
+  chasePrice(instrumentId, side, chase) {
+    const q = this.quote(instrumentId); const tick = Number(this.instrument(instrumentId).tickSize);
+    const own = side === 'BUY' ? 'BID' : 'ASK';
+    const px = chase.bookSide === own ? (side === 'BUY' ? q.bid : q.ask) : round(side === 'BUY' ? q.ask - tick : q.bid + tick);
+    const lim = Number(chase.priceLimit);
+    return side === 'BUY' ? Math.min(px, lim) : Math.max(px, lim);
+  }
+
+  trail(a, o, mark) {
+    const t = o.trailing; const sell = o.side === 'SELL'; const tick = Number(this.instrument(o.instrumentId).tickSize);
+    if (t.extreme === undefined && t.activationPrice !== undefined && (sell ? mark < t.activationPrice : mark > t.activationPrice)) return;
+    if (t.extreme !== undefined && (sell ? mark <= t.extreme : mark >= t.extreme)) return;
+    t.extreme = mark;
+    const d = t.distance !== undefined ? t.distance : mark * t.rate;
+    const raw = (mark + (sell ? -d : d)) / tick;
+    o.stopPrice = round((sell ? Math.floor(raw + 1e-9) : Math.ceil(raw - 1e-9)) * tick);
+    this.push(a, 'TRAILING_STOP_UPDATED', { orderId: o.orderId, extreme: dec(t.extreme), stopPrice: dec(o.stopPrice), markRef: this.ref(o.instrumentId) });
+  }
+
+  setLeverage(a, body) {
+    fields(body, ['requestId', 'instrumentId', 'leverage'], []);
+    const inst = this.instrument(body.instrumentId); const lev = body.leverage;
+    const no = (code) => this.reject(a, 'ORDER_REJECTED', code, {});
+    const p = a.config.orderPolicy;
+    const allowed = p && p.allowLeverageChange !== undefined ? p.allowLeverageChange : a.config.advancedTrading === true;
+    if (!allowed) no('INVALID_ORDER');
+    if (a.levRequests.has(body.requestId)) no('DUPLICATE_LEVERAGE_REQUEST');
+    if (!Number.isInteger(lev) || lev < 1 || lev > this.levCap(a, inst)) no('MAX_LEVERAGE');
+    let margin = 0;
+    for (const [id, pos] of a.positions) margin += Math.abs(pos.qty) * this.mark(id) / (id === inst.instrumentId ? lev : this.workingLev(a, this.instrument(id)));
+    for (const o of this.openOrders(a)) if (!o.reduceOnly && o.instrumentId === inst.instrumentId) margin += (o.qty - o.filledQty) * (o.limitPrice || o.stopPrice || inst.price) / lev;
+    if (margin > this.equity(a)) no('INSUFFICIENT_MARGIN');
+    a.levRequests.add(body.requestId);
+    const previous = this.workingLev(a, inst);
+    a.working.set(inst.instrumentId, lev);
+    return { status: 200, body: { event: this.push(a, 'LEVERAGE_CHANGED', { requestId: body.requestId, instrumentId: inst.instrumentId, previousLeverage: previous, leverage: lev }) } };
   }
 
   /* first look at a new or amended order, after the delay */
@@ -452,6 +562,10 @@ class State extends EventEmitter {
       const q = this.quote(o.instrumentId);
       this.fill(a, o, o.side === 'BUY' ? q.ask : q.bid, 'TAKER');
       if (o.status === 'OPEN') this.cancel(a, o, 'insufficient_depth');
+    } else if (o.type === 'TRAILING_STOP') {
+      this.trail(a, o, this.mark(o.instrumentId));
+    } else if (o.type === 'CHASE') {
+      o.live = true;
     } else if (o.type === 'LIMIT') {
       const q = this.quote(o.instrumentId), px = o.side === 'BUY' ? q.ask : q.bid;
       const crosses = o.side === 'BUY' ? px <= o.limitPrice : px >= o.limitPrice;
@@ -470,15 +584,33 @@ class State extends EventEmitter {
     if (inst.feed !== 'LIVE') return;
     for (const o of this.openOrders(a)) {
       if (o.instrumentId !== instrumentId || !o.live || o.status !== 'OPEN') continue;
-      if (o.type === 'LIMIT') {
+      if (o.type === 'LIMIT' || (o.type === 'STOP_LIMIT' && o.triggered)) {
         const through = o.side === 'BUY' ? inst.price < o.limitPrice : inst.price > o.limitPrice;
         if (through) this.fill(a, o, o.limitPrice, 'MAKER');
-      } else if (o.stopPrice !== null && this.triggered(o.type, o.side, inst.price, o.stopPrice)) {
+      } else if (o.type === 'CHASE') {
+        // filled when the mark passes through it, else it follows the book; it ends with its duration
+        if (nowUs() - o.createdTsUs > o.chase.durationMs * 1000) { this.cancel(a, o, 'chase_expired'); continue; }
+        if (o.side === 'BUY' ? inst.price < o.limitPrice : inst.price > o.limitPrice) { this.fill(a, o, o.limitPrice, 'MAKER'); continue; }
+        const next = this.chasePrice(instrumentId, o.side, o.chase);
+        if (next !== o.limitPrice) {
+          const previous = o.limitPrice; o.limitPrice = next; o.updatedTsUs = nowUs();
+          this.push(a, 'CHASE_REPRICED', { orderId: o.orderId, previousPrice: dec(previous), limitPrice: dec(next), remainingQty: dec(round(o.qty - o.filledQty)) });
+        }
+      } else if (o.type === 'STOP_LIMIT') {
+        const q = this.quote(instrumentId); const px = o.side === 'BUY' ? q.ask : q.bid;
+        if (o.side === 'BUY' ? px < o.stopPrice : px > o.stopPrice) continue;
+        o.triggered = true;
+        this.push(a, 'ORDER_TRIGGERED', { orderId: o.orderId, triggerRef: this.ref(instrumentId) });
+        if (o.side === 'BUY' ? px <= o.limitPrice : px >= o.limitPrice) this.fill(a, o, px, 'TAKER');
+        if (o.status === 'OPEN' && o.tif === 'IOC') this.cancel(a, o, 'ioc_not_filled');
+      } else if (o.stopPrice !== null && this.triggered(o.type === 'TRAILING_STOP' ? 'STOP_MARKET' : o.type, o.side, inst.price, o.stopPrice)) {
         o.triggered = true;
         this.push(a, 'ORDER_TRIGGERED', { orderId: o.orderId, triggerRef: this.ref(instrumentId) });
         const q = this.quote(instrumentId);
         this.fill(a, o, o.side === 'BUY' ? q.ask : q.bid, 'TAKER');
         if (o.status === 'OPEN') this.cancel(a, o, 'insufficient_depth');
+      } else if (o.type === 'TRAILING_STOP') {
+        this.trail(a, o, inst.price);
       }
     }
   }
@@ -531,13 +663,36 @@ class State extends EventEmitter {
       fee: data.fee, liquidity, realizedPnl: data.realizedPnl, balanceAfter: data.balanceAfter, tsUs: ev.tsUs });
     a.equityPoints.push({ ts: Date.now(), balance: dec(a.balance), equity: dec(this.equity(a)) });
     if (o.bracket && !o.reduceOnly && Math.sign(after) === sign) this.bracketLegs(a, o, qty);
-    if (o.ocoGroup) this.shrinkSiblings(a, o, qty);
+    if (o.ocoGroup && o.reduceOnly) this.shrinkSiblings(a, o, qty);
     if (before && (!after || Math.sign(after) !== Math.sign(before))) {
       for (const r of this.openOrders(a)) if (r !== o && r.instrumentId === o.instrumentId && r.reduceOnly && r.side === (before > 0 ? 'SELL' : 'BUY')) this.cancel(a, r, 'position_closed');
     }
   }
 
+  // a managed group (takeProfits): the shared stop follows what is filled, targets fill nearest first
+  groupLegs(a, group, entry, instrumentId, side, filled, qty) {
+    a.managed.add(group);
+    const leg = (cid, type, size, price) => {
+      if (!(size > 0)) return;
+      const old = a.orders.get(cid);
+      if (old) { if (old.status === 'OPEN') old.qty = round(old.filledQty + size); return; }
+      const o = this.newOrder(a, { clientOrderId: cid, instrumentId, side, type, tif: type === 'LIMIT' ? 'GTC' : 'IOC', qty: size, reduceOnly: true, ocoGroup: group,
+        limitPrice: type === 'LIMIT' ? price : null, stopPrice: type === 'LIMIT' ? null : price });
+      o.live = true;
+    };
+    const held = a.orders.get(group + ':sl');
+    leg(group + ':sl', 'STOP_MARKET', round((held && held.status === 'OPEN' ? held.qty - held.filledQty : 0) + qty), entry.sl);
+    let before = 0;
+    entry.tps.forEach((t, i) => {
+      const want = round(Math.min(t.qty, Math.max(0, filled - before)) - Math.min(t.qty, Math.max(0, filled - qty - before)));
+      before += t.qty;
+      const old = a.orders.get(group + ':tp' + (i + 1));
+      leg(group + ':tp' + (i + 1), 'LIMIT', round((old && old.status === 'OPEN' ? old.qty - old.filledQty : 0) + want), t.price);
+    });
+  }
+
   bracketLegs(a, entry, qty) {
+    if (entry.bracket.tps) return this.groupLegs(a, entry.clientOrderId, entry.bracket, entry.instrumentId, entry.side === 'BUY' ? 'SELL' : 'BUY', entry.filledQty, qty);
     for (const [leg, type] of [['sl', 'STOP_MARKET'], ['tp', 'LIMIT']]) {
       if (entry.bracket[leg] === undefined) continue;
       const cid = entry.clientOrderId + ':' + leg;
@@ -551,6 +706,19 @@ class State extends EventEmitter {
   }
 
   shrinkSiblings(a, o, qty) {
+    if (a.managed.has(o.ocoGroup)) {
+      const open = this.openOrders(a).filter((s) => s !== o && s.ocoGroup === o.ocoGroup && s.reduceOnly);
+      // a target fill shrinks the stop; a stop fill trims the distant targets first
+      let left = qty;
+      const list = o.type === 'STOP_MARKET' ? open.reverse() : open.filter((s) => s.type === 'STOP_MARKET');
+      for (const s of list) {
+        const cut = Math.min(left, s.qty - s.filledQty); s.qty = round(s.qty - cut);
+        if (s.qty <= s.filledQty) this.cancel(a, s, 'oco_filled');
+        if (o.type === 'STOP_MARKET') left = round(left - cut);
+        if (!(left > 0)) break;
+      }
+      return;
+    }
     for (const s of this.openOrders(a)) {
       if (s === o || s.ocoGroup !== o.ocoGroup) continue;
       s.qty = round(s.qty - qty);
@@ -559,13 +727,14 @@ class State extends EventEmitter {
   }
 
   placeOco(a, body) {
-    fields(body, ['clientOrderId', 'instrumentId', 'qty'], ['stopLossPrice', 'takeProfitPrice']);
+    fields(body, ['clientOrderId', 'instrumentId', 'qty'], ['stopLossPrice', 'takeProfitPrice', 'takeProfits']);
     const cid = ident(body.clientOrderId, 'clientOrderId');
     if (cid.length > 61) throw bad('clientOrderId must be at most 61 characters');
     const qty = num(body.qty, 'qty');
     const sl = body.stopLossPrice === undefined ? null : num(body.stopLossPrice, 'stopLossPrice');
     const tp = body.takeProfitPrice === undefined ? null : num(body.takeProfitPrice, 'takeProfitPrice');
-    if (sl === null && tp === null) throw bad('stopLossPrice or takeProfitPrice is required');
+    const tps = body.takeProfits === undefined ? null : this.targets(body, qty, cid);
+    if (sl === null && tp === null && !tps) throw bad('stopLossPrice or takeProfitPrice is required');
     const inst = this.instrument(body.instrumentId);
     for (const c of [cid, cid + ':sl', cid + ':tp']) this.usedIds(a, c);
     this.tradable(a, inst, true, cid);
@@ -575,6 +744,13 @@ class State extends EventEmitter {
     if (!held || qty > Math.abs(held.qty)) this.reject(a, 'ORDER_REJECTED', 'REDUCE_ONLY_REJECTED', { clientOrderId: cid });
     const side = held.qty > 0 ? 'SELL' : 'BUY';
     if (sl !== null && this.triggered('STOP_MARKET', side, inst.price, sl)) this.reject(a, 'ORDER_REJECTED', 'WOULD_IMMEDIATELY_TRIGGER', { clientOrderId: cid });
+    if ((sl !== null && a.config.orderPolicy && a.config.orderPolicy.allowedOrderTypes && !a.config.orderPolicy.allowedOrderTypes.includes('STOP_MARKET')) || (tps && a.config.advancedTrading !== true)) this.reject(a, 'ORDER_REJECTED', 'INVALID_ORDER', { clientOrderId: cid });
+    if (tps) {
+      if (this.openOrders(a).some((o) => o.instrumentId === inst.instrumentId && a.managed.has(o.ocoGroup))) this.reject(a, 'ORDER_REJECTED', 'INVALID_ORDER', { clientOrderId: cid });
+      this.groupLegs(a, cid, { sl, tps }, inst.instrumentId, side, qty, qty);
+      const o = a.orders.get(cid + ':sl');
+      return { status: 201, body: { orderId: o.orderId, clientOrderId: cid, event: o.accepted } };
+    }
     const legs = [];
     const common = { instrumentId: inst.instrumentId, side, qty, reduceOnly: true, ocoGroup: cid };
     if (sl !== null) legs.push(this.newOrder(a, { ...common, clientOrderId: cid + ':sl', type: 'STOP_MARKET', tif: 'IOC', stopPrice: sl }));
@@ -595,10 +771,12 @@ class State extends EventEmitter {
     const o = this.liveOrder(a, cid, 'REPLACE_REJECTED');
     const inst = this.instrument(o.instrumentId);
     const no = (code) => this.reject(a, 'REPLACE_REJECTED', code, { clientOrderId: cid });
+    // managed groups, chase and trailing stops are not amended; a stop limit only before it triggers
+    if (a.managed.has(o.ocoGroup) || o.type === 'CHASE' || o.type === 'TRAILING_STOP' || (o.type === 'STOP_LIMIT' && o.triggered)) no('INVALID_ORDER');
     const next = {};
     if (body.qty !== undefined) {
       next.qty = num(body.qty, 'qty');
-      if (/:(sl|tp)$/.test(cid)) no('INVALID_ORDER');
+      if (o.ocoGroup && o.reduceOnly) no('INVALID_ORDER');
       if (next.qty <= o.filledQty || !aligned(next.qty, Number(inst.stepSize))) no('INVALID_QTY');
     }
     for (const k of ['limitPrice', 'stopPrice']) {
@@ -607,7 +785,7 @@ class State extends EventEmitter {
       if (o[k] === null) no('INVALID_ORDER');
       if (!aligned(next[k], Number(inst.tickSize))) no('INVALID_TICK');
     }
-    if (next.stopPrice !== undefined && this.triggered(o.type, o.side, inst.price, next.stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
+    if (next.stopPrice !== undefined && this.triggered(o.type === 'STOP_LIMIT' ? 'STOP_MARKET' : o.type, o.side, inst.price, next.stopPrice)) no('WOULD_IMMEDIATELY_TRIGGER');
     const restarted = (next.limitPrice !== undefined && next.limitPrice !== o.limitPrice) || (next.qty !== undefined && next.qty > o.qty);
     Object.assign(o, next, { updatedTsUs: nowUs() });
     const order = { clientOrderId: cid, qty: dec(o.qty) };
@@ -621,7 +799,11 @@ class State extends EventEmitter {
   cancelOrder(a, cid) {
     const o = this.liveOrder(a, cid, 'CANCEL_REJECTED');
     const event = this.push(a, 'CANCEL_REQUESTED', { orderId: o.orderId, effectiveTsUs: nowUs() + this.opts.delayMs * 1000 });
-    this.later(() => this.cancel(a, o, 'user_requested'));
+    this.later(() => {
+      this.cancel(a, o, 'user_requested');
+      // cancelling a managed group's stop cancels the group and an unfilled entry
+      if (a.managed.has(o.ocoGroup) && o.type === 'STOP_MARKET') for (const s of this.openOrders(a)) if (s.ocoGroup === o.ocoGroup || s.clientOrderId === o.ocoGroup) this.cancel(a, s, 'user_requested');
+    });
     return { status: 200, body: { event } };
   }
 

@@ -80,6 +80,10 @@ Do not treat these as facts about the real engine:
 - `effectiveConfig` is the active terms (`a.current`, kept apart from `config`, the original terms) with the guide's defaults
   expanded; blocks not sent are null. `rulesVersion` is always 1. `POST /rules/preview` judges only the version, the config checks
   above, and a leverage change with open positions (`RULES_NOT_APPLICABLE`). There is no `POST /rules`.
+- Advanced orders (`STOP_LIMIT`, `TRAILING_STOP`, `CHASE`, `takeProfits`, `POST /leverage`) need `advancedTrading`; a refusal is
+  `INVALID_ORDER`. `takeProfits` needs a `stopLossPrice`; its legs are `<group>:sl`, `<group>:tp1..3` with `ocoGroup` the group (the
+  guide does not name them). A chase follows the book on each mark move (`intervalMs` and `stepTicks` are not applied) and holds at
+  `priceLimit` until `durationMs` ends. With `orderPolicy`, open entries reserve a place for each protective leg.
 - `DAY_ROLLED.data.previousDay` (daily totals version 2) is summed from the journal since the last roll; `payoutDebits` uses
   `PAYOUT_APPROVED.amount`.
 - Not modelled: payout `winningDays` and `consistencyRate`, `shortHold`, news, inactivity, rate limits, `flatByMinute`,
