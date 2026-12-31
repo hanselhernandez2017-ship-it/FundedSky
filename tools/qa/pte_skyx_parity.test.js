@@ -74,6 +74,8 @@ const row0 = (x) => Object.assign({ id: 77, user_id: 5, kind: 'eval', engine: 'p
 // one open BTC long at a loss: balance 25500, equity 25300
 const acc0 = (x) => Object.assign({ balance: '25500', equity: '25300', unrealizedPnl: '-200', status: 'ACTIVE', statusReason: '', tradingMode: { operator: 'OPEN', platform: 'OPEN' }, positions: [{ instrumentId: 'BTCUSDT-PERP', qty: '0.1', entryPrice: '62000', markPrice: '60000', unrealizedPnl: '-200' }] }, x);
 // the dashboard's figures for the same row and engine read (server/trader.js perpsLive)
+// a v1 risk snapshot (openapi RiskSnapshot): day base 25,800, daily line 24,800, max loss line 23,100
+const RISKV1 = { startOfDayBalance: '25500', startOfDayEquity: '25800', dailyLossBase: '25800', dailyLossLevel: '24800', maxLossLevel: '23100', peakEquity: '25900', peakClosedBalance: '25500', targetAmount: '2000', targetProgress: '500', trailingLocked: null, tradingDays: 2, tradingState: 'OPEN', reasons: [], resumeAtUs: null, asOfUs: 1767225600000000, sequence: 40, trackingSinceUs: 1767000000000000, tradingDay: 20261231, historyComplete: true, rulesVersion: 1, startOfDayQuality: 'OBSERVED', targetBlockers: [] };
 const dash = (row, acc) => require('../../server/trader').perpsLive(null, {}, row, [], { [row.id]: LV.parse(acc, 1) });
 
 test('state: daily base fresh / stale / from the engine, max loss line from the engine, all as the dashboard shows them', async () => {
@@ -95,16 +97,26 @@ test('state: daily base fresh / stale / from the engine, max loss line from the 
   }
   // a passed account is not judged for today
   row = row0({ status: 'passed', day_start_at: YDAY() }); s = await T.state(row); assert.equal(s.acct.dayStale, false);
-  // the engine's own day start and max loss line (Q-E2), even with yesterday's mirror
+  // the old top-level fields are not v1: never read (risk is what counts)
   acc = acc0({ startOfDayEquity: '25800', maxDrawdownLevel: '23100' }); ({ T } = stubbed(() => acc));
+  row = row0({ day_start_at: YDAY() }); s = await T.state(row); assert.equal(s.acct.dayStale, true); assert.equal(s.acct.floorSrc, 'calculated');
+  // the engine's own day base and max loss line (v1 risk snapshot), even with yesterday's mirror
+  acc = acc0({ risk: RISKV1 }); ({ T } = stubbed(() => acc));
   row = row0({ day_start_at: YDAY() }); s = await T.state(row); d = dash(row, acc);
   assert.equal(s.acct.dayStale, false); assert.equal(s.acct.dayStartSrc, 'engine'); assert.equal(s.acct.dayStartEquity, 25800);
   assert.equal(s.acct.rules.dailyLoss.floor, 24800); assert.equal(s.acct.left.daily, d.ck.left.daily);
   assert.equal(s.acct.rules.maxLoss.floor, 23100); assert.equal(s.acct.rules.maxLoss.src, 'engine'); assert.equal(s.acct.left.max, 2200); assert.equal(s.acct.left.max, d.ck.left.max);
+  // the engine's daily line wins over base - limit when it differs; SkyX and the dashboard agree
+  acc = acc0({ risk: Object.assign({}, RISKV1, { dailyLossLevel: '24850' }) }); ({ T } = stubbed(() => acc));
+  s = await T.state(row); d = dash(row, acc);
+  assert.equal(s.acct.rules.dailyLoss.floor, 24850); assert.equal(s.acct.left.daily, 450); assert.equal(s.acct.left.daily, d.ck.left.daily);
+  // risk null (an older account before activation): our mirror, as before
+  acc = acc0({ risk: null }); ({ T } = stubbed(() => acc)); s = await T.state(row);
+  assert.equal(s.acct.dayStale, true); assert.equal(s.acct.floorSrc, 'calculated'); assert.equal(s.acct.rules.maxLoss.floor, 23000);
 });
 
 test('remark: the figures follow the mark on the same lines (engine lines kept, stale stays Updating)', async () => {
-  let acc = acc0({ startOfDayEquity: '25800', maxDrawdownLevel: '23100' }); let { T, st } = stubbed(() => acc);
+  let acc = acc0({ risk: RISKV1 }); let { T, st } = stubbed(() => acc);
   const row = row0({ day_start_at: YDAY() }); let s = await T.state(row);
   st.mark = 59000; let m = T.remark(row, s);
   assert.equal(m.sum.equity, 25200, 'equity moved by the P&L');
@@ -268,12 +280,17 @@ T2('engine Phase 2: "passed, being opened" now; "Phase 2 is ready" bell and the 
   const real = TA.create({ eng: () => ({ controls: async () => {}, config: async () => ({ takerBps: 4.5, makerBps: 1.5, minNotional: 10 }), marketStatus: () => ({}), statusNow: () => 'open' }), market: () => ({ ready: async () => {}, instrument: () => null, quote: () => null }), restrict: () => ({ statusOf: () => 'open' }) });
   let ev = await PW.engineView(p2); assert.equal(ev.dayStale, false); assert.notEqual(ev.lines.daily, null);
   let row = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [t2.id]); let st = await real.state(row); assert.equal(st.acct.dayStale, false); assert.notEqual(st.acct.rules.dailyLoss.left, null);
+  // v1: the engine's day base is on the read, so a missed day roll of ours is not stale
   await db.q('UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1', [t2.id, R.utcMidnight(new Date(), -1)]);
+  require('../../server/pte/live').reset(); ev = await PW.engineView(p2); assert.equal(ev.dayStale, false); assert.equal(ev.dayStartSrc, 'engine'); assert.equal(ev.floorSrc, 'engine');
+  // an older engine account whose risk is null: our mirror, and a missed day roll is Updating
+  await fetch(FAKE.url + '/_fake/risk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'null' }) }); require('../../server/pte/live').reset();
   ev = await PW.engineView(p2); assert.equal(ev.dayStale, true, 'Back Office flags it'); assert.equal(ev.lines.daily, null); assert.ok(ev.dayStartEquity > 0, 'the old value is still shown, with the flag'); assert.ok(ev.dayStartAt);
   row = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [t2.id]); st = await real.state(row);
   assert.equal(st.acct.dayStale, true, 'SkyX: Updating'); assert.equal(st.acct.rules.dailyLoss.left, null); assert.equal(st.acct.rules.dailyLoss.stale, true);
   const xb = (await trader.boot(u, null, 'app.fundedsky.localhost')).ACC.find((y) => y.id === p2); assert.equal(xb.perps.dayStale, true, 'the dashboard agrees');
   assert.equal(st.acct.left.max, xb.perps.left.max, 'same max loss room');
+  await fetch(FAKE.url + '/_fake/risk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'v1' }) }); require('../../server/pte/live').reset();
 });
 
 T2('fs Phase 2 (our engine): unchanged, "is open on SkyX" and the phase2 email straight away, nothing deferred', async () => {

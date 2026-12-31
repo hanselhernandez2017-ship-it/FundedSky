@@ -30,7 +30,7 @@ module.exports = function rest(route, state) {
     accountId: a.accountId, traderId: a.traderId, phase: a.config.phase, status: a.status, statusReason: a.statusReason,
     initialBalance: dec(a.initialBalance), limitBase: dec(a.limitBase), balance: dec(a.balance),
     unrealizedPnl: dec(state.unrealized(a)), equity: dec(state.equity(a)), config: a.config, lastSequence: a.journal.length,
-    createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a),
+    createdTsUs: a.createdTsUs, updatedTsUs: a.updatedTsUs, positions: positions(a), tradingMode: state.modes(a), risk: state.risk(a),
   });
   const orderView = (o) => ({
     orderId: o.orderId, clientOrderId: o.clientOrderId, instrumentId: o.instrumentId, side: o.side, type: o.type, tif: o.tif,
@@ -169,6 +169,8 @@ module.exports = function rest(route, state) {
   fake('funding', (b) => targets(b).forEach((a) => state.funding(a, b.instrumentId, Number(b.rate))));
   fake('halt', (b) => state.setControl({ mode: b.mode || 'HALT', reason: b.reason || 'test', instrumentId: b.instrumentId }, 'OPERATOR'));
   fake('flag', (b) => state.addFlag(b));
+  // { mode: 'null' }: risk null on account reads and no risk on new events (an older account); { mode: 'v1' } (default) puts it back
+  fake('risk', (b) => { state.riskMode = b.mode === 'null' ? 'null' : 'v1'; return { risk: state.riskMode }; });
   fake('service', (b) => { state.service = ['gateway', 'down'].includes(b.mode) ? b.mode : ''; return { service: state.service || 'json' }; });
   fake('expire', (b) => ({ expired: state.expireTokens(b.subject) }));
   /* one-shot fault for the next matching request: { status, method, path, commit } */

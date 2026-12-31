@@ -27,9 +27,17 @@ const tick = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- unit ----------
 test('parse: engine equity first, else balance + unrealized; open positions counted; untrusted shapes refused', () => {
-  assert.deepEqual(LIVE.parse({ balance: '25000', equity: '24685.5', unrealizedPnl: '-314.5', positions: [{ qty: '0.05' }, { qty: '0' }] }, 1), { equity: 24685.5, balance: 25000, upnl: -314.5, positions: 1, at: 1, status: null, reason: '', mode: { operator: null, platform: null }, sod: null, floor: null });
-  const full = LIVE.parse({ balance: '25000', equity: '25000', positions: [], status: 'FAILED', statusReason: 'MAX_DRAWDOWN', tradingMode: { operator: 'OPEN', platform: 'HALT' }, startOfDayEquity: '25100.5', maxDrawdownLevel: '23000' }, 1);
-  assert.deepEqual([full.status, full.reason, full.mode, full.sod, full.floor], ['FAILED', 'MAX_DRAWDOWN', { operator: 'OPEN', platform: 'HALT' }, 25100.5, 23000], 'the engine status, mode, day start and max loss line when it sends them');
+  assert.deepEqual(LIVE.parse({ balance: '25000', equity: '24685.5', unrealizedPnl: '-314.5', positions: [{ qty: '0.05' }, { qty: '0' }] }, 1), { equity: 24685.5, balance: 25000, upnl: -314.5, positions: 1, at: 1, status: null, reason: '', mode: { operator: null, platform: null }, sod: null, floor: null, daily: null, risk: null });
+  // v1: the lines and the day base are nested under risk (maxLossLevel, not maxDrawdownLevel); top-level copies are never read
+  const RISK = { startOfDayBalance: '25000', startOfDayEquity: '25100.5', dailyLossBase: '25100.5', dailyLossLevel: '24350.5', maxLossLevel: '23000', peakEquity: '25210', peakClosedBalance: '25000', targetAmount: '2000', targetProgress: '0', trailingLocked: null, tradingDays: 2, tradingState: 'OPEN', reasons: [], resumeAtUs: null, asOfUs: 1767225600000000, sequence: 41, trackingSinceUs: 1767000000000000, tradingDay: 20261231, historyComplete: true, rulesVersion: 1, startOfDayQuality: 'OBSERVED', targetBlockers: ['PROFIT_TARGET'] };
+  const full = LIVE.parse({ balance: '25000', equity: '25000', positions: [], status: 'FAILED', statusReason: 'MAX_DRAWDOWN', tradingMode: { operator: 'OPEN', platform: 'HALT' }, risk: RISK }, 1);
+  assert.deepEqual([full.status, full.reason, full.mode, full.sod, full.floor, full.daily], ['FAILED', 'MAX_DRAWDOWN', { operator: 'OPEN', platform: 'HALT' }, 25100.5, 23000, 24350.5], 'the engine status, mode, day base and lines from risk');
+  assert.deepEqual([full.risk.seq, full.risk.peakEq, full.risk.peakClosed, full.risk.tradingDays, full.risk.state, full.risk.historyComplete, full.risk.trackingSinceUs, full.risk.quality], [41, 25210, 25000, 2, 'OPEN', true, 1767000000000000, 'OBSERVED']);
+  const old = LIVE.parse({ balance: '25000', equity: '25000', positions: [], startOfDayEquity: '25100.5', maxDrawdownLevel: '23000', risk: null }, 1);
+  assert.deepEqual([old.sod, old.floor, old.daily, old.risk], [null, null, null, null], 'risk null (an older account before activation): nothing from the engine, our mirror is used');
+  // the day base: dailyLossBase (moves with a payout) first, else the higher of the two opening values; a disabled line is null
+  const nb = LIVE.parse({ balance: '25000', positions: [], risk: Object.assign({}, RISK, { dailyLossBase: undefined, dailyLossLevel: null, maxLossLevel: null }) }, 1);
+  assert.deepEqual([nb.sod, nb.daily, nb.floor], [25100.5, null, null]);
   assert.equal(LIVE.parse({ balance: '25000', unrealizedPnl: '-300', positions: [{ qty: '1' }] }, 1).equity, 24700);
   assert.equal(LIVE.parse({ balance: '25000', positions: [{ qty: '1', unrealizedPnl: '-120' }, { qty: '-2', unrealizedPnl: '20' }] }, 1).equity, 24900);
   assert.equal(LIVE.parse({ balance: '25000', positions: [{ qty: '1' }] }, 1), null, 'an open position without its P&L is not guessed');
@@ -119,6 +127,15 @@ test('perpsLive: opening has no room; a stale day start hides the daily figures;
   v = TR.perpsLive(null, {}, Object.assign({}, base, { day_start_at: yday.toISOString() }), [], read({ sod: 25300, floor: 23100 }));
   assert.equal(v.dayStale, false, 'the engine day start is never stale'); assert.equal(v.dse, 25300); assert.equal(v.ck.left.daily, 24800 - 24300);
   assert.equal(v.floorSrc, 'engine'); assert.equal(v.ck.lines.max, 23100); assert.equal(v.ck.left.max, 1700);
+  // v1: the engine's daily line wins over base - dll (here they differ by $50 on purpose); the stored snapshot is never changed
+  v = TR.perpsLive(null, {}, base, [], read({ sod: 25300, floor: 23100, daily: 24350 }));
+  assert.equal(v.ck.lines.daily, 24350); assert.equal(v.ck.left.daily, 450); assert.equal(base.rules.lines.daily, undefined, 'not written into the snapshot');
+  // a plan without a daily limit never shows one, even if the engine sends a line
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { rules: Object.assign({}, S, { dll: 0 }) }), [], read({ sod: 25300, floor: 23100, daily: 24350 })); assert.equal(v.ck.lines.daily, null);
+  // no read, but ingest kept the engine's line from the journal (rules.risk): engine; a line of ours that differs: calculated
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { rules: Object.assign({}, S, { lines: { max: 23050, target: 27000 }, risk: { seq: 9, max: 23050 } }) }), [], read());
+  assert.equal(v.floorSrc, 'engine'); assert.equal(v.ck.lines.max, 23050);
+  v = TR.perpsLive(null, {}, Object.assign({}, base, { rules: Object.assign({}, S, { risk: { seq: 9, max: null } }) }), [], read()); assert.equal(v.floorSrc, 'calculated');
   // yesterday's base, no engine day start: Updating
   for (const at of [yday.toISOString(), null, new Date(today.getTime() - 1).toISOString()]) {
     v = TR.perpsLive(null, {}, Object.assign({}, base, { day_start_at: at }), [], read());
@@ -247,7 +264,9 @@ T2('engine account states: Opening, Setup Problem, daily Updating, engine status
   await db.q("UPDATE pte_provision SET status='pending', tries=$2 WHERE acct_id=$1", [ta.id, PV.ALERT_AT]);
   x = await card(); assert.equal(x.perps.state, 'setup', 'stuck past the staff alert'); lv = await liveOf(); assert.equal(lv.state, 'setup');
 
-  // 3. Opened on the engine, as provisioning does (activate: day start today)
+  // 3. Opened on the engine, as provisioning does (activate: day start today). First as an older engine account whose risk is still
+  //    null (our mirror: day start from ingest, our line from its config), then the v1 snapshot (step 6)
+  await fetch(FAKE.url + '/_fake/risk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'null' }) });
   await C.call('POST', '/v1/accounts', { as: PLAT, body: rq.body, read: false });
   await PV.activate(ext, { via: 'create' });
   ta = await db.one('SELECT * FROM trade_accounts WHERE id=$1', [ta.id]); assert.equal(ta.status, 'active');
@@ -266,6 +285,17 @@ T2('engine account states: Opening, Setup Problem, daily Updating, engine status
   assert.equal((await bo()).perps.dayStale, true);
   await db.q("UPDATE trade_accounts SET day_start_at=$2 WHERE id=$1", [ta.id, R.utcMidnight(new Date())]);
   x = await card(); assert.equal(x.perps.dayStale, false); assert.notEqual(x.perps.left.daily, null);
+
+  // 6. v1 snapshot on the read: the engine's line and day base win; yesterday's mirrored day start no longer hides Daily Loss Left
+  await fetch(FAKE.url + '/_fake/risk', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ mode: 'v1' }) }); LIVE.reset();
+  await db.q("UPDATE trade_accounts SET day_start_at=$2, day_start_equity=1 WHERE id=$1", [ta.id, R.utcMidnight(new Date(), -1)]);
+  const er = (await C.call('GET', `/v1/accounts/${ext}`, { as: PLAT })).data.risk; assert.ok(er && er.maxLossLevel, 'the fake sends risk');
+  x = await card(); assert.equal(x.perps.floorSrc, 'engine'); assert.equal(x.perps.dayStale, false); assert.equal(x.perps.dayStart, Number(er.dailyLossBase), 'not our stale 1');
+  assert.equal(x.perps.lines.max, Number(er.maxLossLevel)); assert.equal(x.perps.lines.daily, Number(er.dailyLossLevel));
+  lv = await liveOf(); assert.equal(lv.dayStale, false); assert.deepEqual(lv.left, x.perps.left, 'the 2 s refresh agrees');
+  const b6 = await bo(); assert.equal(b6.perps.floorSrc, 'engine'); assert.deepEqual(b6.perps.left, x.perps.left);
+  const e6 = await PW.engineView(id); assert.equal(e6.floorSrc, 'engine'); assert.equal(e6.dayStartSrc, 'engine'); assert.equal(e6.lines.max, Number(er.maxLossLevel)); assert.equal(e6.lines.daily, Number(er.dailyLossLevel));
+  assert.equal(e6.engineRisk.live, true); assert.equal(e6.engineRisk.state, 'OPEN'); assert.equal(e6.engineRisk.historyComplete, true);
 
   // 5. The engine closes it before our copy hears: the engine's status wins on the card, the refresh and Back Office
   await C.call('POST', `/v1/accounts/${ext}/close`, { as: PLAT, body: { reason: 'qa close' }, read: false });

@@ -32,6 +32,7 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 | `/_fake/funding` | `{instrumentId, rate, accountId?}` |
 | `/_fake/halt` | `{mode?, reason?, instrumentId?}`: operator control; `mode: "OPEN"` lifts it |
 | `/_fake/flag` | `{detector?, accounts?, score?}`: new risk flag |
+| `/_fake/risk` | `{mode}`: `"null"` sends `risk: null` on account reads and no `risk` on new events (an older account); `"v1"` (default) puts the snapshot back |
 | `/_fake/expire` | `{subject?}`: expire tokens. Open sockets are closed only when no subject is given |
 | `/_fake/next` | `{status, method?, path?, commit?, code?, retryAfter?}`: one fault for the next matching REST request (not market data or webhooks). `status` is 202, 429, 500 or `"drop"`. `commit:false` means the command never ran; the default runs it and then fails the reply |
 | `/_fake/service` | `{mode}`: `"gateway"` answers like production on Dec 28 (`/health` 404, `/ready` a plain-text 200), `"down"` both 503, anything else JSON 200 |
@@ -48,7 +49,10 @@ resolves to `{server, state, stream, hooks, market, port, url, stop}`.
 Do not treat these as facts about the real engine:
 
 - Daily loss line = higher of balance and equity at the last roll, minus `dailyLossRate * limitBase`. Touching it breaches.
-- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll.
+- `TRAILING` follows peak equity, `EOD_TRAILING` the balance at the roll, `CLOSED_BALANCE_TRAILING` the balance after a fill that
+  reduces a position (floor = min(initial, peak - limit)).
+- `risk` (v1 snapshot) is on every account read and every event. `peakEquity` is the highest equity seen at a rule check;
+  `historyComplete` is always true; `trailingLocked` is null on a static line.
 - An approved payout does not count towards the daily loss.
 - Orders during `PAYOUT_REVIEW` are refused with `ACCOUNT_LOCKED`.
 - Prices: bid and ask are one tick either side of the mark; a resting limit fills when the mark passes through it.

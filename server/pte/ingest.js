@@ -410,63 +410,111 @@ async function staffReason(t, st, action, mode) {
   return r && r.reason ? clip(r.reason, 300) : null;
 }
 
-// ---------- the engine's max loss line (QA1 finding 1) ----------
-// The engine sends no floor or high-water mark (Account has limitBase; RULE_BREACHED carries the line it judged), so its line is worked
-// out here from the config the engine holds (ACCOUNT_CREATED data.config, else ext_cfg as sent), in the way tools/dev/pte-fake does:
-//   STATIC        initialBalance - maxDrawdownRate x limitBase
-//   EOD_TRAILING  peak - maxDrawdownRate x limitBase, never above initialBalance + trailingLockProfit when that is set; peak = the
-//                 highest startOfDayBalance at DAY_ROLLED; a balance adjustment moves it by its amount; a payout never moves it
-//                 (payoutRules.floorAfterPayout KEEP_FLOOR, the only value configFor sends)
+// ---------- the engine's max loss line (QA1 finding 1; v1 risk snapshot) ----------
+// v1 (Roman's Platform API v1): every journal event carries the engine's risk snapshot at top level (server/pte/risk.js of). When its
+// sequence is newer than the one kept, it replaces it whole (the guide's rule; an event without one keeps the previous) and its
+// maxLossLevel is the line: rules.lines.max. The compact copy is kept in rules.risk (risk.stored), written only when one of its values
+// changes. Once a snapshot with a line is kept, our own line below is not used again (a later event without a snapshot keeps it).
+// Our own line (engineLine) is the fallback for an account whose engine sends no snapshot (risk null before activation, older events),
+// worked out from the config the engine holds (ACCOUNT_CREATED data.config, else ext_cfg as sent), in the way tools/dev/pte-fake does.
+// room = maxDrawdownAmount when set, else maxDrawdownRate x limitBase:
+//   STATIC        initialBalance - room
+//   EOD_TRAILING  peak - room, never above initialBalance + trailingLockProfit when that is set; peak = the highest startOfDayBalance
+//                 at DAY_ROLLED; a balance adjustment moves it by its amount; a payout never moves it (KEEP_FLOOR)
+//   CLOSED_BALANCE_TRAILING  min(initialBalance, peak - room); peak = the highest balance after a fill that reduced a position (the
+//                 guide: sampled at every position reduction after fees); a payout never moves it (always KEEP_FLOOR)
 //   TRAILING      as EOD_TRAILING but the engine's peak follows equity intraday; we only see balances, so this line can lag
 //                 (configFor never sends TRAILING)
-// A non-provisional RULE_BREACHED / TRADING_PAUSED on MAX_DRAWDOWN / TRAILING_DRAWDOWN carries the engine's own line: it wins.
-// State: rules.pte = { initial, limitBase, peak, rate, type, lockProfit }. Output: rules.lines.max (+ rules.trail high / lock / locked on
-// a trailing line) and trade_accounts.high_water, which tradeapi.rulesOut, payquote and bridge.mirror (accounts.floor / peak_eod) read.
+// A non-provisional RULE_BREACHED / TRADING_PAUSED on MAX_DRAWDOWN / TRAILING_DRAWDOWN carries the line the engine judged: it wins.
+// RULES_APPLIED (a live rule change, POST /rules): its data.config holds the new terms, so the fallback takes the new drawdown type,
+//   rate / amount and lock from it (the peak and starting balance stay); its own snapshot, when it has one, still decides the line.
+// RISK_UPDATED needs nothing of its own: its snapshot is applied here like every other event's, so the event switch's
+//   onRiskUpdated hook can stay empty.
+// Trailing: rules.trail high (CLOSED_BALANCE_TRAILING: the snapshot's peakClosedBalance; TRAILING: peakEquity; EOD_TRAILING and no
+// snapshot: our peak; never below ours when the engine's history is partial, historyComplete false), lock (the level the line stops
+// at) and locked (when, from risk.trailingLocked when the engine says, else when our line reached the lock).
+// State: rules.pte = { initial, limitBase, peak, rate, amount, type, lockProfit }. Output: rules.lines.max (+ rules.trail on a trailing
+// line), rules.risk, and trade_accounts.high_water, which tradeapi.rulesOut, payquote and bridge.mirror (accounts.floor / peak_eod) read.
 const ENGINE_DD = ['MAX_DRAWDOWN', 'TRAILING_DRAWDOWN'];
+const TRAILS = ['TRAILING', 'EOD_TRAILING', 'CLOSED_BALANCE_TRAILING'];
+const RISK = require('./risk');
 function lineState(st) {
   const R0 = st.set.rules || st.ta.rules; const S = R0 && typeof R0 === 'object' ? R0 : null; if (!S || S.mode !== 'perps') return null;
   const c = st.ta.ext_cfg && typeof st.ta.ext_cfg === 'object' ? st.ta.ext_cfg : {}; const start = num(st.ta.start_balance);
-  const P = Object.assign({ initial: start, limitBase: start, peak: start, rate: num(c.maxDrawdownRate), type: c.drawdownType || 'STATIC', lockProfit: num(c.trailingLockProfit) }, S.pte && typeof S.pte === 'object' ? S.pte : {});
+  const P = Object.assign({ initial: start, limitBase: start, peak: start, rate: num(c.maxDrawdownRate), amount: num(c.maxDrawdownAmount), type: c.drawdownType || 'STATIC', lockProfit: num(c.trailingLockProfit) }, S.pte && typeof S.pte === 'object' ? S.pte : {});
   return { S, P };
 }
 function engineLine(P) {
-  if (!(P.rate > 0) || !(P.limitBase > 0) || P.initial === null) return null;
-  const room = P.rate * P.limitBase;
-  if (P.type !== 'TRAILING' && P.type !== 'EOD_TRAILING') return r8(P.initial - room);
+  const room = num(P.amount) > 0 ? num(P.amount) : P.rate > 0 && P.limitBase > 0 ? P.rate * P.limitBase : null;
+  if (!(room > 0) || P.initial === null) return null;
+  if (!TRAILS.includes(P.type)) return r8(P.initial - room);
+  if (P.type === 'CLOSED_BALANCE_TRAILING') return r8(Math.min(P.initial, P.peak - room));
   const f = P.peak - room; return r8(P.lockProfit !== null ? Math.min(f, P.initial + P.lockProfit) : f);
 }
+// JSON with sorted keys: jsonb hands objects back in its own key order, so a plain JSON.stringify would see a change every time
+const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((y) => [y, v[y]])) : v));
+// the snapshot without its sequence: what decides whether rules.risk is rewritten
+const riskBody = (x) => canon(Object.assign({}, x || {}, { seq: null }));
 function trackLine(st, ev, at) {
   const ls = lineState(st); if (!ls) return; const { S } = ls; const P = Object.assign({}, ls.P); const d = dataOf(ev); let fixed = null;
+  // ACCOUNT_CREATED starts this account's journal: a snapshot kept before it came with a copied rules snapshot (another account's)
+  const born = ev.type === 'ACCOUNT_CREATED';
+  const kept = !born && S.risk && typeof S.risk === 'object' ? S.risk : null;
+  const snap = RISK.of(ev.risk); const fresh = snap && RISK.newer(Object.assign({}, snap, { seq: snap.seq !== null ? snap.seq : seqOf(ev) }), kept) ? snap : null;
   switch (ev.type) {
     case 'ACCOUNT_CREATED': {
       const c = d.config && typeof d.config === 'object' ? d.config : null; const ib = num(d.initialBalance);
       if (ib !== null) { P.initial = ib; P.limitBase = ib; P.peak = ib; }
-      if (c) { P.rate = num(c.maxDrawdownRate); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit); }
+      if (c) { P.rate = num(c.maxDrawdownRate); P.amount = num(c.maxDrawdownAmount); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit); }
       break;
     }
-    case 'DAY_ROLLED': { const b = num(d.startOfDayBalance); if (b !== null && P.type !== 'STATIC' && b > P.peak) P.peak = b; break; }
-    case 'FILLED': { const b = num(d.balanceAfter); if (b !== null && P.type === 'TRAILING' && b > P.peak) P.peak = b; break; }
+    case 'DAY_ROLLED': { const b = num(d.startOfDayBalance); if (b !== null && (P.type === 'TRAILING' || P.type === 'EOD_TRAILING') && b > P.peak) P.peak = b; break; }
+    case 'FILLED': {
+      const b = num(d.balanceAfter); const q = num(d.qty); const after = num(d.positionQtyAfter);
+      const before = q !== null && after !== null ? r8(after - (d.side === 'BUY' ? q : -q)) : null;
+      const reduced = before !== null && before !== 0 && (Math.abs(after) < Math.abs(before) || Math.sign(after) !== Math.sign(before));
+      if (b !== null && b > P.peak && (P.type === 'TRAILING' || (P.type === 'CLOSED_BALANCE_TRAILING' && reduced))) P.peak = b;
+      break;
+    }
     case 'BALANCE_ADJUSTED': {
       const amt = num(d.amount); if (amt !== null) P.peak = r8(P.peak + amt);
       if (num(d.limitBaseAfter) !== null) P.limitBase = num(d.limitBaseAfter);
       if (num(d.initialBalanceAfter) !== null) P.initial = num(d.initialBalanceAfter);
       break;
     }
+    case 'RULES_APPLIED': {
+      const c = d.config && typeof d.config === 'object' && !Array.isArray(d.config) ? d.config : null; if (!c) { if (S.pte && !fresh) return; break; }
+      P.rate = num(c.maxDrawdownRate); P.amount = num(c.maxDrawdownAmount); P.type = c.drawdownType || 'STATIC'; P.lockProfit = num(c.trailingLockProfit);
+      break;
+    }
     case 'RULE_BREACHED': case 'TRADING_PAUSED': if (ENGINE_DD.includes(d.rule) && !d.provisional && num(d.limit) !== null) fixed = num(d.limit); break;
-    default: if (S.pte) return;
+    default: if (S.pte && !fresh) return;
   }
-  const line = fixed !== null ? fixed : engineLine(P);
+  const rk = fresh || kept;
+  const line = fixed !== null ? fixed : rk && rk.max !== null && rk.max !== undefined ? num(rk.max) : engineLine(P);
   const L = Object.assign({}, S.lines && typeof S.lines === 'object' ? S.lines : {}); if (line !== null) L.max = line;
   const out = Object.assign({}, S, { pte: P, lines: L });
-  const trail = P.type === 'TRAILING' || P.type === 'EOD_TRAILING';
+  if (born) delete out.risk;
+  if (fresh) { const keep = RISK.stored(Object.assign({}, fresh, { seq: fresh.seq !== null ? fresh.seq : seqOf(ev) })); if (riskBody(keep) !== riskBody(kept)) out.risk = keep; }
+  const trail = TRAILS.includes(P.type);
   if (trail) {
-    const T = Object.assign({}, S.trail && typeof S.trail === 'object' ? S.trail : {}); const cap = P.lockProfit !== null ? r8(P.initial + P.lockProfit) : null;
-    T.high = r8(P.peak); T.lock = cap; T.locked = T.locked || (cap !== null && line !== null && line >= cap - 1e-8 ? at.toISOString() : null); out.trail = T;
+    const T = Object.assign({}, S.trail && typeof S.trail === 'object' ? S.trail : {});
+    const cap = P.type === 'CLOSED_BALANCE_TRAILING' ? r8(P.initial) : P.lockProfit !== null ? r8(P.initial + P.lockProfit) : null;
+    const eh = fresh ? (P.type === 'CLOSED_BALANCE_TRAILING' ? fresh.peakClosed : P.type === 'TRAILING' ? fresh.peakEq : null) : null;
+    // the engine's peak when the snapshot has one for this type; after that, an event without a snapshot never lowers it to ours
+    const engPeak = P.type === 'CLOSED_BALANCE_TRAILING' || P.type === 'TRAILING';
+    T.high = eh !== null ? r8(fresh.historyComplete === false ? Math.max(eh, P.peak) : eh) : rk && engPeak && num(T.high) !== null ? r8(Math.max(num(T.high), P.peak)) : r8(P.peak);
+    T.lock = cap;
+    if (rk && rk.locked === true) T.locked = T.locked || at.toISOString();
+    else if (rk && rk.locked === false) T.locked = null;
+    else T.locked = T.locked || (cap !== null && line !== null && line >= cap - 1e-8 ? at.toISOString() : null);
+    out.trail = T;
   }
-  if (JSON.stringify(out) === JSON.stringify(S)) return;
+  if (canon(out) === canon(S)) return;
   st.set.rules = out; st.ta.rules = out;
   const hw = num(st.set.high_water !== undefined ? st.set.high_water : st.ta.high_water);
-  if (trail && (hw === null || P.peak > hw)) { st.set.high_water = r8(P.peak); st.ta.high_water = st.set.high_water; }
+  const hi = trail ? num(out.trail.high) : null;
+  if (hi !== null && (hw === null || hi > hw)) { st.set.high_water = r8(hi); st.ta.high_water = st.set.high_water; }
 }
 
 async function applyOne(t, st, ev, next) {
