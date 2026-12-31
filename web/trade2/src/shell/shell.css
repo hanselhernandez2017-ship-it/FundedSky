@@ -465,5 +465,6 @@ html.t2-landon .t2-toasts{top:auto;bottom:calc(var(--sab) + 28px);right:auto;wid
 html.t2-live .t2-foot>.t2-st{white-space:nowrap}
 
 .t2-menu button.t2-mred,.t2-menu button.t2-mred svg{color:var(--no)}
+.t2-menu button.t2-mred:disabled,.t2-menu button.t2-mred:disabled svg{color:var(--fa);cursor:default;background:none}
 /* narrower desktops: the footer stays low, so the status items sit closer and the engine name goes first */
 @media (min-width:768px) and (max-width:1279px){html.t2-live .t2-foot{gap:12px;padding-left:12px;padding-right:12px;font-size:10.5px}.t2-st[data-st=eng]{display:none}}

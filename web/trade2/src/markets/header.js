@@ -7,7 +7,7 @@ import { ICON } from '../core/icons.js';
 import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
 import { paintRange, RANGE_HTML } from './spark.js';
 import { mountPicker } from './picker.js';
-import { glyph, starBtn, paintStar, toggleFav, STATUS_WORD, TIPS } from './shared.js';
+import { glyph, starBtn, paintStar, toggleFav, STATUS_WORD, TIPS, accountMaxLev } from './shared.js';
 import { bindTips, hideTip } from './tip.js';
 import { bellBtn, paintBell, openAlerts } from './alertui.js';
 
@@ -88,6 +88,17 @@ export function mountHeader(el, ctx, opts) {
     document.addEventListener('keydown', escKey, true);
   }
 
+  /* "Up To" is the account's cap on this market, asked again when the account changes */
+  let levAsk = 0;
+  function paintLev() {
+    const m = ctx.market();
+    const mine = ++levAsk;
+    accountMaxLev(ctx, m).then((max) => {
+      const n = el.querySelector('[data-levmax]');
+      if (mine === levAsk && n) setText(n, max + '×');
+    });
+  }
+
   function build() {
     const m = ctx.market();
     unsub();
@@ -96,13 +107,14 @@ export function mountHeader(el, ctx, opts) {
     paintPrice = pricePainter(el, ctx);
     if (phone) {
       /* the shell shows the compact price in this bar once the price block has scrolled away */
-      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(pairName(m.id)) + '">' + coinIcon(m, 20) + '<b class="mk-sym">' + esc(pairName(m.id)) + '</b>' + ICON.chev + '<span class="mk-lev">' + m.maxLeverage + '×</span></button>' + bellBtn();
+      el.innerHTML = '<button class="mk-pick" data-tour="market" aria-label="Change market, now ' + esc(pairName(m.id)) + '">' + coinIcon(m, 20) + '<b class="mk-sym">' + esc(pairName(m.id)) + '</b>' + ICON.chev + '<span class="mk-lev" data-levmax>' + m.maxLeverage + '×</span></button>' + bellBtn();
       paintBell(ctx, el);
+      paintLev();
       return;
     }
     const stat = (k, label, tip) => '<span tabindex="0" data-tip="' + esc(tip) + '"><span>' + label + '</span><b data-k="' + k + '"></b></span>';
     el.innerHTML = '<div class="mk-left">' + glyph(m) + '<div class="mk-id"><div class="mk-l1"><button class="mk-pick" data-tour="market" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K" title="Search Markets ( / or Ctrl+K )" aria-label="Change market, now ' + esc(pairName(m.id)) + '"><b class="mk-sym" title="' + esc(m.name) + '">' + esc(pairName(m.id)) + '</b>' + ICON.chev + '</button>' + starBtn(ctx, m.id) + bellBtn() + '<span class="pill wa" tabindex="0" data-k="st" data-tip="" hidden></span></div>'
-      + '<button type="button" class="mk-sub" data-info aria-haspopup="dialog" aria-label="Market info for ' + esc(pairName(m.id)) + '" title="Market Info">Perpetual · Up To ' + m.maxLeverage + '×</button></div></div>'
+      + '<button type="button" class="mk-sub" data-info aria-haspopup="dialog" aria-label="Market info for ' + esc(pairName(m.id)) + '" title="Market Info">Perpetual · Up To <span data-levmax>' + m.maxLeverage + '×</span></button></div></div>'
       + '<div class="mk-px"><b data-k="last"></b><span data-k="chg"></span></div>'
       + '<div class="mk-stats">'
       + stat('mark', 'Mark', TIPS.mark)
@@ -112,6 +124,7 @@ export function mountHeader(el, ctx, opts) {
       + '<span tabindex="0" data-tip="' + esc(TIPS.fund) + '"><span>Funding / Next</span><b><span data-k="fund"></span> <span class="mu mk-cd">· <span data-k="cd"></span></span></b></span>'
       + '<span tabindex="0" data-tip="" data-k="rgwrap"><span>24h Range</span><b class="mk-rg"><span data-k="lo"></span>' + RANGE_HTML + '<span data-k="hi"></span></b></span></div>';
     paintBell(ctx, el);
+    paintLev();
     if (fit) { fit.disconnect(); [el, el.querySelector('.mk-left'), el.querySelector('.mk-px')].forEach((n) => fit.observe(n)); }
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => paint(m, t));
   }
@@ -145,6 +158,7 @@ export function mountHeader(el, ctx, opts) {
   build();
   const offs = [
     ctx.store.watch(['market', 'feed'], build),
+    ctx.store.watch(['accountId', 'session', 'accounts'], paintLev),
     ctx.store.watch('alerts', () => paintBell(ctx, el)),
     on(el, 'click', '[data-bell]', () => { closePop(); hideTip(); openAlerts(ctx); }),
     ctx.store.watch('favs', () => { el.querySelectorAll('.mk-left [data-star]').forEach((b) => paintStar(ctx, b)); }),

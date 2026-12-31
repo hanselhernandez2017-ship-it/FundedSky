@@ -4,7 +4,7 @@
 import { esc, setText } from '../core/dom.js';
 import { price, pct, num, funding, clock, compactUsd, tone, pairName } from '../core/format.js';
 import { paintRange, RANGE_HTML } from './spark.js';
-import { CATEGORY_WORD, STATUS_WORD, TIPS } from './shared.js';
+import { CATEGORY_WORD, STATUS_WORD, TIPS, accountMaxLev } from './shared.js';
 import { mountPositioning } from '../book/positioning.js';
 
 const UNDERLYING = { crypto: 'the price of ', stocks: 'the share price of ', indices: 'the level of the ', metals: 'the price of ', energy: 'the price of ' };
@@ -43,7 +43,7 @@ export function mountInfo(el, ctx) {
       ])
       + group('Contract', [
         row('Contract', esc(pairName(m.id)) + ' Perpetual'),
-        row('Max Leverage', m.maxLeverage + '×'),
+        row('Max Leverage', '<span data-k="lev">' + m.maxLeverage + '×</span>'),
         row('Maintenance Margin', num(m.maintenanceRate * 100, 2) + '%'),
         row('Tick Size', num(m.tick, m.priceDecimals)),
         row('Lot Size', num(m.sizeStep, m.sizeDecimals) + ' ' + esc(m.base)),
@@ -54,6 +54,7 @@ export function mountInfo(el, ctx) {
       ])
       + '<p class="mu" data-k="why" hidden></p>';
     const q = (k) => el.querySelector('[data-k="' + k + '"]');
+    accountMaxLev(ctx, m).then((max) => { const n = q('lev'); if (n) setText(n, max + '×'); });
     const pos = el.querySelector('[data-pos]');
     undoPos = pos ? mountPositioning(pos, ctx, { variant: 'inline' }) : () => {};
     unsub = ctx.engine.subscribe('ticker', { market: m.id }, (t) => {

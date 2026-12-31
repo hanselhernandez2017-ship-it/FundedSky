@@ -116,8 +116,10 @@ export function tpslForm(ctx, accountId, pos) {
     let busy = false;
     let serverMsg = '';
     /* trailing stop (our engine only): it takes the place of the SL price; the engine moves it, so it is set again, never moved */
-    const canTrail = !!ctx.engine.capabilities.trailingStop;
     const was = pos.slTrail || null;
+    /* take profit levels and their one stop loss: the server refuses a trailing stop on it (engine accounts), so it is off */
+    const trailShared = !was && !!ctx.engine.capabilities.levelsNeedSl && !!(pos.tps && pos.tps.length);
+    const canTrail = !!ctx.engine.capabilities.trailingStop && !trailShared;
     /* an account whose trailing stop takes no activation price (engine accounts) */
     const canAct = !ctx.engine.capabilities.noTrailActivation;
     let trailOn = canTrail && !!was;
@@ -153,6 +155,7 @@ export function tpslForm(ctx, accountId, pos) {
       + (pos.tps && pos.tps.length ? '<p class="tb-trnote">Take profit levels: ' + esc(pos.tps.map((x) => 'TP' + x.no + ' ' + price(x.price, m) + ' (' + size(x.size - (x.filled || 0), m) + ' ' + m.base + ')').join(' \u00b7 ')) + '. A take profit saved here replaces them; Remove Both removes them too.' + (ctx.engine.capabilities.levelsNeedSl ? ' Their shared stop loss cannot be changed on its own on this account.' : '') + '</p>' : '')
       + '<div class="tb-sum"><span>Entry Price</span><b class="num">' + price(pos.entryPrice, m) + '</b><span>Mark Price</span><b class="num" data-mark>' + price(mark, m) + '</b></div>'
       + pair('tp', 'TP Price', 'Gain', pos.tp) + '<div data-slpair>' + pair('sl', 'SL Price', 'Loss', pos.sl) + '</div>'
+      + (trailShared && ctx.engine.capabilities.trailingStop ? '<label class="tb-ck"><input type="checkbox" disabled aria-describedby="tb-notrail"><span>Trailing Stop</span></label><p class="tb-trnote" id="tb-notrail">Your take profit levels share this stop loss, so it cannot trail. Use Remove Both first.</p>' : '')
       + (canTrail ? '<label class="tb-ck"><input type="checkbox" data-trail' + (trailOn ? ' checked' : '') + '><span>Trailing Stop</span></label>'
         + '<div class="tb-trail" data-trbox' + (trailOn ? '' : ' hidden') + '><div class="tb-pair"><label class="tb-in"><span>Trail By</span><input class="num" data-tr="v" inputmode="decimal" autocomplete="off" value="' + (was ? esc(String(was.value)) : '') + '"></label>'
         + '<div class="tb-units tb-units2" role="group" aria-label="Trailing distance in">' + [['pct', '%'], ['px', 'USD']].map(([v, l]) => '<button type="button" class="tb-chip" data-trby="' + v + '">' + l + '</button>').join('') + '</div></div>'

@@ -42,7 +42,7 @@ export function initStatus(root, ctx) {
     if (!c || c.state === 'connecting') feed = ['Connecting', '', ''];
     else if (c.state === 'reconnecting') feed = ['Reconnecting', 'wa', ''];
     else if (c.state === 'down') feed = ['Disconnected', 'dn', ''];
-    else if (c.state === 'paused' || (tick && tick.status === 'halted')) feed = ['Paused', 'wa', (tick && tick.statusReason) || c.reason];
+    else if (c.state === 'paused' || (tick && tick.status === 'halted' && !(a && a.stop === 'halt'))) feed = ['Paused', 'wa', (tick && tick.statusReason) || c.reason];
     else if (age != null && age > LATE_MS) feed = ['Delayed ' + Math.round(age / 1000) + 's', 'wa', ''];
     set('feed', feed[0], feed[1], feed[2] || (engine.info.simulated ? 'Sample prices' : pte ? 'Prices from the trading engine for ' + s.market : 'Live public market prices for ' + s.market));
     const el = root.querySelector('[data-st="eng"]');

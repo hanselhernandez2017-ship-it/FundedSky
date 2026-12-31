@@ -141,9 +141,14 @@ function mountTables(el, ctx, opts) {
     const show = signedIn && tab === 'orders' && listed > 0 && p.canCancel;
     el.querySelector('[data-act="all"]').hidden = !show;
     /* account-wide; its confirm can narrow it to this market */
-    const any = (loaded.positions && data.positions.length > 0 && p.canClose) || (loaded.orders && data.orders.length > 0 && p.canCancel);
+    /* a halted or paused account takes no closes: the button stays, disabled, like the rows' Read Only */
+    const a = ctx.account();
+    const stopped = !!a && a.status === 'halted';
+    const any = (loaded.positions && data.positions.length > 0 && (p.canClose || stopped)) || (loaded.orders && data.orders.length > 0 && p.canCancel);
     const closeBtn = el.querySelector('[data-act="closeall"]');
     closeBtn.hidden = !(signedIn && open && any);
+    closeBtn.disabled = stopped;
+    closeBtn.title = stopped ? a.statusReason || 'Trading on this account is paused.' : 'Cancel all orders and close all positions on this account';
     if (phone) {
       el.querySelector('.tb-bulk').hidden = !(signedIn && (show || !closeBtn.hidden || !portfolio));
       el.querySelector('.tb-sub').hidden = !past || !signedIn;

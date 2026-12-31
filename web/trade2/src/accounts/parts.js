@@ -63,7 +63,9 @@ export { OPENING_NAME, openingName };
 
 export function statusPill(a) {
   if (a.opening) return '<span class="pill ' + (a.opening === 'setup' ? 'no' : 'wa') + '">' + esc(openingName(a)) + '</span>';
-  return '<span class="pill ' + (STATUS_TONE[a.status] || '') + '">' + esc(STATUS_LABEL[a.status] || a.status) + '</span>';
+  /* the ticket's distinction: only an engine halt reads Halted; a pause (or a closed account) reads Paused */
+  const k = a.status === 'halted' && a.stop !== 'halt' ? 'paused' : a.status;
+  return '<span class="pill ' + (STATUS_TONE[k] || '') + '">' + esc(STATUS_LABEL[k] || k) + '</span>';
 }
 
 /* Daily Loss while today's 00:00 UTC start has not come from the trading engine (rules.dailyLoss.stale): no room or level is shown

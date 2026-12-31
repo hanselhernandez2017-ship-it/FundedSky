@@ -265,6 +265,10 @@ function startBoard(root) {
   const showRules = () => { const acct = ((root.querySelector('#acct') || {}).value || S.acct || '').trim(); S.acct = acct; if (!acct) { toast('Enter an account ID first.'); return; } history.replaceState(history.state, '', '#accounts?acct=' + encodeURIComponent(acct) + '&history=1'); loadRules(acct); };
   const termName = (k) => word(String(k).replace(/([a-z0-9])([A-Z])/g, '$1 $2'));
   const termVal = (v) => (v == null ? '<span class="hint">Default</span>' : `<span class="mono" style="word-break:break-all">${esc(v)}</span>`);
+  const termPct = (v) => (v ? ` <span class="hint">${esc(v)}</span>` : '');
+  // our staff by name, with the ground and the note; anything else as the engine recorded it
+  const byWhy = (e) => { const sub = (e.by ? [e.category, e.note, e.automatic ? 'automatic' : ''] : [e.actor, e.automatic ? 'automatic' : '']).filter(Boolean).join(' · ');
+    return `<span style="word-break:break-word">${esc(e.by || e.reason || '—')}</span>` + (sub ? `<div class="hint" style="word-break:${e.by ? 'break-word' : 'break-all'}">${esc(sub)}</div>` : ''); };
   function vRules() {
     if (!RH.acct) return '';
     const x = RH.x; const rows = x && x.ok ? x.data.rows || [] : [];
@@ -276,8 +280,8 @@ function startBoard(root) {
       return [esc(at(e.at)) + (e.effectiveAt && e.effectiveAt - (e.at || 0) > 60000 ? `<div class="hint">Takes effect ${esc(at(e.effectiveAt))}</div>` : ''),
         `<b>${esc(RACT[e.action] || word(e.action) || '—')}</b>` + (e.version ? `<div class="hint">Version ${num2(e.version)}</div>` : ''),
         b(t[0], t[1]),
-        e.changes.length ? e.changes.map((c) => `<div>${esc(termName(c.field))}: ${termVal(c.from)} → ${termVal(c.to)}</div>`).join('') : e.type === 'RULES_REJECTED' && (e.code || e.detail) ? `<span class="hint">${esc(word(e.code))}${e.detail ? ' · ' + esc(e.detail) : ''}</span>` : '—',
-        `<span style="word-break:break-word">${esc(e.reason || '—')}</span>` + (e.actor || e.automatic ? `<div class="hint" style="word-break:break-all">${esc([e.actor, e.automatic ? 'automatic' : ''].filter(Boolean).join(' · '))}</div>` : '')]; }), { cls: 'rhist' });
+        e.changes.length ? e.changes.map((c) => `<div>${esc(c.name || termName(c.field))}: ${termVal(c.from)}${termPct(c.fromPct)} → ${termVal(c.to)}${termPct(c.toPct)}</div>`).join('') : e.type === 'RULES_REJECTED' && (e.code || e.detail) ? `<span class="hint">${esc(word(e.code))}${e.detail ? ' · ' + esc(e.detail) : ''}</span>` : '—',
+        byWhy(e)]; }), { cls: 'rhist' });
     const lab = x && x.ok ? `<span class="mono">${esc(x.data.account || RH.acct)}</span> · ${x.data.more ? 'Oldest ' + num2(rows.length) + ' changes only' : 'Newest first'}` : `<span class="mono">${esc(RH.acct)}</span>`;
     return '<div style="margin-top:14px">' + card('Rule History', lab, body) + '</div>';
   }

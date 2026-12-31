@@ -544,6 +544,8 @@ async function activateFunded(c, accountId, userId, orderId, opt) {
   if (send) send();
   return id;
 }
+// a staff note as its own sentence in a bell: ends with a full stop (or its own ? or !)
+const sentence = (s) => { const t = String(s || '').trim().replace(/[,;:]+$/, ''); return !t || /[.!?…]["')\]]*$/.test(t) ? t : t + '.'; };
 // "You're funded": the bell (in c) and the 'funded' email (the returned function; activateFunded calls it at once, server/pte/opening.js
 // after its commit). The funded account's rules are read from the evaluation it came from (its snapshot), as activateFunded always did.
 // opt.a: that evaluation row when the caller already has it. -> the email function, or null when the account is not found.
@@ -557,7 +559,7 @@ async function fundedNote(c, userId, id, opt = {}) {
   const fr = R.fundedOf(await catalog(), a);
   const frSplit = R.splitText(fr); const fwd = fr.daily ? 1 : (fr.winDays || 5);
   const vars = Object.assign({ account: id, plan: await pName(a.plan), size: kLabel(a.size), platform: a.platform, login: id, split: frSplit, url: require('./auth').BASE() + '/app#account?acct=' + id }, lv);
-  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} winning ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live && !lv.trade_acct ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
+  await notify(c, userId, `You're funded: ${id}`, `Your ${kLabel(a.size)} funded account is live. Payouts start after ${fwd} profitable ${fwd === 1 ? 'day' : 'days'}.${lv.platform_live && !lv.trade_acct ? '' : ' ' + lv.login_note}`, 'account?acct=' + id);
   return () => M('funded', userId, vars);
 }
 
@@ -1219,7 +1221,7 @@ async function reviewPayout(actorId, code, action, note, batchId, opt = {}) {
       const back = !opt.closing && a.phase !== 'closed';
       M('paydeny', p.user_id, { amount: money2(p.amount), returned: back ? money2(p.gross) : '', account: a.id, reason: note || 'Support will contact you with details.', url });
       // engine accounts: the reversal is sent after this by the payout worker (as on cancel), so it is on its way, not back yet
-      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${note || 'Support will contact you with details.'}${back ? (ta && ta.engine === 'pte' ? ` ${money2(p.gross)} is going back to the balance of ${a.id}. Trading opens again once it is back; we will tell you.` : ` ${money2(p.gross)} is back in your balance.`) : ''}`, 'payouts');
+      await notify(c, p.user_id, `Payout ${p.code} was not approved`, `${sentence(note) || 'Support will contact you with details.'}${back ? (ta && ta.engine === 'pte' ? ` ${money2(p.gross)} is going back to the balance of ${a.id}. Trading opens again once it is back; we will tell you.` : ` ${money2(p.gross)} is back in your balance.`) : ''}`, 'payouts');
     } else bad('Unknown action');
     await c.q('INSERT INTO audit(actor_id,action,target,meta) VALUES($1,$2,$3,$4)', [actorId, 'payout.' + action, p.code, Object.assign({ note, tx: opt.tx || undefined, closedAccount: opt.closedAccount || undefined, userStatus: action === 'pay' ? opt.userStatus || undefined : undefined }, action === 'pay' && opt.override ? opt.override : {})]);
     return { ok: true, override: action === 'pay' && opt.override ? opt.override.overrides : undefined };

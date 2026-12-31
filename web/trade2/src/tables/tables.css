@@ -41,7 +41,7 @@ html[data-theme=light] .tb{--tb-fade:rgba(16,18,22,.10);--tb-bg:var(--p1);--tb-h
 .tb-total-row b{font-weight:550;color:var(--t2)}
 .tb-total-row b.up{color:var(--ok)}.tb-total-row b.dn{color:var(--no)}
 .tb-red,.tb-desk .btn.tb-red,.tb-form .btn.tb-red{color:var(--no)}
-.tb-form .btn.tb-red:disabled{color:var(--fa)}
+.tb-form .btn.tb-red:disabled,.tb-desk .btn.tb-red:disabled,.tb-phone .btn.tb-red:disabled{color:var(--fa)}
 .tb-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior-x:contain}
 .tb-more{display:flex;justify-content:center;padding:8px}
 
@@ -144,6 +144,7 @@ th .tb-link{font-size:11px;padding:2px}
 .tb-err{margin:-4px 0 0;font-size:11.5px;color:var(--no)}
 .tb-ck{display:flex;align-items:center;gap:8px;min-height:32px;font-size:12.5px;color:var(--t2);cursor:pointer}
 .t2-sheet .tb-ck{min-height:44px}
+.tb-ck:has(input:disabled){color:var(--fa);cursor:default}
 .tb-trail{display:flex;flex-direction:column;gap:8px}
 .tb-trail[hidden]{display:none}
 .tb-units2{grid-template-columns:repeat(2,1fr)}

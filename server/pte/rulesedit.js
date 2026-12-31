@@ -527,4 +527,4 @@ function mount(r, h, deps) {
   r.post('/pte/account/:id/rules/apply', wrap(async (req) => { const b = req.body || {}; if (b.confirm !== true) bad('Confirm the change first.'); return apply(req.user, await full(req.params.id), b.edit); }));
 }
 
-module.exports = { mount, onEvent, termsFix, termsOf, termChanges, editTerms, editHalt, preview, apply, view, codeText, bellFor, stricterOf, TERMS, GROUNDS, PREVIEW_TTL_MS };
+module.exports = { mount, onEvent, termsFix, termsOf, termText, baseOfTa, staffNames, termChanges, editTerms, editHalt, preview, apply, view, codeText, bellFor, stricterOf, TERMS, GROUNDS, PREVIEW_TTL_MS };

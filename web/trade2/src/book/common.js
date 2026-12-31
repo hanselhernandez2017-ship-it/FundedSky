@@ -33,13 +33,14 @@ export function watchStale(ctx, market, fn) {
   const run = () => {
     const c = ctx.store.get().conn;
     const state = c ? c.state : 'live';
-    fn(halted ? 'Market Paused' : state === 'reconnecting' ? 'Reconnecting' : state === 'paused' || state === 'down' ? 'Prices Paused' : '');
+    const a = ctx.store.get().session.signedIn ? ctx.account() : null;
+    fn(halted ? (a && a.stop === 'halt' ? 'Trading Halted' : 'Market Paused') : state === 'reconnecting' ? 'Reconnecting' : state === 'paused' || state === 'down' ? 'Prices Paused' : '');
   };
   const offT = ctx.engine.subscribe('ticker', { market }, (t) => {
     const h = t.status === 'halted';
     if (h !== halted) { halted = h; run(); }
   });
-  const offS = ctx.store.watch('conn', run);
+  const offS = ctx.store.watch(['conn', 'accounts', 'accountId'], run);
   run();
   return () => { offT(); offS(); };
 }

@@ -30,6 +30,7 @@
 //
 // kv pte.mode = { mode: 'off' | 'staff' | 'all', reason, by, at } (server/pte/switch.js reads it; a bare string is read too).
 'use strict';
+const { isDeepStrictEqual } = require('util');
 
 const db = require('../db');
 const core = require('../core');
@@ -137,12 +138,42 @@ async function pteAccount(raw) {
 // One account's rule changes from the engine's journal (GET /v1/accounts/{id}/rules/history, oldest first, paged by sequence), as
 // the page shows them: newest first, with the terms that changed. A field the engine leaves out of its records is at its default.
 const HISTORY_PAGE = 500; const HISTORY_PAGES = 4;
-function termChanges(from, to) {
+// Objects are compared by value, whatever their key order. The loss limits and the target read as dollars on the account's base (the
+// engine's limitBase), whether the engine holds them as a rate or an amount, with the percent of that base beside them.
+const stable = (v) => (v && typeof v === 'object' ? (Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + stable(v[k])).join(',') + '}') : JSON.stringify(v));
+function termChanges(from, to, base) {
   if (!from || !to || typeof from !== 'object' || typeof to !== 'object') return [];
-  const word = (v) => (v === undefined || v === null ? null : (typeof v === 'object' ? JSON.stringify(v) : String(v)).slice(0, 200));
-  return [...new Set([...Object.keys(from), ...Object.keys(to)])].sort().filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k])).map((k) => ({ field: k, from: word(from[k]), to: word(to[k]) }));
+  const word = (v) => (v === undefined || v === null ? null : (typeof v === 'object' ? stable(v) : String(v)).slice(0, 200));
+  const out = []; const done = new Set();
+  if (base > 0) {
+    const RE = require('./rulesedit'); const a = RE.termsOf(from, base); const b = RE.termsOf(to, base);
+    const pct = (v) => (v === null ? null : Number((v / base * 100).toFixed(2)) + '%');
+    for (const t of RE.TERMS.filter((x) => !x.int)) {
+      done.add(t.rate); done.add(t.amt);
+      if (a[t.k] !== b[t.k]) out.push({ field: t.rate, name: t.n, from: RE.termText(t, a[t.k]), to: RE.termText(t, b[t.k]), fromPct: pct(a[t.k]), toPct: pct(b[t.k]) });
+    }
+  }
+  const rest = [...new Set([...Object.keys(from), ...Object.keys(to)])].sort().filter((k) => !done.has(k) && !isDeepStrictEqual(from[k], to[k]));
+  return out.concat(rest.map((k) => ({ field: k, from: word(from[k]), to: word(to[k]) })));
 }
-async function ruleHistory(ext) {
+// Who made each change: our rule-edit row (by requestId) gives the staff member, the ground and the note; a change staff made another
+// way carries only the neutral reason "FundedSky staff action (staff:<id>)". Either way the page shows the name, not the engine's words.
+async function nameStaff(acctId, rows) {
+  const RE = require('./rulesedit');
+  const reqs = [...new Set(rows.map((x) => x.requestId).filter(Boolean))];
+  const ours = reqs.length ? await db.all('SELECT request_id, staff_id, reason, category FROM pte_rule_edits WHERE acct_id=$1 AND request_id = ANY($2::text[])', [acctId, reqs]) : [];
+  const edit = new Map(ours.map((x) => [x.request_id, x]));
+  const staffIn = (x) => { const m = /^FundedSky staff action \((staff:\d+)\)$/.exec(x.reason || ''); return m ? ids.parseStaff(m[1]) : null; };
+  const names = await RE.staffNames(ours.map((x) => x.staff_id).concat(rows.map(staffIn)));
+  return rows.map((x) => {
+    const { requestId, ...row } = x; const e = edit.get(requestId); const uid = e ? e.staff_id : staffIn(x);
+    if (!uid) return row;
+    const g = e && RE.GROUNDS[e.category];
+    return Object.assign(row, { by: names[uid] || 'Staff #' + uid, reason: null, actor: null, category: g ? g.n : null, note: e ? e.reason : null });
+  });
+}
+async function ruleHistory(ta) {
+  const ext = ta.ext_id; const base = require('./rulesedit').baseOfTa(ta);
   const events = []; let after = 0; let more = false;
   for (let i = 0; i < HISTORY_PAGES; i++) {
     const page = (await client().call('GET', '/v1/accounts/' + ext + '/rules/history', { as: PLATFORM, query: { afterSeq: after, limit: HISTORY_PAGE }, read: true })).data;
@@ -154,11 +185,11 @@ async function ruleHistory(ext) {
   }
   const rows = events.map((e) => {
     const d = e.data && typeof e.data === 'object' ? e.data : {};
-    return { sequence: e.sequence, at: e.tsUs ? Math.floor(e.tsUs / 1000) : null, type: String(e.type || ''), action: d.action || null, actor: d.byOperator ? 'Engine Operator' : d.actor || null, automatic: !!d.automatic,
+    return { requestId: d.requestId || null, sequence: e.sequence, at: e.tsUs ? Math.floor(e.tsUs / 1000) : null, type: String(e.type || ''), action: d.action || null, actor: d.byOperator ? 'Engine Operator' : d.actor || null, automatic: !!d.automatic,
       reason: d.reason ? String(d.reason).slice(0, 1000) : null, code: d.code || d.outcome || null, detail: d.detail ? String(d.detail).slice(0, 300) : null, version: d.rulesVersion || null,
-      effectiveAt: d.effectiveUs ? Math.floor(d.effectiveUs / 1000) : null, changes: termChanges(d.previousConfig, d.config) };
+      effectiveAt: d.effectiveUs ? Math.floor(d.effectiveUs / 1000) : null, changes: termChanges(d.previousConfig, d.config, base) };
   });
-  return { rows: rows.reverse(), more };
+  return { rows: await nameStaff(ta.id, rows.reverse()), more };
 }
 
 // Engine account ids -> our accounts and traders, for lists the page links from
@@ -402,7 +433,8 @@ module.exports = function mount(r, h, deps = {}) {
   // GET /pte/account/:id/rules: the account's rule change history on the engine. Read only. Risk too (it changes rules here).
   r.get('/pte/account/:id/rules', h(async (req, res) => {
     need(req.user, 'risk'); const ta = await pteAccount(req.params.id);
-    try { return Object.assign({ account: ta.fs_account, ext: ta.ext_id }, await ruleHistory(ta.ext_id)); } catch (e) { return engineFail(res, e); }
+    const terms = await db.one('SELECT rules, start_balance FROM trade_accounts WHERE id=$1', [ta.id]);
+    try { return Object.assign({ account: ta.fs_account, ext: ta.ext_id }, await ruleHistory(Object.assign({}, ta, terms))); } catch (e) { return engineFail(res, e); }
   }));
 
   // POST /pte/account/:id/trading { mode: OPEN | CLOSE_ONLY | FLATTEN, reason, confirm: true }   (:id = FundedSky account id)

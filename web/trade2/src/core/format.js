@@ -147,8 +147,8 @@ export function tone(v) {
 /* an engine account not open yet (Account.opening): the dashboard's words (server/pte/live.js OPENING_TEXT) */
 export const OPENING_NAME = { opening: 'Opening', setup: 'Setup Problem' };
 export const openingName = (a) => (a && a.opening ? OPENING_NAME[a.opening] || 'Opening' : '');
-export const STATUS_LABEL = { active: 'Active', halted: 'Halted', 'close-only': 'Close Only', 'payout-review': 'Payout Review', breached: 'Breached', passed: 'Passed' };
-export const STATUS_TONE = { active: 'ok', halted: 'wa', 'close-only': '', 'payout-review': '', breached: 'no', passed: 'sk' };
+export const STATUS_LABEL = { active: 'Active', halted: 'Halted', paused: 'Paused', 'close-only': 'Close Only', 'payout-review': 'Payout Review', breached: 'Breached', passed: 'Passed' };
+export const STATUS_TONE = { active: 'ok', halted: 'wa', paused: 'wa', 'close-only': '', 'payout-review': '', breached: 'no', passed: 'sk' };
 export const KIND_LABEL = { practice: 'Practice', evaluation: 'Evaluation', funded: 'Funded' };
 export const TYPE_LABEL = { market: 'Market', limit: 'Limit', chase: 'Chase', 'stop-market': 'Stop Market', 'stop-limit': 'Stop Limit', 'take-profit': 'Take Profit', 'stop-loss': 'Stop Loss', liquidation: 'Liquidation' };
 

@@ -32,6 +32,17 @@ export function toggleFav(ctx, id) {
   ctx.store.set({ favs: f.includes(id) ? f.filter((x) => x !== id) : f.concat(id) });
 }
 
+/* The most leverage the account on screen may use on a market: the leverage drawer's number (getLeverage), so the header never
+   shows the exchange's own maximum above the account's cap. Signed out, or a market the account cannot trade: the market's. */
+export async function accountMaxLev(ctx, m) {
+  const s = ctx.store.get();
+  if (!s.session.signedIn || !s.accountId) return m.maxLeverage;
+  try {
+    const l = await ctx.engine.getLeverage({ accountId: s.accountId, market: m.id });
+    return l && l.max > 0 ? l.max : m.maxLeverage;
+  } catch (e) { return m.maxLeverage; }
+}
+
 export const STATUS_WORD = { halted: 'Halted', 'close-only': 'Close Only' };
 
 export const CATEGORY_WORD = { crypto: 'Crypto', stocks: 'Stocks', indices: 'Indices', metals: 'Metals', energy: 'Energy' };
