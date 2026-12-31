@@ -63,8 +63,8 @@ export { OPENING_NAME, openingName };
 
 export function statusPill(a) {
   if (a.opening) return '<span class="pill ' + (a.opening === 'setup' ? 'no' : 'wa') + '">' + esc(openingName(a)) + '</span>';
-  /* the ticket's distinction: only an engine halt reads Halted; a pause (or a closed account) reads Paused */
-  const k = a.status === 'halted' && a.stop !== 'halt' ? 'paused' : a.status;
+  /* only an engine full pause (a.stop 'pause') reads Paused; an engine halt, a closed or liquidated account keep Halted */
+  const k = a.status === 'halted' && a.stop === 'pause' ? 'paused' : a.status;
   return '<span class="pill ' + (STATUS_TONE[k] || '') + '">' + esc(STATUS_LABEL[k] || k) + '</span>';
 }
 
